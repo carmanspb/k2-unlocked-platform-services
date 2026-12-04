@@ -12,8 +12,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: false
@@ -48,7 +50,7 @@ jobs:
           done
           tar -C "$package" -czf k2-platform-services-linux-armv7.tar.gz .
           sha256sum k2-platform-services-linux-armv7.tar.gz > k2-platform-services-linux-armv7.tar.gz.sha256
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: k2-platform-services-linux-armv7
           if-no-files-found: error
