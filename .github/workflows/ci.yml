@@ -2,13 +2,16 @@ name: Platform services
 
 on:
   push:
+    branches: [main]
   pull_request:
+    branches: [main]
 
 permissions:
   contents: read
 
 jobs:
   build:
+    name: Test services and package ARMv7
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
