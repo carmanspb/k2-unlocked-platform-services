@@ -1,29 +1,75 @@
 # k2-data-layout
 
-Prepares managed settings, logs, and platform state on UDISK. It preserves
-existing directories and moves entries that block managed paths aside under
-unique names. Printer settings and existing backups stay in place.
+Checks and repairs the storage layout declared by the firmware build. The
+ARMv7 package installs the [default layout](../services/k2-data-layout/layout.json)
+at `/etc/k2-unlocked/data-layout.json`. Supply another JSON file to reuse
+the same binary with a different layout.
 
-## Lifecycle
+## Layout file
 
-OpenRC runs the job after `localmount`. Before writing, the job verifies the
-open mount against the expected block device and checks that it is a writable
-ext4 filesystem. After exhausting its mount retries, it fails the service.
-Application-settings provisioning waits for a successful run.
+All paths are relative to the verified UDISK mount, normally `/mnt/UDISK`.
+List every parent directory. The service orders parents before children.
 
-The job ensures the managed directories, repairs their ownership and modes,
-and creates the G-code and timelapse links. If web selection is enabled, it
-exposes the installed Fluidd or Mainsail root at
-`/run/k2-unlocked/web/current`. Fluidd is the default.
+| Field | What to declare | What the service verifies |
+| --- | --- | --- |
+| `directories` | Managed directories under `.k2-unlocked`, including the root itself. Each entry takes `path` and a four-digit octal `mode`. Use optional `application` to let `layout_applications` select the entry. | Creates missing directories and corrects mode and ownership. Setgid modes such as `2770` are supported. |
+| `shared_directories` | Paths outside `.k2-unlocked` that remain on the same mount. | Creates missing directories with mode `0755`, subject to the process umask. Leaves the permissions, ownership, and contents of existing shared directories in place. Stops if a shared path is a file or symlink. |
+| `links` | A managed `path` and a `target` listed in `shared_directories`. | Creates or corrects the symlink to the absolute path under the verified mount. |
 
-## Command line and OpenRC configuration
+For example, the following layout prepares a shared G-code directory and
+exposes it inside the managed tree. Set `web_selection=false` when using
+this minimal layout.
 
-The job has no socket API. In `/etc/conf.d/k2-data-layout`, set
-`udisk_device` for a layout that uses a different device. Set
-`web_selection=false` for builds that ship neither web client. Set
-`layout_uid` and `layout_gid` to the image's managed directory owner
-and group if they differ from root. Set `layout_applications` to the
-comma-separated list of applications whose settings the image provides.
+```json
+{
+  "directories": [
+    {"path": ".k2-unlocked", "mode": "0755"},
+    {"path": ".k2-unlocked/printer_data", "mode": "0755"}
+  ],
+  "shared_directories": ["printer_data", "printer_data/gcodes"],
+  "links": [
+    {"path": ".k2-unlocked/printer_data/gcodes", "target": "printer_data/gcodes"}
+  ]
+}
+```
 
-When invoking the binary directly, `-attempts` and `-interval` control
-the mount checks. By default it checks up to ten times, one second apart.
+That link resolves to `/mnt/UDISK/printer_data/gcodes` on a default mount.
+For an image that runs [application settings](k2-application-settings.md),
+also declare its destination root and each parent directory needed by
+`settings.json`.
+
+## Startup and repair
+
+OpenRC starts this one-shot after `localmount`. The job validates the
+manifest before attempting repair. It matches the open mount to the
+expected block device and checks for a writable ext4 mount. It retries
+up to ten times, one second apart by default.
+
+The job repairs managed directories in place. If a file or symlink
+blocks a managed directory, or a file or directory blocks a managed link,
+it renames the conflicting entry with a `.k2-preserved-…` suffix before
+repairing that path. Existing printer settings and backups remain on disk.
+Paths removed from the manifest are left in place. The job exits nonzero
+if verification or repair fails.
+
+Web selection is a separate boot step. When enabled, the job reads
+`.k2-unlocked/system/platform/web-current`, defaults to Fluidd, and
+publishes the selected web root at `/run/k2-unlocked/web/current`.
+Include `.k2-unlocked/system/platform` in the layout and leave
+`web-current` to the web selection step.
+
+## OpenRC and sockets
+
+Set these values in `/etc/conf.d/k2-data-layout`.
+
+| Setting | Purpose |
+| --- | --- |
+| `layout_manifest` | Path to the layout JSON. Maps to `-layout`. |
+| `layout_uid`, `layout_gid` | Owner and group applied to managed directories. Both default to 0. |
+| `layout_applications` | Comma-separated application tags to include. If unset, includes all tags in the manifest. An empty value skips all tagged entries. |
+| `udisk_device` | Expected block device. Defaults to `/dev/mmcblk0p14`. |
+| `web_selection` | Set to `false` for images without a web client. |
+
+The job requires no socket. Dependent services wait for its OpenRC result.
+For direct invocation, use `-mount`, `-device`, `-attempts`, and
+`-interval` to override mount verification settings.
