@@ -68,3 +68,13 @@ func TestFramebufferRotation(t *testing.T) {
 		t.Fatalf("first rotated pixel: %v", screen.memory[:4])
 	}
 }
+
+func TestBundledAnimation(t *testing.T) {
+	animation, err := loadAnimation("boot-splash.gif")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(animation.Image) < 2 {
+		t.Fatal("the bundled splash must animate")
+	}
+}

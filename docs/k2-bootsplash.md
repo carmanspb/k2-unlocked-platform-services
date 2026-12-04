@@ -19,6 +19,9 @@ OpenRC jobs required by the image. The default waits for `k2-network`
 and `k2-dev-wifi`. The service draws **Developer Boot ready** once these
 jobs succeed. It draws **Startup error** on startup failure or timeout.
 
-The image supplies `/usr/share/k2-unlocked/boot-splash.gif`. Use
+The service package installs its bundled GIF at
+`/usr/share/k2-unlocked/boot-splash.gif`. Use
 `-asset`, `-framebuffer`, `-stride`, or `-socket` to change those paths.
 The default deadline is two minutes. Set `-timeout` to override it.
+
+The bundled asset comes from the [K2 Unlocked Platform splash GIF](https://github.com/carmanspb/k2-unlocked-platform/blob/59a8deb/platform/rootfs/profiles/system/assets/boot-splash.gif).
