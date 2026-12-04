@@ -48,6 +48,8 @@ jobs:
               exit 1
             fi
           done
+          install -D -m 0644 services/k2-bootsplash/boot-splash.gif \
+            "$package/usr/share/k2-unlocked/boot-splash.gif"
           tar --sort=name --owner=0 --group=0 --numeric-owner -C "$package" -czf k2-platform-services-linux-armv7.tar.gz .
           sha256sum k2-platform-services-linux-armv7.tar.gz > k2-platform-services-linux-armv7.tar.gz.sha256
       - uses: actions/upload-artifact@v6
