@@ -7,7 +7,9 @@ validation. Requests that change persistent state verify UDISK on demand.
 
 ## Local API
 
-Connect to `/run/k2-unlocked/system.sock`. The root-owned socket has mode
+Clients connect to the Unix stream socket at
+`/run/k2-unlocked/system.sock`. Application settings and network setup
+use it at boot. The root-owned socket has mode
 `0660`. Set `socket_gid` in `/etc/conf.d/k2-system` to give a trusted
 local client group access. This group can read the serial and invoke
 privileged operations.
@@ -46,6 +48,15 @@ receive `busy`. It writes no request logs. Boot errors go to OpenRC.
 | `usb.export` | `id`, `kind`, `name` | Copies one Moonraker file to a verified mounted drive. Use `logs` or `timelapse` for `kind`. Returns the exported name and byte count. |
 | `sleep.get`, `sleep.set` | Set takes `seconds` | Returns or stores the display timeout. Zero disables automatic sleep. |
 | `backlight.set` | `percent` or `on` | Sets brightness from 0 to 100 percent or switches the backlight on or off. |
+
+## Backend connections
+
+Wi-Fi methods connect to the wpa_supplicant Unix datagram socket at
+`/run/wpa_supplicant/wlan0` by default. Use `-wpa-socket` if the image
+configures a different path. Hardware changes and USB export use the
+Moonraker HTTP API at `http://127.0.0.1:7125` by default. Use
+`-moonraker` to override it. These backends are required when the
+corresponding methods run.
 
 Set `approved_services` in the OpenRC config to the build's comma-separated
 service IDs. Run `k2-system -help` for path, interface, backend, and probe
