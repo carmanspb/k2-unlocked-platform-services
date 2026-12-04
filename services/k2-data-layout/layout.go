@@ -21,6 +21,8 @@ type manifest struct {
 		Path        string `json:"path"`
 		Mode        string `json:"mode"`
 		Application string `json:"application,omitempty"`
+		UID         *int   `json:"uid,omitempty"`
+		GID         *int   `json:"gid,omitempty"`
 	} `json:"directories"`
 	Shared []string `json:"shared_directories"`
 	Links  []link   `json:"links"`
@@ -31,8 +33,13 @@ type link struct {
 	Target string `json:"target"`
 }
 
+type managedDirectory struct {
+	directory
+	uid, gid *int
+}
+
 type layout struct {
-	dirs   []directory
+	dirs   []managedDirectory
 	shared []string
 	links  []link
 }
@@ -84,6 +91,11 @@ func parseLayout(data []byte, applications []string) (layout, error) {
 		if err != nil || len(dir.Mode) != 4 || bits & ^uint64(02777) != 0 || dir.Mode[0] != '0' && dir.Mode[0] != '2' {
 			return layout{}, fmt.Errorf("invalid directory mode %q for %s", dir.Mode, dir.Path)
 		}
+		for _, id := range []*int{dir.UID, dir.GID} {
+			if id != nil && *id < 0 {
+				return layout{}, fmt.Errorf("invalid ownership for %q", dir.Path)
+			}
+		}
 		used[dir.Path] = true
 		if dir.Application != "" {
 			tags[dir.Application] = true
@@ -96,7 +108,7 @@ func parseLayout(data []byte, applications []string) (layout, error) {
 			mode |= fs.ModeSetgid
 		}
 		managed[dir.Path] = true
-		plan.dirs = append(plan.dirs, directory{dir.Path, mode})
+		plan.dirs = append(plan.dirs, managedDirectory{directory{dir.Path, mode}, dir.UID, dir.GID})
 	}
 	for _, application := range applications {
 		if !tags[application] {
@@ -150,8 +162,15 @@ func withinParent(root *os.Root, path string, run func(*os.Root, string) error) 
 
 func repair(root *os.Root, mount string, uid, gid int, plan layout) error {
 	for _, dir := range plan.dirs {
+		owner, group := uid, gid
+		if dir.uid != nil {
+			owner = *dir.uid
+		}
+		if dir.gid != nil {
+			group = *dir.gid
+		}
 		if err := withinParent(root, dir.name, func(parent *os.Root, name string) error {
-			return ensureDirectory(parent, directory{name, dir.mode}, uid, gid)
+			return ensureDirectory(parent, directory{name, dir.mode}, owner, group)
 		}); err != nil {
 			return fmt.Errorf("prepare %s: %w", dir.name, err)
 		}
