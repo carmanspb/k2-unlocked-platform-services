@@ -24,8 +24,7 @@ root-owned with mode `0600`.
 | `brcmfmac43456-sdio.bin`, `brcmfmac43456-sdio.txt` | Driver firmware and board data |
 | `radio-country.get`, `radio-country.expected` | Vendor command input and expected binary readback |
 
-The job requires no socket. It reads the staged files directly and
-prepares the radio with local commands. It accepts `-mount`, `-device`, and
+The job exposes no socket API. It accepts `-mount`, `-device`, and
 `-runtime`. For a staged profile, OpenRC needs `modprobe`, `ip`, and
 `iw` and an unloaded `brcmfmac` driver. A failed preparation exits
 nonzero and leaves the baseline interfaces file available.

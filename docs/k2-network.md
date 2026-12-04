@@ -7,8 +7,8 @@ printer's Dropbear identity and root password.
 ## Lifecycle
 
 OpenRC waits for `k2-system`. A persistent profile or SSH also requires
-`k2-data-layout` and live verification of UDISK. The job connects to
-`/run/k2-unlocked/system.sock` and calls `factory.hostname` before it publishes `/run/k2-unlocked/interfaces`. Alpine's
+`k2-data-layout` and live verification of UDISK. The job calls
+`factory.hostname` and publishes `/run/k2-unlocked/interfaces`. Alpine's
 networking service consumes this file with
 `cfgfile=/run/k2-unlocked/interfaces` in `/etc/conf.d/networking`. Set
 `rc_need=k2-network` there, or `rc_need=k2-dev-wifi` for Developer Boot. Link, DHCP, and internet
@@ -33,5 +33,5 @@ publishes it with mode `0600` under `/run/k2-unlocked`.
 Set `ssh_enabled=true` to turn on SSH preparation. The image supplies
 the initial hash at `/etc/k2-unlocked/root-password.sha512`.
 
-The system API socket is required on every run. The job listens on no socket. Run `k2-network -help` for path overrides.
+The job has no listening socket. Run `k2-network -help` for path overrides.
 It exits nonzero when a required input or credential fails validation.
