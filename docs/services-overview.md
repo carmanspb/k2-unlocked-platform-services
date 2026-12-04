@@ -228,5 +228,9 @@ applications. Leave existing files in place without comparing their
 contents to the packaged defaults. A user-edited file is treated the same
 as any other existing file.
 
+For builds with CFS, the service can also import saved Creality slot
+profiles when Klipper's CFS state file is absent. See
+[Creality CFS slot profiles](k2-application-settings.md#creality-cfs-slot-profiles).
+
 The service exits after provisioning. Applications that need these
 settings wait for it to succeed. Developer Boot leaves this service out.
