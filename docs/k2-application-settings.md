@@ -48,8 +48,10 @@ different block device. For direct invocation, `-defaults`, `-socket`,
 
 ### Creality CFS slot profiles
 
-When `/mnt/UDISK/.k2-unlocked/printer_data/state/filament_box.json` is absent,
-the service reads `/mnt/UDISK/creality/userdata/box/material_box_info.json`.
+An assembled image provides the Klipper-owned
+`/mnt/UDISK/.k2-unlocked/printer_data/state/` directory. If the layout omits
+that directory, the service skips the import. When the directory exists and
+`filament_box.json` is absent, the service reads `/mnt/UDISK/creality/userdata/box/material_box_info.json`.
 It imports saved material, color, brand, and name for each populated slot
 with a valid CFS identity. Klipper identifies these profiles by the box
 identity and its local slot, so the profiles follow the box if its address

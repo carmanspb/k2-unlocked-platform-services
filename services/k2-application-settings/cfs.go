@@ -104,6 +104,10 @@ func stockCFSProfiles(storage *os.Root) (map[string]slotProfile, error) {
 
 func importCFSState(storage *os.Root) error {
 	state, err := bootfile.OpenDir(storage, klipperStateDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		// Base Platform layouts have no Klipper runtime state directory.
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("open Klipper state directory: %w", err)
 	}

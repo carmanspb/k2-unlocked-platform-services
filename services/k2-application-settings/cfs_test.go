@@ -96,3 +96,17 @@ func TestImportCFSState(t *testing.T) {
 		})
 	}
 }
+
+func TestImportCFSStateWithoutKlipperLayout(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := importCFSState(root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := root.Lstat(klipperStateDir); !os.IsNotExist(err) {
+		t.Fatalf("optional state directory was created: %v", err)
+	}
+}
