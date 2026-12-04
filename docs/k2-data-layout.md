@@ -12,7 +12,7 @@ List every parent directory. The service orders parents before children.
 
 | Field | What to declare | What the service verifies |
 | --- | --- | --- |
-| `directories` | Managed directories under `.k2-unlocked`, including the root itself. Each entry takes `path` and a four-digit octal `mode`. Use optional `application` to let `layout_applications` select the entry. | Creates missing directories and corrects mode and ownership. Setgid modes such as `2770` are supported. |
+| `directories` | Managed directories under `.k2-unlocked`, including the root itself. Each entry takes `path` and a four-digit octal `mode`. Use optional `uid` and `gid` fields for numeric ownership and `application` to let `layout_applications` select the entry. Entries without ownership fields use the OpenRC layout defaults. | Creates missing directories and corrects mode and ownership. Setgid modes such as `2770` are supported. |
 | `shared_directories` | Paths outside `.k2-unlocked` that remain on the same mount. | Creates missing directories with mode `0755`, subject to the process umask. Leaves the permissions, ownership, and contents of existing shared directories in place. Stops if a shared path is a file or symlink. |
 | `links` | A managed `path` and a `target` listed in `shared_directories`. | Creates or corrects the symlink to the absolute path under the verified mount. |
 
