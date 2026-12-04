@@ -17,9 +17,8 @@ inherited by assembled firmware.
 | 3 | [k2-dev-wifi](k2-dev-wifi.md) | `k2-data-layout` for verified UDISK and `k2-network` for baseline interface settings | Prepare the staged Wi-Fi profile and radio before Alpine networking starts. Keep the baseline settings when no profile was staged. | One-shot on every boot | — | Yes | — | — |
 
 The build columns show which K2 services each build includes or enables.
-Base Linux supplies the base filesystem and packaged Linux services. Platform
-is the base archive for assembled firmware, which inherits the services
-included in it. The run policy applies when a bootable image enables a service.
+Base Linux supplies the base filesystem and packaged Linux services. In the table, **Platform** means the base archive used by firmware assembly.
+The assembled image inherits the services included in that archive. The run policy applies when a bootable image enables a service.
 
 Stages show which work can start together. Each service waits only for its own
 dependencies. In stage 1, the API can open its socket while Alpine mounts
@@ -128,7 +127,8 @@ process. It depends on Alpine's UDISK mount. It runs on every boot and
 finishes when the selected build's persistent directory layout is ready.
 
 See the [firmware assembly guide's persistent storage layout](https://github.com/carmanspb/k2-unlocked/blob/main/docs/development/firmware-assembly-layout.md#persistent-storage)
-for the directory tree and ownership boundaries.
+for the directory tree and the [folder permissions reference](https://github.com/carmanspb/k2-unlocked/blob/main/docs/development/folder-permissions.md)
+for ownership and modes.
 
 1. Verify that `/mnt/UDISK` is the expected writable filesystem. If the
    mount is missing, read-only, or invalid, wait for the configured retry
