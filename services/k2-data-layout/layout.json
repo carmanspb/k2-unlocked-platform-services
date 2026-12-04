@@ -1,0 +1,32 @@
+{
+  "directories": [
+    {"path": ".k2-unlocked", "mode": "0755"},
+    {"path": ".k2-unlocked/printer_data", "mode": "0755"},
+    {"path": ".k2-unlocked/printer_data/config", "mode": "2770"},
+    {"path": ".k2-unlocked/printer_data/config/printer", "mode": "2770"},
+    {"path": ".k2-unlocked/printer_data/database", "mode": "0700"},
+    {"path": ".k2-unlocked/printer_data/logs", "mode": "2770"},
+    {"path": ".k2-unlocked/update", "mode": "0700"},
+    {"path": ".k2-unlocked/update/pending", "mode": "0700"},
+    {"path": ".k2-unlocked/system", "mode": "0755"},
+    {"path": ".k2-unlocked/system/platform", "mode": "0755"},
+    {"path": ".k2-unlocked/system/platform/network", "mode": "0700"},
+    {"path": ".k2-unlocked/system/platform/wifi", "mode": "0700"},
+    {"path": ".k2-unlocked/system/platform/private", "mode": "0700"},
+    {"path": ".k2-unlocked/system/creality-bridge-state", "mode": "0700"},
+    {"path": ".k2-unlocked/printer_data/config/printer/klipper", "mode": "2770", "application": "klipper"},
+    {"path": ".k2-unlocked/printer_data/config/printer/moonraker", "mode": "2770", "application": "moonraker"},
+    {"path": ".k2-unlocked/printer_data/config/printer/touchscreen", "mode": "2770", "application": "touchscreen"},
+    {"path": ".k2-unlocked/printer_data/config/printer/camera", "mode": "2770", "application": "camera"},
+    {"path": ".k2-unlocked/printer_data/config/printer/creality-bridge", "mode": "2770", "application": "creality-bridge"}
+  ],
+  "shared_directories": [
+    "printer_data",
+    "printer_data/gcodes",
+    "printer_data/timelapse"
+  ],
+  "links": [
+    {"path": ".k2-unlocked/printer_data/gcodes", "target": "printer_data/gcodes"},
+    {"path": ".k2-unlocked/printer_data/timelapse", "target": "printer_data/timelapse"}
+  ]
+}
