@@ -1,0 +1,18 @@
+#!/sbin/openrc-run
+
+description="Play the K2 startup splash"
+command=/usr/sbin/k2-bootsplash
+command_background=true
+pidfile=/run/k2-bootsplash.pid
+
+depend() {
+    after bootmisc hwdrivers
+    before k2-system k2-data-layout networking
+}
+
+start_pre() {
+    if [ -S /run/k2-unlocked/display.sock ]; then
+        rm -f /run/k2-unlocked/display.sock
+    fi
+    command_args="-mode ${splash_mode:-assembled} -socket-gid ${display_gid:-0} -jobs ${developer_jobs:-k2-network,k2-dev-wifi}"
+}

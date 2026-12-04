@@ -1,0 +1,167 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"io/fs"
+	"log"
+	"net"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/carmanspb/k2-unlocked-platform-services/internal/control"
+	"github.com/carmanspb/k2-unlocked-platform-services/internal/udisk"
+)
+
+const maxConnections = 8
+
+type method func(context.Context, json.RawMessage) (any, *control.APIError)
+
+func handle(conn net.Conn, methods map[string]method) {
+	defer conn.Close()
+	if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		return
+	}
+	var response control.Response
+	line, err := control.ReadLine(conn, control.RequestLimit)
+	var request control.Request
+	switch {
+	case err != nil || control.Decode(line, &request) != nil || request.Method == "":
+		response.Error = apiError("invalid_request", "expected a bounded JSON request followed by a newline")
+	case request.Version != 1:
+		response.Error = apiError("unsupported_version", "use API version 1")
+	case methods[request.Method] == nil:
+		response.Error = apiError("method_not_found", "unknown method")
+	default:
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		response.Result, response.Error = methods[request.Method](ctx, request.Params)
+		cancel()
+	}
+	encoded, err := json.Marshal(response)
+	if err != nil || len(encoded) >= control.ResponseLimit {
+		encoded = []byte(`{"error":{"code":"response_limit","message":"response exceeds the API limit"}}`)
+	}
+	if err := conn.SetWriteDeadline(time.Now().Add(time.Second)); err == nil {
+		_, _ = conn.Write(append(encoded, '\n'))
+	}
+}
+
+func apiError(code, message string) *control.APIError {
+	return &control.APIError{Code: code, Message: message}
+}
+
+func serve(ctx context.Context, listener net.Listener, methods map[string]method) error {
+	defer listener.Close()
+	stop := context.AfterFunc(ctx, func() { _ = listener.Close() })
+	defer stop()
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	slots := make(chan struct{}, maxConnections)
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		select {
+		case slots <- struct{}{}:
+			workers.Add(1)
+			go func() {
+				defer workers.Done()
+				defer func() { <-slots }()
+				handle(conn, methods)
+			}()
+		default:
+			_ = conn.Close()
+		}
+	}
+}
+
+func listen(path string, group int) (*net.UnixListener, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return nil, err
+	}
+	// The directory is built by OpenRC or created above. Restrict the socket
+	// from the moment bind creates it, then apply the configured group.
+	oldMask := syscall.Umask(0177)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	syscall.Umask(oldMask)
+	if err != nil {
+		return nil, err
+	}
+	if err := errors.Join(os.Chown(path, -1, group), os.Chmod(path, fs.FileMode(0660))); err != nil {
+		listener.Close()
+		return nil, err
+	}
+	return listener, nil
+}
+
+func identityMethods(cache *identityCache, fallback string) map[string]method {
+	methods := make(map[string]method)
+	for _, field := range []string{"model", "serial", "hostname"} {
+		methods["factory."+field] = func(_ context.Context, params json.RawMessage) (any, *control.APIError) {
+			if len(params) != 0 && string(params) != "{}" && string(params) != "null" {
+				return nil, apiError("invalid_params", "this method takes no parameters")
+			}
+			value, err := cache.get()
+			if err != nil {
+				if field == "hostname" {
+					if hostname, err := fallbackHostname(fallback); err == nil {
+						return map[string]string{"hostname": hostname}, nil
+					}
+				}
+				return nil, apiError("identity_unavailable", "factory identity or hostname is unavailable")
+			}
+			fields := map[string]string{"model": value.model, "serial": value.serial, "hostname": value.hostname}
+			return map[string]string{field: fields[field]}, nil
+		}
+	}
+	return methods
+}
+
+func run() error {
+	socket := flag.String("socket", control.Socket, "local API socket")
+	group := flag.Int("socket-gid", 0, "group authorized to access the system API")
+	factory := flag.String("factory-device", "/dev/mmcblk0", "factory eMMC block device")
+	fallback := flag.String("hostname-file", "/etc/hostname", "hostname fallback file")
+	var platform platform
+	flag.StringVar(&platform.usbMount, "usb-mount", "/mnt/exUDISK", "managed USB mount point")
+	flag.StringVar(&platform.mount, "mount", udisk.Mount, "UDISK mount")
+	flag.StringVar(&platform.device, "udisk-device", udisk.Device, "expected UDISK device")
+	flag.StringVar(&platform.runtime, "runtime", "/run/k2-unlocked", "service runtime directory")
+	flag.StringVar(&platform.etc, "etc", "/etc", "managed system setting directory")
+	flag.StringVar(&platform.ethernet, "ethernet", "eth0", "Ethernet interface")
+	flag.StringVar(&platform.wifi, "wifi", "wlan0", "Wi-Fi interface")
+	flag.StringVar(&platform.wpaSocket, "wpa-socket", "/run/wpa_supplicant/wlan0", "wpa_supplicant control socket")
+	flag.StringVar(&platform.internetURL, "internet-url", "https://connectivitycheck.gstatic.com/generate_204", "Internet probe URL")
+	flag.StringVar(&platform.moonraker, "moonraker", "http://127.0.0.1:7125", "local Moonraker base URL")
+	flag.StringVar(&platform.backlight, "backlight", "", "backlight sysfs directory, defaults to the only installed panel")
+	approved := flag.String("services", "", "comma-separated approved OpenRC service IDs")
+	flag.Parse()
+	platform.approvedServices = strings.Split(*approved, ",")
+	listener, err := listen(*socket, *group)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer cancel()
+	cache := &identityCache{read: func() (identity, error) { return readFactory(*factory) }}
+	methods := identityMethods(cache, *fallback)
+	platform.register(methods)
+	return serve(ctx, listener, methods)
+}
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}

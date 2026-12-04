@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+
+description="Seed missing model-specific application settings"
+
+depend() {
+    need k2-system k2-data-layout
+}
+
+start() {
+    ebegin "Provisioning K2 application settings"
+    /usr/sbin/k2-application-settings -device "${udisk_device:-/dev/mmcblk0p14}"
+    eend $?
+}

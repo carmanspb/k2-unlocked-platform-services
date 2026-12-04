@@ -1,0 +1,58 @@
+name: Platform services
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check formatting and run tests
+        run: |
+          test -z "$(gofmt -l .)"
+          for script in openrc/*/init; do sh -n "$script"; done
+          go vet ./...
+          go test -race -coverpkg=./... -coverprofile=coverage.out ./...
+          go tool cover -func=coverage.out
+      - name: Build Linux ARMv7 package
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: arm
+          GOARM: '7'
+        run: |
+          set -eu
+          package="$RUNNER_TEMP/platform-services"
+          install -d "$package/usr/sbin" "$package/etc/init.d" "$package/etc/conf.d"
+          for service in k2-application-settings k2-bootsplash k2-data-layout k2-dev-wifi k2-network k2-system; do
+            go build -trimpath -ldflags="-s -w" -o "$package/usr/sbin/$service" "./services/$service"
+            install -m 0755 "openrc/$service/init" "$package/etc/init.d/$service"
+            if test -f "openrc/$service/conf"; then
+              install -m 0644 "openrc/$service/conf" "$package/etc/conf.d/$service"
+            fi
+            readelf -h "$package/usr/sbin/$service" | grep -E 'Machine:.*ARM'
+            go version -m "$package/usr/sbin/$service" | grep -E 'GOARM=7(,hardfloat)?$'
+            if readelf -l "$package/usr/sbin/$service" | grep -q INTERP; then
+              exit 1
+            fi
+          done
+          tar -C "$package" -czf k2-platform-services-linux-armv7.tar.gz .
+          sha256sum k2-platform-services-linux-armv7.tar.gz > k2-platform-services-linux-armv7.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: k2-platform-services-linux-armv7
+          if-no-files-found: error
+          path: |
+            k2-platform-services-linux-armv7.tar.gz
+            k2-platform-services-linux-armv7.tar.gz.sha256
+            coverage.out

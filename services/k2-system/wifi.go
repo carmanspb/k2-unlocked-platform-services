@@ -1,0 +1,318 @@
+package main
+
+import (
+	"context"
+	"crypto/pbkdf2"
+	"crypto/sha1"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/carmanspb/k2-unlocked-platform-services/internal/bootfile"
+	"github.com/carmanspb/k2-unlocked-platform-services/internal/udisk"
+)
+
+type supplicant struct{ conn *net.UnixConn }
+
+func (p *platform) connectSupplicant() (*supplicant, func(), error) {
+	dir, err := os.MkdirTemp(p.runtime, "wpa-")
+	if err != nil {
+		return nil, nil, err
+	}
+	local := &net.UnixAddr{Name: filepath.Join(dir, "ctrl"), Net: "unixgram"}
+	remote := &net.UnixAddr{Name: p.wpaSocket, Net: "unixgram"}
+	conn, err := net.DialUnix("unixgram", local, remote)
+	if err != nil {
+		os.RemoveAll(dir)
+		return nil, nil, err
+	}
+	return &supplicant{conn}, func() { conn.Close(); os.RemoveAll(dir) }, nil
+}
+
+func (w *supplicant) command(ctx context.Context, command string) (string, error) {
+	deadline := time.Now().Add(2 * time.Second)
+	if end, ok := ctx.Deadline(); ok && end.Before(deadline) {
+		deadline = end
+	}
+	if err := w.conn.SetDeadline(deadline); err != nil {
+		return "", err
+	}
+	if _, err := w.conn.Write([]byte(command)); err != nil {
+		return "", err
+	}
+	buffer := make([]byte, 16<<10)
+	n, err := w.conn.Read(buffer)
+	if err != nil {
+		return "", err
+	}
+	if n == len(buffer) {
+		return "", errors.New("supplicant response exceeds its size limit")
+	}
+	response := strings.TrimRight(string(buffer[:n]), "\n")
+	if strings.HasPrefix(response, "FAIL") || response == "UNKNOWN COMMAND" {
+		return "", errors.New("supplicant rejected the request")
+	}
+	return response, nil
+}
+
+func (w *supplicant) accept(ctx context.Context, command string) error {
+	response, err := w.command(ctx, command)
+	if err == nil && response != "OK" {
+		err = errors.New("supplicant returned an unexpected response")
+	}
+	return err
+}
+
+func fieldMap(status string) map[string]string {
+	result := make(map[string]string)
+	for _, line := range strings.Split(status, "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if ok {
+			result[key] = value
+		}
+	}
+	return result
+}
+
+func (p *platform) wifiStatus(ctx context.Context) (any, error) {
+	w, close, err := p.connectSupplicant()
+	if err != nil {
+		return nil, err
+	}
+	defer close()
+	status, err := w.command(ctx, "STATUS")
+	if err != nil {
+		return nil, err
+	}
+	fields := fieldMap(status)
+	network, err := networkStatus(p.wifi)
+	if err != nil {
+		return nil, err
+	}
+	return struct {
+		State     string   `json:"state"`
+		SSID      string   `json:"ssid"`
+		Addresses []string `json:"addresses"`
+	}{fields["wpa_state"], fields["ssid"], network.Addresses}, nil
+}
+
+type accessPoint struct {
+	SSID      string `json:"ssid"`
+	BSSID     string `json:"bssid"`
+	Frequency int    `json:"frequency"`
+	Signal    int    `json:"signal"`
+	Flags     string `json:"flags"`
+}
+
+func parseScan(raw string) []accessPoint {
+	networks := []accessPoint{}
+	for i, line := range strings.Split(raw, "\n") {
+		if i == 0 {
+			continue
+		}
+		fields := strings.SplitN(line, "\t", 5)
+		if len(fields) != 5 {
+			continue
+		}
+		freq, freqErr := strconv.Atoi(fields[1])
+		rssi, rssiErr := strconv.Atoi(fields[2])
+		if freqErr != nil || rssiErr != nil {
+			continue
+		}
+		networks = append(networks, accessPoint{fields[4], fields[0], freq, rssi, fields[3]})
+		if len(networks) == 64 {
+			break
+		}
+	}
+	return networks
+}
+
+func (p *platform) wifiScan(ctx context.Context) (any, error) {
+	w, close, err := p.connectSupplicant()
+	if err != nil {
+		return nil, err
+	}
+	defer close()
+	if err := w.accept(ctx, "SCAN"); err != nil {
+		return nil, err
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(3 * time.Second):
+	}
+	results, err := w.command(ctx, "SCAN_RESULTS")
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"networks": parseScan(results)}, nil
+}
+
+var networkID = regexp.MustCompile(`^[0-9]{1,6}$`)
+var rawPSK = regexp.MustCompile(`^[a-fA-F0-9]{64}$`)
+
+func wifiCredentials(ssid, password string) (string, string, error) {
+	if len(ssid) < 1 || len(ssid) > 32 || (password != "" && !rawPSK.MatchString(password) && (len(password) < 8 || len(password) > 63)) {
+		return "", "", operationError{"invalid_params", "invalid SSID or WPA passphrase length"}
+	}
+	for _, char := range password {
+		if char < 32 || char > 126 {
+			return "", "", operationError{"invalid_params", "WPA passphrase must use printable ASCII"}
+		}
+	}
+	if password == "" {
+		return hex.EncodeToString([]byte(ssid)), "key_mgmt NONE", nil
+	}
+	if rawPSK.MatchString(password) {
+		return hex.EncodeToString([]byte(ssid)), "psk " + password, nil
+	}
+	// Supplicant accepts a quoted passphrase but its config escaping rules
+	// differ from JSON. Derive the raw WPA PSK so no credential needs quoting.
+	psk := wpaPSK(password, ssid)
+	return hex.EncodeToString([]byte(ssid)), "psk " + psk, nil
+}
+
+func (p *platform) wifiConnect(ctx context.Context, input struct{ SSID, Password string }) (_ any, result error) {
+	ssid, credential, err := wifiCredentials(input.SSID, input.Password)
+	if err != nil {
+		return nil, err
+	}
+	persistent, err := udisk.Open(p.mount, p.device)
+	if err != nil {
+		return nil, err
+	}
+	defer persistent.Close()
+	runtime, err := os.OpenRoot(p.runtime)
+	if err != nil {
+		return nil, err
+	}
+	defer runtime.Close()
+	const runtimeProfile = "wpa_supplicant.conf"
+	const persistentProfile = ".k2-unlocked/system/platform/network/wpa_supplicant.conf"
+	priorRuntime, err := bootfile.Read(runtime, runtimeProfile, 64<<10, true)
+	if err != nil {
+		return nil, err
+	}
+	priorProfile, err := bootfile.Read(persistent, persistentProfile, 64<<10, true)
+	hadProfile := err == nil
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	w, close, err := p.connectSupplicant()
+	if err != nil {
+		return nil, err
+	}
+	defer close()
+	old, err := w.command(ctx, "LIST_NETWORKS")
+	if err != nil {
+		return nil, err
+	}
+	var enabled []string
+	var current string
+	for _, line := range strings.Split(old, "\n")[1:] {
+		fields := strings.Split(line, "\t")
+		if len(fields) == 4 && networkID.MatchString(fields[0]) {
+			if !strings.Contains(fields[3], "[DISABLED]") {
+				enabled = append(enabled, fields[0])
+			}
+			if strings.Contains(fields[3], "[CURRENT]") {
+				current = fields[0]
+			}
+		}
+	}
+	if len(enabled) > 16 {
+		return nil, errors.New("too many active Wi-Fi profiles to switch safely")
+	}
+	id, err := w.command(ctx, "ADD_NETWORK")
+	if err != nil || !networkID.MatchString(id) {
+		return nil, errors.New("supplicant did not allocate a network")
+	}
+	saveAttempted, persistAttempted := false, false
+	defer func() {
+		if result == nil {
+			return
+		}
+		restore, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var rollback error
+		rollback = errors.Join(rollback, w.accept(restore, "REMOVE_NETWORK "+id))
+		if current != "" {
+			rollback = errors.Join(rollback, w.accept(restore, "SELECT_NETWORK "+current))
+		}
+		for _, oldID := range enabled {
+			rollback = errors.Join(rollback, w.accept(restore, "ENABLE_NETWORK "+oldID))
+		}
+		if saveAttempted {
+			rollback = errors.Join(rollback, bootfile.Publish(runtime, runtimeProfile, priorRuntime, 0600, true))
+		}
+		if persistAttempted {
+			if hadProfile {
+				rollback = errors.Join(rollback, bootfile.Publish(persistent, persistentProfile, priorProfile, 0600, true))
+			} else if err := persistent.Remove(persistentProfile); !errors.Is(err, os.ErrNotExist) {
+				rollback = errors.Join(rollback, err)
+			}
+		}
+		if rollback != nil {
+			result = operationError{"rollback_failed", "could not restore the previous Wi-Fi state"}
+		}
+	}()
+	for _, action := range []string{
+		"SET_NETWORK " + id + " ssid " + ssid,
+		"SET_NETWORK " + id + " " + credential,
+		"SELECT_NETWORK " + id,
+	} {
+		if err := w.accept(ctx, action); err != nil {
+			return nil, err
+		}
+	}
+	wait, cancel := context.WithTimeout(ctx, 22*time.Second)
+	defer cancel()
+	for {
+		status, err := w.command(wait, "STATUS")
+		if err != nil {
+			return nil, err
+		}
+		fields := fieldMap(status)
+		if fields["wpa_state"] == "COMPLETED" && fields["id"] == id {
+			break
+		}
+		select {
+		case <-wait.Done():
+			return nil, operationError{"not_connected", "the selected Wi-Fi network did not associate"}
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	for _, oldID := range enabled {
+		if err := w.accept(ctx, "ENABLE_NETWORK "+oldID+" no-connect"); err != nil {
+			return nil, err
+		}
+	}
+	saveAttempted = true
+	if err := w.accept(ctx, "SAVE_CONFIG"); err != nil {
+		return nil, err
+	}
+	data, err := bootfile.Read(runtime, runtimeProfile, 64<<10, true)
+	if err != nil {
+		return nil, err
+	}
+	persistAttempted = true
+	if err := bootfile.Publish(persistent, persistentProfile, data, 0600, true); err != nil {
+		return nil, err
+	}
+	return map[string]bool{"connected": true}, nil
+}
+
+func wpaPSK(password, ssid string) string {
+	key, err := pbkdf2.Key(sha1.New, password, []byte(ssid), 4096, 32)
+	if err != nil {
+		panic(fmt.Sprintf("invalid WPA key derivation parameters: %v", err))
+	}
+	return hex.EncodeToString(key)
+}

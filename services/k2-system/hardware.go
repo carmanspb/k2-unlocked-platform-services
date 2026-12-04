@@ -1,0 +1,316 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/carmanspb/k2-unlocked-platform-services/internal/bootfile"
+	"github.com/carmanspb/k2-unlocked-platform-services/internal/udisk"
+)
+
+const klipperDirectory = ".k2-unlocked/printer_data/config/printer/klipper"
+const overrides = "printer-overrides.cfg"
+const disabledScanner = "# k2-touchscreen-disabled: "
+
+var hardwareNames = map[string]bool{"dxc2": true, "cartographer": true, "micro-swiss-flowtech": true}
+var klipperSection = regexp.MustCompile(`^[ \t]*\[([^\]]+)\]`)
+var scannerSection = regexp.MustCompile(`^(mcu cartographer|cartographer( .+)?)$`)
+
+func overlayInclude(name string) *regexp.Regexp {
+	return regexp.MustCompile(`^([ \t]*)(#[ \t]*)?(\[include[ \t]+` + regexp.QuoteMeta(name) + `\.cfg\][ \t]*(?:[#;].*)?)$`)
+}
+
+func splitConfigLine(line string) (string, string) {
+	content := strings.TrimRight(line, "\r\n")
+	return content, line[len(content):]
+}
+
+func overlayState(source []byte, name string) (bool, error) {
+	include := overlayInclude(name)
+	found, enabled := 0, false
+	for _, line := range strings.SplitAfter(string(source), "\n") {
+		text, _ := splitConfigLine(line)
+		match := include.FindStringSubmatch(text)
+		if match != nil {
+			found++
+			enabled = match[2] == ""
+		}
+	}
+	if found != 1 {
+		return false, errors.New("expected one managed hardware include")
+	}
+	return enabled, nil
+}
+
+func renderOverlay(source []byte, name string, enabled bool) []byte {
+	include := overlayInclude(name)
+	var output strings.Builder
+	inScanner := false
+	for _, line := range strings.SplitAfter(string(source), "\n") {
+		if name == "cartographer" {
+			line = strings.TrimPrefix(line, disabledScanner)
+		}
+		text, ending := splitConfigLine(line)
+		if s := klipperSection.FindStringSubmatch(text); s != nil {
+			inScanner = scannerSection.MatchString(s[1])
+		}
+		if match := include.FindStringSubmatch(text); match != nil {
+			output.WriteString(match[1])
+			if !enabled {
+				output.WriteString("# ")
+			}
+			output.WriteString(match[3] + ending)
+			continue
+		}
+		trimmed := strings.TrimSpace(text)
+		if name == "cartographer" && inScanner && !enabled && trimmed != "" && !strings.HasPrefix(trimmed, "#") && !strings.HasPrefix(trimmed, ";") {
+			output.WriteString(disabledScanner)
+		}
+		output.WriteString(line)
+	}
+	return []byte(output.String())
+}
+
+func overlaySource(root *os.Root, name string) ([]byte, bool, error) {
+	if !hardwareNames[name] {
+		return nil, false, operationError{"invalid_params", "unknown hardware option"}
+	}
+	if _, err := bootfile.Read(root, name+".cfg", 1<<20, false); err != nil {
+		return nil, false, operationError{"not_installed", "hardware configuration overlay is unavailable"}
+	}
+	if name == "micro-swiss-flowtech" {
+		data, err := bootfile.Read(root, "printer.cfg", 1<<20, false)
+		if err != nil || !bytes.HasPrefix(data, []byte("# K2 Plus F008")) {
+			return nil, false, operationError{"not_installed", "FlowTech requires a supported K2 Plus configuration"}
+		}
+	}
+	data, err := bootfile.Read(root, overrides, 1<<20, false)
+	if err != nil {
+		return nil, false, err
+	}
+	enabled, err := overlayState(data, name)
+	return data, enabled, err
+}
+
+func (p *platform) configRoot() (*os.Root, error) {
+	storage, err := udisk.Open(p.mount, p.device)
+	if err != nil {
+		return nil, err
+	}
+	defer storage.Close()
+	return bootfile.OpenDir(storage, klipperDirectory)
+}
+
+func (p *platform) hardwareGet(_ context.Context, input struct{ ID string }) (any, error) {
+	root, err := p.configRoot()
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	_, enabled, err := overlaySource(root, input.ID)
+	return map[string]bool{"enabled": enabled}, err
+}
+
+func (p *platform) moon(ctx context.Context, method, path string, result any) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(p.moonraker, "/")+path, nil)
+	if err != nil {
+		return err
+	}
+	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("Moonraker returned status %d", resp.StatusCode)
+	}
+	if result == nil {
+		return nil
+	}
+	const limit = 2 << 20
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || len(raw) > limit {
+		return errors.New("Moonraker response failed or exceeded its limit")
+	}
+	reply := struct {
+		Result any `json:"result"`
+	}{Result: result}
+	return json.Unmarshal(raw, &reply)
+}
+
+type printerStatus struct {
+	Status struct {
+		Webhooks   struct{ State string }
+		PrintStats struct{ State string } `json:"print_stats"`
+		Idle       struct{ State string } `json:"idle_timeout"`
+		Config     struct {
+			Settings map[string]map[string]json.RawMessage
+			Pending  bool `json:"save_config_pending"`
+		} `json:"configfile"`
+		Motor *struct {
+			Ready bool `json:"motors_ready"`
+		} `json:"k2_motor_bus"`
+		CFS struct {
+			Pending  bool                    `json:"change_pending"`
+			Activity struct{ Action string } `json:"filament_activity"`
+		} `json:"k2_cfs"`
+	}
+}
+
+func (p *platform) printer(ctx context.Context) (printerStatus, error) {
+	var result printerStatus
+	err := p.moon(ctx, http.MethodGet, "/printer/objects/query?webhooks&print_stats&idle_timeout&configfile=settings,save_config_pending&k2_motor_bus&k2_cfs", &result)
+	return result, err
+}
+
+func ready(s printerStatus) bool {
+	return s.Status.Webhooks.State == "ready" && (s.Status.Motor == nil || s.Status.Motor.Ready)
+}
+
+func idle(s printerStatus) bool {
+	switch s.Status.PrintStats.State {
+	case "standby", "complete", "cancelled", "error":
+	default:
+		return false
+	}
+	return ready(s) && (s.Status.Idle.State == "Idle" || s.Status.Idle.State == "Ready") &&
+		!s.Status.Config.Pending && !s.Status.CFS.Pending &&
+		s.Status.CFS.Activity.Action != "load" && s.Status.CFS.Activity.Action != "unload"
+}
+
+func verifyOverlay(s printerStatus, name string, enabled bool) bool {
+	if !ready(s) {
+		return false
+	}
+	settings := s.Status.Config.Settings
+	switch name {
+	case "cartographer":
+		_, scanner := settings["cartographer"]
+		_, mcu := settings["mcu cartographer"]
+		return scanner == enabled && mcu == enabled
+	case "dxc2":
+		var value float64
+		return json.Unmarshal(settings["box"]["retract_length"], &value) == nil && (value == 40) == enabled
+	case "micro-swiss-flowtech":
+		var value float64
+		return json.Unmarshal(settings["extruder"]["max_temp"], &value) == nil && value > 0 && (!enabled || value == 350)
+	}
+	return false
+}
+
+func (p *platform) restartAndVerify(ctx context.Context, name string, enabled bool) error {
+	if err := p.moon(ctx, http.MethodPost, "/printer/firmware_restart", nil); err != nil {
+		return err
+	}
+	for {
+		status, err := p.printer(ctx)
+		if err == nil && verifyOverlay(status, name, enabled) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+func replaceOverride(root *os.Root, old, data []byte) error {
+	current, err := bootfile.Read(root, overrides, 1<<20, false)
+	if err != nil || !bytes.Equal(current, old) {
+		return errors.New("managed config changed during the operation")
+	}
+	info, err := root.Lstat(overrides)
+	if err != nil {
+		return err
+	}
+	name := ".k2-override-" + rand.Text()
+	temp, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	defer root.Remove(name)
+	owner := info.Sys().(*syscall.Stat_t)
+	ownership := temp.Chown(int(owner.Uid), int(owner.Gid))
+	mode := temp.Chmod(info.Mode().Perm())
+	_, write := temp.Write(data)
+	if err := errors.Join(ownership, mode, write, temp.Sync(), temp.Close()); err != nil {
+		return err
+	}
+	current, err = bootfile.Read(root, overrides, 1<<20, false)
+	if err != nil || !bytes.Equal(current, old) {
+		return errors.New("managed config changed during the operation")
+	}
+	return root.Rename(name, overrides)
+}
+
+func (p *platform) hardwareSet(ctx context.Context, input struct {
+	ID      string
+	Enabled *bool
+	Confirm bool
+}) (any, error) {
+	if !input.Confirm || input.Enabled == nil {
+		return nil, operationError{"confirmation_required", "explicit confirmation and an enabled value are required"}
+	}
+	root, err := p.configRoot()
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	old, previous, err := overlaySource(root, input.ID)
+	if err != nil {
+		return nil, err
+	}
+	result := map[string]bool{"enabled": *input.Enabled}
+	if previous == *input.Enabled {
+		return result, nil
+	}
+	var info struct {
+		Config string `json:"config_file"`
+	}
+	if err := p.moon(ctx, http.MethodGet, "/printer/info", &info); err != nil {
+		return nil, err
+	}
+	active, err := filepath.EvalSymlinks(info.Config)
+	if err != nil || active != filepath.Join(p.mount, klipperDirectory, "printer.cfg") {
+		return nil, errors.New("Klipper is using an unmanaged configuration")
+	}
+	status, err := p.printer(ctx)
+	if err != nil || !idle(status) {
+		return nil, operationError{"printer_busy", "wait until the printer is ready and idle"}
+	}
+	updated := renderOverlay(old, input.ID, *input.Enabled)
+	if err := replaceOverride(root, old, updated); err != nil {
+		return nil, err
+	}
+	apply, cancel := context.WithTimeout(ctx, 16*time.Second)
+	err = p.restartAndVerify(apply, input.ID, *input.Enabled)
+	cancel()
+	if err == nil {
+		return result, nil
+	}
+	recovery, stop := context.WithTimeout(context.Background(), 16*time.Second)
+	defer stop()
+	if err := replaceOverride(root, updated, old); err != nil {
+		return nil, operationError{"rollback_failed", "could not restore the previous printer configuration"}
+	}
+	if err := p.restartAndVerify(recovery, input.ID, previous); err != nil {
+		return nil, operationError{"rollback_failed", "restored the configuration but could not verify Klipper recovery"}
+	}
+	return nil, operationError{"rolled_back", "the hardware change failed and was reverted"}
+}

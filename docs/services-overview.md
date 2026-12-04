@@ -9,12 +9,12 @@ inherited by assembled firmware.
 
 | Stage | K2 service | Depends on | Responsibility | Run policy | Base Linux | Developer Boot | Platform | Assembled Firmware |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0 | k2-bootsplash | Display device available | Play the startup animation and release the display when the selected boot mode is ready. | Starts every boot and exits after handoff or final status | — | Yes | Included | Inherited from Platform |
-| 1 | k2-system | Runtime socket directory | Serve local requests for identity, status, and supported file operations. Stay running. | Starts every boot and stays running | — | Yes | — | Yes |
-| 1 | k2-data-layout | UDISK mounted by Alpine | Verify the mount, then create or repair managed directories, permissions, and links. Finish after preparing the layout. | One-shot on every boot | — | Paths required for inspection | — | Paths required by the selected firmware services |
-| 2 | k2-network | `k2-system` for the derived hostname. Wait for verified persistent storage when the network profile is on UDISK or SSH is enabled. | Set the hostname, prepare the network profile, and prepare SSH when enabled. Finish before Alpine starts its interfaces. | One-shot on every boot | — | Yes | — | Yes |
-| 2 | k2-application-settings | `k2-system` for model selection, `k2-data-layout` for verified storage, and bundled defaults | Seed missing settings for the selected applications and printer model. Preserve existing settings, then finish. | One-shot on every boot | — | — | — | For selected applications |
-| 3 | k2-dev-wifi | `k2-data-layout` for verified UDISK and `k2-network` for baseline interface settings | Prepare the staged Wi-Fi profile and radio before Alpine networking starts. Keep the baseline settings when no profile was staged. | One-shot on every boot | — | Yes | — | — |
+| 0 | [k2-bootsplash](k2-bootsplash.md) | Display device available | Play the startup animation and release the display when the selected boot mode is ready. | Starts every boot and exits after handoff or final status | — | Yes | Included | Inherited from Platform |
+| 1 | [k2-system](k2-system.md) | Runtime socket directory | Serve local requests for identity, status, and supported file operations. Stay running. | Starts every boot and stays running | — | Yes | — | Yes |
+| 1 | [k2-data-layout](k2-data-layout.md) | UDISK mounted by Alpine | Verify the mount, then create or repair managed directories, permissions, and links. Finish after preparing the layout. | One-shot on every boot | — | Paths required for inspection | — | Paths required by the selected firmware services |
+| 2 | [k2-network](k2-network.md) | `k2-system` for the derived hostname. Wait for verified persistent storage when the network profile is on UDISK or SSH is enabled. | Set the hostname, prepare the network profile, and prepare SSH when enabled. Finish before Alpine starts its interfaces. | One-shot on every boot | — | Yes | — | Yes |
+| 2 | [k2-application-settings](k2-application-settings.md) | `k2-system` for model selection, `k2-data-layout` for verified storage, and bundled defaults | Seed missing settings for the selected applications and printer model. Preserve existing settings, then finish. | One-shot on every boot | — | — | — | For selected applications |
+| 3 | [k2-dev-wifi](k2-dev-wifi.md) | `k2-data-layout` for verified UDISK and `k2-network` for baseline interface settings | Prepare the staged Wi-Fi profile and radio before Alpine networking starts. Keep the baseline settings when no profile was staged. | One-shot on every boot | — | Yes | — | — |
 
 The build columns show which K2 services each build includes or enables.
 Base Linux supplies the base filesystem and packaged Linux services. Platform

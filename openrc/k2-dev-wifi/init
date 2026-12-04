@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+
+description="Prepare a staged Developer Boot Wi-Fi profile"
+
+depend() {
+    need k2-network k2-data-layout
+    before networking
+}
+
+start() {
+    ebegin "Preparing Developer Boot Wi-Fi"
+    /usr/sbin/k2-dev-wifi -device "${udisk_device:-/dev/mmcblk0p14}"
+    eend $?
+}

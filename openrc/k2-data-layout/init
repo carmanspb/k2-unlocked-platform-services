@@ -1,0 +1,15 @@
+#!/sbin/openrc-run
+
+description="Verify UDISK and reconcile the persistent K2 layout"
+
+depend() {
+    need localmount
+}
+
+start() {
+    ebegin "Preparing K2 persistent storage"
+    /usr/sbin/k2-data-layout "-web=${web_selection:-true}" \
+        "-applications=${layout_applications-klipper,moonraker,touchscreen,camera,creality-bridge}" \
+        -device "${udisk_device:-/dev/mmcblk0p14}" -uid "${layout_uid:-0}" -gid "${layout_gid:-0}"
+    eend $?
+}
