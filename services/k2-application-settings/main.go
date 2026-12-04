@@ -103,14 +103,14 @@ func provision(defaults, target *os.Root, model string, entries []setting) error
 		if err != nil {
 			return err
 		}
-		if err := install(target, entry.Target, content); err != nil {
+		if err := install(target, entry.Target, content, nil); err != nil {
 			return fmt.Errorf("install %q: %w", entry.Target, err)
 		}
 	}
 	return nil
 }
 
-func install(root *os.Root, name string, content []byte) error {
+func install(root *os.Root, name string, content []byte, owner *syscall.Stat_t) error {
 	parent := root
 	if dir := filepath.Dir(name); dir != "." {
 		var err error
@@ -126,6 +126,12 @@ func install(root *os.Root, name string, content []byte) error {
 		return err
 	}
 	defer parent.Remove(temp)
+	if owner != nil {
+		if err := f.Chown(int(owner.Uid), int(owner.Gid)); err != nil {
+			f.Close()
+			return err
+		}
+	}
 	modeErr := f.Chmod(0660)
 	_, writeErr := f.Write(content)
 	syncErr := f.Sync()
@@ -188,7 +194,15 @@ func run() error {
 		return err
 	}
 	defer target.Close()
-	return provision(defaults, target, model, entries)
+	if err := provision(defaults, target, model, entries); err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Target == "klipper/cfs.cfg" {
+			return importCFSState(storage)
+		}
+	}
+	return nil
 }
 
 func main() {

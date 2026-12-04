@@ -36,7 +36,8 @@ The model changes only the source.
 3. It checks every source and the mapping before writing the first file.
 4. It publishes missing files atomically. It skips existing regular files
    and fails on conflicting paths such as directories or symbolic links.
-   It exits successfully once all mapped files are present.
+5. If the mapping includes `klipper/cfs.cfg`, check whether Klipper needs
+   its initial CFS slot profiles.
 
 A failed run can leave files it already published. A later run skips them.
 The job does not create destination directories.
@@ -44,5 +45,21 @@ The job does not create destination directories.
 Use `udisk_device` in `/etc/conf.d/k2-application-settings` to select a
 different block device. For direct invocation, `-defaults`, `-socket`,
 `-mount`, and `-device` override input locations.
+
+### Creality CFS slot profiles
+
+An assembled image provides the Klipper-owned
+`/mnt/UDISK/.k2-unlocked/printer_data/state/` directory. If the layout omits
+that directory, the service skips the import. When the directory exists and
+`filament_box.json` is absent, the service reads `/mnt/UDISK/creality/userdata/box/material_box_info.json`.
+It imports saved material, color, brand, and name for each populated slot
+with a valid CFS identity. Klipper identifies these profiles by the box
+identity and its local slot, so the profiles follow the box if its address
+changes. The stock file is read-only for this operation.
+
+If there are no usable profiles, startup leaves the destination absent.
+An unreadable or malformed stock file is optional and startup continues.
+Failure to publish converted profiles is a startup error. An existing
+regular state file always takes precedence.
 
 See [data layout](k2-data-layout.md) and the [system API](k2-system.md).
