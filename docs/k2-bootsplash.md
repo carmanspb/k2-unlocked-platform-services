@@ -13,7 +13,8 @@ before sending that acknowledgement. Its last frame stays visible during
 handoff. Set `display_gid` in the OpenRC config to grant a trusted
 touchscreen group access to the socket.
 
-In Developer Boot, set `splash_mode=developer` in
+Developer Boot requires no display socket. It reads OpenRC job state
+from `/run/openrc`. To enable this mode, set `splash_mode=developer` in
 `/etc/conf.d/k2-bootsplash`. Set `developer_jobs` to the comma-separated
 OpenRC jobs required by the image. The default waits for `k2-network`
 and `k2-dev-wifi`. The service draws **Developer Boot ready** once these

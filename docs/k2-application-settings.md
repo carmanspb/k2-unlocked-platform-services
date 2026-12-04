@@ -1,22 +1,20 @@
 # k2-application-settings
 
-Seeds the selected applications' settings for the detected printer model.
-Existing settings files retain their contents, ownership, and permissions.
+Installs missing configuration files for the applications chosen by firmware
+assembly. Each row in the build's `settings.json` names the exact source
+file and destination. Existing regular files keep their contents and
+permissions, including files installed on an earlier boot.
 
-## Lifecycle
+## Required inputs
 
-Firmware assembly enables this OpenRC one-shot after `k2-system` and
-`k2-data-layout`. The job requests the factory model and checks every
-selected default before writing files. It installs missing files atomically
-and exits. An interrupted run can retry with the files it already installed.
+| Input | Default location | How it is used |
+| --- | --- | --- |
+| File mapping | `/etc/k2-unlocked/defaults/settings.json` | Firmware assembly lists one `source` and one `target` per file to install. The service does not scan directories to discover applications. |
+| Bundled default files | `/etc/k2-unlocked/defaults/` | Resolve each `source` relative to this directory. Replace `{model}` in the source with `K2Plus` or `K2Pro` from the system API. Sources without the placeholder apply to either model. |
+| Factory model | `/run/k2-unlocked/system.sock` | Connect as a client and send the version 1 `factory.model` request. This socket is required on every run, even if no source uses `{model}`. The job listens on no socket. |
+| Destination directory | `/mnt/UDISK/.k2-unlocked/printer_data/config/printer/` | Resolve each `target` relative to this fixed directory on verified UDISK. Include the destination parent directories in the data layout manifest. |
 
-## Build inputs and command line
-
-Place `settings.json` in `/etc/k2-unlocked/defaults` with one entry for each
-selected file. Source paths are relative to that directory. The service
-expands `{model}` to `K2Plus` or `K2Pro`. Target paths are relative to
-`/mnt/UDISK/.k2-unlocked/printer_data/config/printer`. The data layout
-must provide the target parent directories.
+For example, firmware assembly can provide this file mapping.
 
 ```json
 [
@@ -25,8 +23,26 @@ must provide the target parent directories.
 ]
 ```
 
-Use `-defaults` and `-socket` to override the defaults directory and
-system API socket. Use `-mount` and `-device` to identify the UDISK mount
-and its block device. It uses the
-`factory.model` request and exits nonzero if the model, defaults, or target
-paths fail validation. The job exposes no listening socket.
+On a K2 Plus, the first row copies
+`/etc/k2-unlocked/defaults/klipper/K2Plus.cfg` to
+`/mnt/UDISK/.k2-unlocked/printer_data/config/printer/klipper/printer.cfg`
+if that destination is missing. The target comes from the row.
+The model changes only the source.
+
+## Startup and failure behavior
+
+1. OpenRC waits for `k2-system` and `k2-data-layout`.
+2. The job requests the model, reads the mapping, and verifies the UDISK device.
+3. It checks every source and the mapping before writing the first file.
+4. It publishes missing files atomically. It skips existing regular files
+   and fails on conflicting paths such as directories or symbolic links.
+   It exits successfully once all mapped files are present.
+
+A failed run can leave files it already published. A later run skips them.
+The job does not create destination directories.
+
+Use `udisk_device` in `/etc/conf.d/k2-application-settings` to select a
+different block device. For direct invocation, `-defaults`, `-socket`,
+`-mount`, and `-device` override input locations.
+
+See [data layout](k2-data-layout.md) and the [system API](k2-system.md).
