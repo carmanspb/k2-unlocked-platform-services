@@ -1,0 +1,25 @@
+# Only explicit user-facing categories appear in generated release notes.
+changelog:
+  exclude:
+    labels:
+      - documentation
+      - repository
+      - ci
+      - testing
+      - refactoring
+      - dependencies
+      - maintenance
+      - skip-changelog
+  categories:
+    - title: 🚨 Breaking Changes
+      labels:
+        - breaking-change
+    - title: ✨ New Features
+      labels:
+        - feature
+    - title: ⚡ Improvements
+      labels:
+        - enhancement
+    - title: 🐛 Bug Fixes
+      labels:
+        - bug
