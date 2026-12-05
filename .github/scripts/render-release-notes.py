@@ -7,6 +7,9 @@ from pathlib import Path
 
 HEADING = re.compile(r"^#{2,6}\s+(.+?)\s*$")
 CHANGELOG = "**Full Changelog**:"
+PR_ENTRY = re.compile(
+    r"^([*-] .+) by @\S+ in https://github\.com/[^/\s]+/[^/\s]+/pull/\d+$"
+)
 
 
 def render(template, generated, highlights=""):
@@ -26,7 +29,7 @@ def render(template, generated, highlights=""):
             changelog = line
             current = None
         elif current is not None:
-            sections[current].append(line)
+            sections[current].append(PR_ENTRY.sub(r"\1", line))
 
     if not changelog:
         raise ValueError("GitHub did not generate a full changelog link")
