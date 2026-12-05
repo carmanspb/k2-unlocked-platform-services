@@ -1,6 +1,6 @@
+![K2 Unlocked](https://raw.githubusercontent.com/carmanspb/k2-unlocked/main/assets/banner.png)
+
 <h1 align="center"> K2 Unlocked • Platform Services </h1>
-
-
 
 K2 Unlocked Platform Services is part of [K2 Unlocked FW for Creality K2 series 3D Printers](https://github.com/carmanspb/k2-unlocked):
 
