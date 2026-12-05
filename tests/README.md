@@ -24,8 +24,16 @@ formatting with a disposable drive.
 
 ## Publish a release
 
-To publish a stable release, create and push a `vMAJOR.MINOR.PATCH` tag on
-an approved commit from `main`. For example:
+To publish a stable release from GitHub without using Git commands:
+
+1. Open [Release Platform Services](https://github.com/carmanspb/k2-unlocked-platform-services/actions/workflows/release.yml).
+2. Click **Run workflow** and select `main` as the branch.
+3. Enter a new stable version such as `v0.1.0` in the version field.
+4. Click **Run workflow**. After the checks pass, the workflow creates the
+   tag at the commit it built and publishes the release.
+
+Alternatively, create and push a `vMAJOR.MINOR.PATCH` tag on an approved
+commit from `main`. For example:
 
 ```sh
 git tag -a v0.1.0 -m 'Platform Services v0.1.0'
