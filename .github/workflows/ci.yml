@@ -23,6 +23,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: Test release notes formatting
+        run: python3 -B -m unittest discover -s tests -p test_release_notes.py
       - name: Check formatting and run tests
         run: |
           test -z "$(gofmt -l .)"
