@@ -1,4 +1,5 @@
 name: Release Platform Services
+run-name: Prepare Platform Services ${{ inputs.version || github.ref_name }}
 
 on:
   push:
@@ -10,6 +11,10 @@ on:
       version:
         description: 'Release version (e.g. v0.1.0 or v0.1.0-beta.1)'
         required: true
+        type: string
+      highlights:
+        description: 'Optional release highlights (one or two sentences)'
+        required: false
         type: string
 
 permissions:
@@ -46,13 +51,16 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   publish:
-    name: Publish GitHub release
+    name: Prepare GitHub release draft
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
           name: k2-platform-services-linux-armv7
@@ -74,7 +82,20 @@ jobs:
             gh api --method POST "repos/$GH_REPO/git/refs" \
               -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA" --silent
           fi
-      - name: Create GitHub release
+      - name: Generate and format release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.version || github.ref_name }}
+          RELEASE_HIGHLIGHTS: ${{ inputs.highlights }}
+        run: |
+          gh api --method POST "repos/$GH_REPO/releases/generate-notes" \
+            -f tag_name="$RELEASE_TAG" -f target_commitish="$GITHUB_SHA" \
+            -f configuration_file_path='.github/release.yml' --jq '.body' > generated-notes.md
+          python3 .github/scripts/render-release-notes.py \
+            .github/release-notes-template.md generated-notes.md \
+            --highlights="$RELEASE_HIGHLIGHTS" > release-notes.md
+      - name: Create GitHub release draft
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -84,6 +105,7 @@ jobs:
           if [[ "$RELEASE_TAG" == *-* ]]; then
             flags+=(--prerelease)
           fi
-          gh release create "$RELEASE_TAG" --verify-tag --generate-notes "${flags[@]}" \
+          gh release create "$RELEASE_TAG" --verify-tag --draft --title "$RELEASE_TAG" \
+            --notes-file release-notes.md "${flags[@]}" \
             k2-platform-services-linux-armv7.tar.gz \
             k2-platform-services-linux-armv7.tar.gz.sha256
