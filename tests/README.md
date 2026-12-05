@@ -21,3 +21,25 @@ before importing the tree into a firmware image.
 A printer boot is needed to verify display handoff, radio qualification,
 factory reads on each board, and the OpenRC dependency chain. Test USB
 formatting with a disposable drive.
+
+## Publish a release
+
+To publish a stable release, create and push a `vMAJOR.MINOR.PATCH` tag on
+an approved commit from `main`. For example:
+
+```sh
+git tag -a v0.1.0 -m 'Platform Services v0.1.0'
+git push origin v0.1.0
+```
+
+The [release workflow](../.github/workflows/release.yml) runs the same tests
+and ARMv7 package build as CI. After CI passes, the workflow verifies the
+checksum and publishes a GitHub release with generated release notes and
+these assets:
+
+- `k2-platform-services-linux-armv7.tar.gz`
+- `k2-platform-services-linux-armv7.tar.gz.sha256`
+
+Confirm that both assets appear on the [releases page](https://github.com/carmanspb/k2-unlocked-platform-services/releases).
+Download both files to the same directory and verify the archive with
+`sha256sum -c k2-platform-services-linux-armv7.tar.gz.sha256` before use.
