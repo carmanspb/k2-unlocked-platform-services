@@ -33,11 +33,11 @@ Startup now supports saved profiles.
 
 ## ✨ New Features
 
-* Added profiles by @owner in https://github.com/example/repo/pull/1
+* Added profiles
 
 ## 🐛 Bug Fixes
 
-* Fixed startup by @owner in https://github.com/example/repo/pull/2
+* Fixed startup
 
 ---
 
@@ -46,6 +46,21 @@ Startup now supports saved profiles.
         self.assertEqual(
             RENDER(TEMPLATE, generated, "Startup now supports saved profiles."), expected
         )
+
+    def test_removes_attribution_but_preserves_title_mentions(self):
+        generated = (
+            "### ⚡ Improvements\n"
+            "* Improved notifications for @users by @automation[bot] "
+            "in https://github.com/example/repo/pull/42\n"
+            "* Kept a manually written entry\n\n"
+            f"{CHANGELOG}"
+        )
+        notes = RENDER(TEMPLATE, generated)
+        self.assertIn("* Improved notifications for @users\n", notes)
+        self.assertIn("* Kept a manually written entry", notes)
+        self.assertNotIn("automation[bot]", notes)
+        self.assertNotIn("/pull/42", notes)
+        self.assertIn(CHANGELOG, notes)
 
     def test_empty_categories_and_contributors_are_omitted(self):
         generated = f"## New Contributors\n* @owner\n\n{CHANGELOG}\n"
