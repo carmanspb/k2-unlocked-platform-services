@@ -4,10 +4,11 @@ on:
   push:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-*'
   workflow_dispatch:
     inputs:
       version:
-        description: 'Stable release version (e.g. v0.1.0)'
+        description: 'Release version (e.g. v0.1.0 or v0.1.0-beta.1)'
         required: true
         type: string
 
@@ -32,8 +33,11 @@ jobs:
             echo "::error::Manual releases must run from main."
             exit 1
           fi
-          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "::error::Use a stable version such as v0.1.0."
+          number='(0|[1-9][0-9]*)'
+          identifier="($number|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+          version="^v$number\\.$number\\.$number(-$identifier(\\.$identifier)*)?$"
+          if [[ ! "$RELEASE_TAG" =~ $version ]]; then
+            echo "::error::Use a version such as v0.1.0 or v0.1.0-beta.1."
             exit 1
           fi
 
@@ -76,6 +80,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.version || github.ref_name }}
         run: |
-          gh release create "$RELEASE_TAG" --verify-tag --generate-notes \
+          flags=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$RELEASE_TAG" --verify-tag --generate-notes "${flags[@]}" \
             k2-platform-services-linux-armv7.tar.gz \
             k2-platform-services-linux-armv7.tar.gz.sha256

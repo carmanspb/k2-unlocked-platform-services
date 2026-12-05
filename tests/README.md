@@ -24,15 +24,17 @@ formatting with a disposable drive.
 
 ## Publish a release
 
-To publish a stable release from GitHub without using Git commands:
+To publish a release from GitHub without using Git commands:
 
 1. Open [Release Platform Services](https://github.com/carmanspb/k2-unlocked-platform-services/actions/workflows/release.yml).
 2. Click **Run workflow** and select `main` as the branch.
-3. Enter a new stable version such as `v0.1.0` in the version field.
+3. Enter a new version such as `v0.1.0` or `v0.1.0-beta.1` in the version field.
 4. Click **Run workflow**. After the checks pass, the workflow creates the
-   tag at the commit it built and publishes the release.
+   tag at the commit it built and publishes the release. Versions with a
+   prerelease suffix are marked as prereleases on GitHub.
 
-Alternatively, create and push a `vMAJOR.MINOR.PATCH` tag on an approved
+Alternatively, create and push a `vMAJOR.MINOR.PATCH` or
+`vMAJOR.MINOR.PATCH-PRERELEASE` tag on an approved
 commit from `main`. For example:
 
 ```sh
