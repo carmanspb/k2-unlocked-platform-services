@@ -101,7 +101,7 @@ func run() error {
 	if err := prepareInterfaces(src, dst, *persistent); err != nil {
 		return fmt.Errorf("prepare interfaces: %w", err)
 	}
-	if storage != nil {
+	if *wifi {
 		if err := prepareWiFi(storage, dst, *runtime); err != nil {
 			log.Printf("Wi-Fi preparation unavailable: %v", err)
 		}
