@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/carmanspb/k2-unlocked-platform-services/internal/bootfile"
+	"github.com/carmanspb/k2-unlocked-platform-services/internal/udisk"
 )
 
 const hostKey = "dropbear_ed25519_host_key"
@@ -37,12 +38,15 @@ func loadHash(secrets *os.Root, bundled string) (string, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		image, err := os.OpenRoot(filepath.Dir(bundled))
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("open packaged password directory %s: %w", filepath.Dir(bundled), err)
 		}
 		defer image.Close()
 		saved, err = bootfile.Read(image, filepath.Base(bundled), 256, false)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("read packaged password hash %s: %w", bundled, err)
+		}
+		if err != nil {
+			return "", fmt.Errorf("save persistent password hash: %w", err)
 		}
 		if !validHash.MatchString(strings.TrimSuffix(string(saved), "\n")) {
 			return "", errors.New("invalid packaged root password hash")
@@ -53,7 +57,7 @@ func loadHash(secrets *os.Root, bundled string) (string, error) {
 		saved, err = bootfile.Read(secrets, hashFile, 256, true)
 	}
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("read persistent password hash: %w", err)
 	}
 	hash := strings.TrimSuffix(string(saved), "\n")
 	if !validHash.MatchString(hash) {
@@ -92,11 +96,11 @@ func prepareSSH(secrets, runtime *os.Root, bundled, runtimePath string) error {
 		return errors.New("SSH storage must be a root-owned private directory")
 	}
 	if err := runtime.Mkdir("ssh", 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
+		return fmt.Errorf("create runtime SSH directory %s: %w", runtimePath, err)
 	}
 	ssh, err := bootfile.OpenDir(runtime, "ssh")
 	if err != nil {
-		return err
+		return fmt.Errorf("open runtime SSH directory %s: %w", runtimePath, err)
 	}
 	defer ssh.Close()
 	info, err = ssh.Stat(".")
@@ -110,7 +114,7 @@ func prepareSSH(secrets, runtime *os.Root, bundled, runtimePath string) error {
 	if errors.Is(err, os.ErrNotExist) {
 		temp, err := os.MkdirTemp(runtimePath, ".key-")
 		if err != nil {
-			return err
+			return fmt.Errorf("create temporary host-key directory in %s: %w", runtimePath, err)
 		}
 		defer os.RemoveAll(temp)
 		if err := dropbearKey("-t", "ed25519", "-f", filepath.Join(temp, hostKey)); err != nil {
@@ -118,29 +122,29 @@ func prepareSSH(secrets, runtime *os.Root, bundled, runtimePath string) error {
 		}
 		tempRoot, err := os.OpenRoot(temp)
 		if err != nil {
-			return err
+			return fmt.Errorf("open temporary host-key directory: %w", err)
 		}
 		defer tempRoot.Close()
 		key, err = bootfile.Read(tempRoot, hostKey, 8192, true)
 		if err != nil {
-			return err
+			return fmt.Errorf("read generated host key: %w", err)
 		}
 		if err := bootfile.Publish(secrets, hostKey, key, 0600, false); err != nil && !errors.Is(err, os.ErrExist) {
-			return err
+			return fmt.Errorf("save persistent SSH host key: %w", err)
 		}
 		key, err = bootfile.Read(secrets, hostKey, 8192, true)
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("read persistent SSH host key: %w", err)
 	}
 	if !bytes.HasPrefix(key, []byte("\x00\x00\x00\x0bssh-ed25519")) {
 		return errors.New("invalid persistent Ed25519 host key")
 	}
 	if err := bootfile.Publish(ssh, hostKey, key, 0600, true); err != nil {
-		return err
+		return fmt.Errorf("publish runtime host key %s: %w", filepath.Join(runtimePath, hostKey), err)
 	}
 	if err := dropbearKey("-y", "-f", filepath.Join(runtimePath, hostKey)); err != nil {
-		return err
+		return fmt.Errorf("check runtime host key: %w", err)
 	}
 	hash, err := loadHash(secrets, bundled)
 	if err != nil {
@@ -153,7 +157,7 @@ func prepareSSH(secrets, runtime *os.Root, bundled, runtimePath string) error {
 	defer etc.Close()
 	data, err := bootfile.Read(etc, "shadow", 64<<10, false)
 	if err != nil {
-		return err
+		return fmt.Errorf("read /etc/shadow: %w", err)
 	}
 	shadow, err := shadowFor(data, hash)
 	if err != nil {
@@ -175,13 +179,53 @@ func prepareSSH(secrets, runtime *os.Root, bundled, runtimePath string) error {
 		return err
 	}
 	if err := bootfile.Publish(ssh, "shadow", shadow, 0600, true); err != nil {
-		return err
+		return fmt.Errorf("write runtime shadow %s: %w", target, err)
 	}
 	if err := syscall.Mount(target, "/etc/shadow", "", syscall.MS_BIND, ""); err != nil {
-		return err
+		return fmt.Errorf("bind runtime shadow onto /etc/shadow: %w", err)
 	}
 	if err := syscall.Mount("", "/etc/shadow", "", syscall.MS_REMOUNT|syscall.MS_BIND|syscall.MS_RDONLY, ""); err != nil {
-		return errors.Join(err, syscall.Unmount("/etc/shadow", 0))
+		return errors.Join(fmt.Errorf("make /etc/shadow bind mount read-only: %w", err), syscall.Unmount("/etc/shadow", 0))
 	}
 	return nil
+}
+
+func prepareStoredSSH(storage, runtime *os.Root, bundled, runtimePath string, report bool) error {
+	const directory = ".k2-unlocked/system/platform/private"
+	secrets, err := bootfile.OpenDir(storage, directory)
+	if err != nil {
+		return fmt.Errorf("open SSH storage directory %s: %w", directory, err)
+	}
+	defer secrets.Close()
+	result := prepareSSH(secrets, runtime, bundled, filepath.Join(runtimePath, "ssh"))
+	if report {
+		info, err := secrets.Stat(".")
+		if err == nil && info.Mode().Perm() == 0700 && info.Sys().(*syscall.Stat_t).Uid == 0 {
+			message := "SSH credentials prepared"
+			if result != nil {
+				message = "SSH preparation failed: " + result.Error()
+			}
+			if err := bootfile.Publish(secrets, "ssh-startup.txt", []byte(message+"\n"), 0600, true); err != nil {
+				return errors.Join(result, fmt.Errorf("save SSH startup report: %w", err))
+			}
+		}
+	}
+	return result
+}
+
+func runSSH(mount, device, bundled, runtimePath string, report bool) error {
+	storage, err := udisk.Open(mount, device)
+	if err != nil {
+		return fmt.Errorf("verify UDISK for SSH: %w", err)
+	}
+	defer storage.Close()
+	if err := os.MkdirAll(runtimePath, 0755); err != nil {
+		return fmt.Errorf("create SSH runtime root: %w", err)
+	}
+	runtime, err := os.OpenRoot(runtimePath)
+	if err != nil {
+		return fmt.Errorf("open SSH runtime root: %w", err)
+	}
+	defer runtime.Close()
+	return prepareStoredSSH(storage, runtime, bundled, runtimePath, report)
 }

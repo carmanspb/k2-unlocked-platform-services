@@ -62,6 +62,8 @@ jobs:
             "$package/etc/k2-unlocked/data-layout-assembled.json"
           install -D -m 0644 services/k2-network/interfaces \
             "$package/etc/k2-unlocked/network/interfaces"
+          install -D -m 0755 openrc/k2-ssh-prepare/init \
+            "$package/etc/init.d/k2-ssh-prepare"
           tar --sort=name --owner=0 --group=0 --numeric-owner -C "$package" -czf k2-platform-services-linux-armv7.tar.gz .
           sha256sum k2-platform-services-linux-armv7.tar.gz > k2-platform-services-linux-armv7.tar.gz.sha256
       - uses: actions/upload-artifact@v6

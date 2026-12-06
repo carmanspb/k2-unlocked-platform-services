@@ -1,10 +1,25 @@
 package main
 
 import (
+	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestMissingPackagedSSHPasswordNamesFailingInput(t *testing.T) {
+	secrets, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer secrets.Close()
+	path := filepath.Join(t.TempDir(), "root-password.sha512")
+	_, err = loadHash(secrets, path)
+	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "read packaged password hash "+path) {
+		t.Fatalf("incorrect diagnostic for missing packaged password: %v", err)
+	}
+}
 
 func TestPrepareInterfaces(t *testing.T) {
 	src, err := os.OpenRoot(t.TempDir())
