@@ -96,6 +96,11 @@ func run() error {
 	if err := prepareInterfaces(src, dst, *persistent); err != nil {
 		return fmt.Errorf("prepare interfaces: %w", err)
 	}
+	if storage != nil {
+		if err := prepareWiFi(storage, dst, *runtime); err != nil {
+			log.Printf("Wi-Fi preparation unavailable: %v", err)
+		}
+	}
 	if *ssh {
 		secrets, err := bootfile.OpenDir(storage, ".k2-unlocked/system/platform/private")
 		if err != nil {
