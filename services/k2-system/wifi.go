@@ -306,7 +306,7 @@ func (p *platform) wifiConnect(ctx context.Context, input struct{ SSID, Password
 	if err := bootfile.Publish(persistent, persistentProfile, data, 0600, true); err != nil {
 		return nil, err
 	}
-	return map[string]bool{"connected": true}, nil
+	return p.addressAfterJoin(ctx), nil
 }
 
 func wpaPSK(password, ssid string) string {
