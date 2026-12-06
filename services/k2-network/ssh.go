@@ -33,31 +33,32 @@ func dropbearKey(args ...string) error {
 	return nil
 }
 
-func loadHash(secrets *os.Root, bundled string) (string, error) {
-	saved, err := bootfile.Read(secrets, hashFile, 256, true)
-	if errors.Is(err, os.ErrNotExist) {
-		image, err := os.OpenRoot(filepath.Dir(bundled))
-		if err != nil {
-			return "", fmt.Errorf("open packaged password directory %s: %w", filepath.Dir(bundled), err)
-		}
-		defer image.Close()
-		saved, err = bootfile.Read(image, filepath.Base(bundled), 256, false)
-		if err != nil {
-			return "", fmt.Errorf("read packaged password hash %s: %w", bundled, err)
-		}
-		if err != nil {
-			return "", fmt.Errorf("save persistent password hash: %w", err)
-		}
-		if !validHash.MatchString(strings.TrimSuffix(string(saved), "\n")) {
-			return "", errors.New("invalid packaged root password hash")
-		}
-		if err := bootfile.Publish(secrets, hashFile, saved, 0600, false); err != nil && !errors.Is(err, os.ErrExist) {
-			return "", err
-		}
-		saved, err = bootfile.Read(secrets, hashFile, 256, true)
-	}
+func seedPasswordHash(secrets *os.Root, bundled string) error {
+	image, err := os.OpenRoot(filepath.Dir(bundled))
 	if err != nil {
-		return "", fmt.Errorf("read persistent password hash: %w", err)
+		return fmt.Errorf("open packaged password directory %s: %w", filepath.Dir(bundled), err)
+	}
+	defer image.Close()
+	saved, err := bootfile.Read(image, filepath.Base(bundled), 256, false)
+	if err != nil {
+		return fmt.Errorf("read packaged password hash %s: %w", bundled, err)
+	}
+	if !validHash.MatchString(strings.TrimSuffix(string(saved), "\n")) {
+		return errors.New("invalid packaged root password hash")
+	}
+	if err := bootfile.Publish(secrets, hashFile, saved, 0600, false); err != nil && !errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("save persistent password hash: %w", err)
+	}
+	return nil
+}
+
+func loadHash(secrets *os.Root, bundled string) (string, error) {
+	saved, err := readOrSeedCredential(
+		func() ([]byte, error) { return bootfile.Read(secrets, hashFile, 256, true) },
+		func() error { return seedPasswordHash(secrets, bundled) },
+	)
+	if err != nil {
+		return "", fmt.Errorf("prepare persistent password hash: %w", err)
 	}
 	hash := strings.TrimSuffix(string(saved), "\n")
 	if !validHash.MatchString(hash) {
@@ -111,18 +112,15 @@ func seedHostKey(secrets *os.Root, runtimePath string) error {
 	return nil
 }
 
-func readOrSeedHostKey(read func() ([]byte, error), seed func() error) ([]byte, error) {
-	key, err := read()
-	if errors.Is(err, os.ErrNotExist) {
-		if err := seed(); err != nil {
-			return nil, err
-		}
-		key, err = read()
+func readOrSeedCredential(read func() ([]byte, error), seed func() error) ([]byte, error) {
+	data, err := read()
+	if !errors.Is(err, os.ErrNotExist) {
+		return data, err
 	}
-	if err != nil {
-		return nil, fmt.Errorf("read persistent SSH host key: %w", err)
+	if err := seed(); err != nil {
+		return nil, err
 	}
-	return key, nil
+	return read()
 }
 
 func prepareSSH(secrets, runtime *os.Root, bundled, runtimePath string) error {
@@ -148,12 +146,12 @@ func prepareSSH(secrets, runtime *os.Root, bundled, runtimePath string) error {
 	if info.Mode().Perm() != 0700 || info.Sys().(*syscall.Stat_t).Uid != 0 {
 		return errors.New("SSH runtime directory must be private")
 	}
-	key, err := readOrSeedHostKey(
+	key, err := readOrSeedCredential(
 		func() ([]byte, error) { return bootfile.Read(secrets, hostKey, 8192, true) },
 		func() error { return seedHostKey(secrets, runtimePath) },
 	)
 	if err != nil {
-		return err
+		return fmt.Errorf("prepare persistent SSH host key: %w", err)
 	}
 	if !bytes.HasPrefix(key, []byte("\x00\x00\x00\x0bssh-ed25519")) {
 		return errors.New("invalid persistent Ed25519 host key")
