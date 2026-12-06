@@ -21,6 +21,22 @@ func TestMissingPackagedSSHPasswordNamesFailingInput(t *testing.T) {
 	}
 }
 
+func TestFreshHostKeyIsReadAfterSeeding(t *testing.T) {
+	var saved []byte
+	key, err := readOrSeedHostKey(func() ([]byte, error) {
+		if saved == nil {
+			return nil, os.ErrNotExist
+		}
+		return saved, nil
+	}, func() error {
+		saved = []byte("synthetic host key")
+		return nil
+	})
+	if err != nil || string(key) != "synthetic host key" {
+		t.Fatalf("generated key was not recovered: %q, %v", key, err)
+	}
+}
+
 func TestPrepareInterfaces(t *testing.T) {
 	src, err := os.OpenRoot(t.TempDir())
 	if err != nil {

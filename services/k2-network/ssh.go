@@ -87,6 +87,44 @@ func shadowFor(data []byte, hash string) ([]byte, error) {
 	return []byte(strings.Join(lines, "\n")), nil
 }
 
+func seedHostKey(secrets *os.Root, runtimePath string) error {
+	temp, err := os.MkdirTemp(runtimePath, ".key-")
+	if err != nil {
+		return fmt.Errorf("create temporary host-key directory in %s: %w", runtimePath, err)
+	}
+	defer os.RemoveAll(temp)
+	if err := dropbearKey("-t", "ed25519", "-f", filepath.Join(temp, hostKey)); err != nil {
+		return err
+	}
+	tempRoot, err := os.OpenRoot(temp)
+	if err != nil {
+		return fmt.Errorf("open temporary host-key directory: %w", err)
+	}
+	defer tempRoot.Close()
+	key, err := bootfile.Read(tempRoot, hostKey, 8192, true)
+	if err != nil {
+		return fmt.Errorf("read generated host key: %w", err)
+	}
+	if err := bootfile.Publish(secrets, hostKey, key, 0600, false); err != nil && !errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("save persistent SSH host key: %w", err)
+	}
+	return nil
+}
+
+func readOrSeedHostKey(read func() ([]byte, error), seed func() error) ([]byte, error) {
+	key, err := read()
+	if errors.Is(err, os.ErrNotExist) {
+		if err := seed(); err != nil {
+			return nil, err
+		}
+		key, err = read()
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read persistent SSH host key: %w", err)
+	}
+	return key, nil
+}
+
 func prepareSSH(secrets, runtime *os.Root, bundled, runtimePath string) error {
 	info, err := secrets.Stat(".")
 	if err != nil {
@@ -110,32 +148,12 @@ func prepareSSH(secrets, runtime *os.Root, bundled, runtimePath string) error {
 	if info.Mode().Perm() != 0700 || info.Sys().(*syscall.Stat_t).Uid != 0 {
 		return errors.New("SSH runtime directory must be private")
 	}
-	key, err := bootfile.Read(secrets, hostKey, 8192, true)
-	if errors.Is(err, os.ErrNotExist) {
-		temp, err := os.MkdirTemp(runtimePath, ".key-")
-		if err != nil {
-			return fmt.Errorf("create temporary host-key directory in %s: %w", runtimePath, err)
-		}
-		defer os.RemoveAll(temp)
-		if err := dropbearKey("-t", "ed25519", "-f", filepath.Join(temp, hostKey)); err != nil {
-			return err
-		}
-		tempRoot, err := os.OpenRoot(temp)
-		if err != nil {
-			return fmt.Errorf("open temporary host-key directory: %w", err)
-		}
-		defer tempRoot.Close()
-		key, err = bootfile.Read(tempRoot, hostKey, 8192, true)
-		if err != nil {
-			return fmt.Errorf("read generated host key: %w", err)
-		}
-		if err := bootfile.Publish(secrets, hostKey, key, 0600, false); err != nil && !errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("save persistent SSH host key: %w", err)
-		}
-		key, err = bootfile.Read(secrets, hostKey, 8192, true)
-	}
+	key, err := readOrSeedHostKey(
+		func() ([]byte, error) { return bootfile.Read(secrets, hostKey, 8192, true) },
+		func() error { return seedHostKey(secrets, runtimePath) },
+	)
 	if err != nil {
-		return fmt.Errorf("read persistent SSH host key: %w", err)
+		return err
 	}
 	if !bytes.HasPrefix(key, []byte("\x00\x00\x00\x0bssh-ed25519")) {
 		return errors.New("invalid persistent Ed25519 host key")
