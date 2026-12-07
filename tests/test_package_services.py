@@ -87,6 +87,20 @@ class ServiceVersionTests(unittest.TestCase):
         self.assertEqual(plan["k2-network"]["release_tag"], "v4.0.0")
         self.assertEqual(plan["k2-system"], previous["k2-system"])
 
+    def test_preparation_replaces_stale_version_map_before_planning(self):
+        with tempfile.TemporaryDirectory() as temp:
+            metadata = Path(temp) / "metadata.json"
+            metadata.write_text(json.dumps({"schema_version": 1, "release_tag": "v4.0.0",
+                                           "repository": "owner/repo", "service_versions": {}}))
+            with patch.object(PACKAGER, "SERVICES", {"k2-network": {}}), \
+                    patch.object(PACKAGER, "run", return_value="go version"), \
+                    patch.object(PACKAGER, "fingerprint", return_value="changed"):
+                result, plan = PACKAGER.reviewed_metadata(
+                    metadata, "v4.0.0", "owner/repo", {}, validate_source=False,
+                    service_versions={"k2-network": "1.2.0"})
+            self.assertEqual(result["service_versions"], {"k2-network": "1.2.0"})
+            self.assertEqual(plan["k2-network"]["version"], "1.2.0")
+
     def test_invalid_service_version_assignments_fail(self):
         previous = {"k2-network": {"version": "1.0.0", "input_sha256": "prior"}}
         with patch.object(PACKAGER, "SERVICES", {"k2-network": {}}), \

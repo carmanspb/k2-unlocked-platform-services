@@ -129,7 +129,7 @@ def service_plan(tag, previous, versions=None):
     return proposed
 
 
-def reviewed_metadata(path, tag, repo, previous, *, validate_source=True):
+def reviewed_metadata(path, tag, repo, previous, *, validate_source=True, service_versions=None):
     metadata = json.loads(path.read_text())
     if (metadata["schema_version"] != 1 or metadata["release_tag"] != tag
             or metadata["repository"] != repo):
@@ -138,6 +138,8 @@ def reviewed_metadata(path, tag, repo, previous, *, validate_source=True):
         subprocess.run(["git", "merge-base", "--is-ancestor", metadata["commit"], "HEAD"], check=True)
         subprocess.run(["git", "diff", "--exit-code", metadata["commit"], "HEAD",
                         "--", ".", ":(exclude)release-metadata.json"], check=True)
+    if service_versions is not None:
+        metadata["service_versions"] = service_versions
     proposed = service_plan(tag, previous, metadata.get("service_versions"))
     if validate_source and metadata["services"] != proposed:
         raise ValueError("Service versions or build inputs changed since preparation")
@@ -253,13 +255,12 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.prepare:
         metadata = json.loads(args.metadata.read_text())
+        versions = json.loads(args.service_versions.read_text()) if args.service_versions else None
         with tempfile.TemporaryDirectory() as work:
             previous = previous_manifest(args.repo, metadata["starting_tag"], Path(work))
             metadata, proposed = reviewed_metadata(args.metadata, args.tag, args.repo,
-                                                   previous, validate_source=False)
-            if args.service_versions:
-                metadata["service_versions"] = json.loads(args.service_versions.read_text())
-                proposed = service_plan(args.tag, previous, metadata["service_versions"])
+                                                   previous, validate_source=False,
+                                                   service_versions=versions)
         metadata["services"] = proposed
         args.metadata.write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n")
     else:
