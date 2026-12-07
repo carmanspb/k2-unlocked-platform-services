@@ -1,5 +1,30 @@
 # Platform Services release preparation flow
 
+## Prepare candidate assets
+
+Use **Prepare Platform Services release assets** to build the complete service
+collection before distribution approval. Select `develop` for alpha or beta,
+or `main` for stable. During migration, supply the owner-selected aggregate
+`initial-version` and per-service `initial-versions` map. Later runs calculate
+the aggregate and independent service versions automatically. The optional
+`source-sha` must belong to the selected branch's history.
+
+The workflow collects dependencies centrally, generates the shared categorized
+notes, verifies service behavior, and builds or reuses payloads. Download its
+`service-release-assets` artifact to inspect the complete service manifest,
+individual archives, aggregate archive, release metadata, notes, and source
+provenance. The workflow summary records the artifact ID and SHA-256 digest.
+Pass that exact artifact identity to central Package Feed preparation. The
+workflow creates no metadata PR or GitHub Release.
+
+The central coordinator reviews the dependency combination before generating
+APKs. It creates release drafts for alpha/beta or publishes stable releases
+after the applicable distribution promotion. Finalization reserves namespaced
+service tags only for changed services and preserves original source identity
+for reused payloads.
+
+## Publish through the existing release workflow
+
 Allow GitHub Actions to create pull requests in the repository workflow
 settings. The preparation workflow uses the built-in `GITHUB_TOKEN`.
 Approve workflow execution on the generated PR when GitHub prompts for it.

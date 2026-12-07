@@ -1,0 +1,200 @@
+name: Prepare Platform Services release assets
+run-name: Prepare Platform Services ${{ inputs.channel }}
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Release channel
+        type: choice
+        options: [alpha, beta, stable]
+        default: alpha
+      source-sha:
+        description: Optional source commit on the selected branch history
+        type: string
+        default: ''
+      initial-version:
+        description: Owner-selected initial aggregate version without v prefix
+        type: string
+        default: ''
+      initial-versions:
+        description: JSON service-to-version map for initial service baselines
+        type: string
+        default: '{}'
+      highlights:
+        description: Optional user-facing release highlights
+        type: string
+        default: ''
+      force-rebuild:
+        description: Rebuild service payloads without restoring cached payloads
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: prepare-platform-services-${{ inputs.channel }}
+  cancel-in-progress: false
+jobs:
+  select:
+    name: Select release source and aggregate version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      source-sha: ${{ steps.source.outputs.sha }}
+      tag: ${{ steps.channel.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source branch and commit
+        id: source
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          SOURCE_SHA: ${{ inputs.source-sha || github.sha }}
+        run: |
+          expected=develop
+          if [[ "$CHANNEL" == stable ]]; then expected=main; fi
+          [[ "$GITHUB_REF" == "refs/heads/$expected" ]]
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$SOURCE_SHA" "$GITHUB_SHA"
+          git checkout --detach "$SOURCE_SHA"
+          echo "sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+          python3 - <<'PYCODE'
+          import os, re, subprocess
+          tags = subprocess.check_output(['git', 'tag', '--list'], text=True).splitlines()
+          found = any(re.fullmatch(r'v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)', tag) for tag in tags)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'has-baseline={str(found).lower()}\n')
+          PYCODE
+      - name: Calculate aggregate semantic version
+        id: version
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@671953cee178a781b19be13ce3d03345972764c8
+        with:
+          change-path: services internal openrc go.mod go.sum .github/scripts/package-services.py :(exclude)**/*_test.go :(exclude)**/*.md
+      - name: Select aggregate release channel
+        id: channel
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-channel@81d1114636d34815ac4df31d9a704f96a06ed2d1
+        with:
+          base-version: ${{ steps.version.outputs.version }}
+          previous-version: ${{ steps.source.outputs.has-baseline == 'true' && steps.version.outputs.previous-version || '' }}
+          initial-version: ${{ inputs.initial-version }}
+          channel: ${{ inputs.channel }}
+  versions:
+    name: Calculate independent service versions
+    needs: select
+    permissions:
+      contents: write
+    uses: ./.github/workflows/service-versions.yml
+    with:
+      source-sha: ${{ needs.select.outputs.source-sha }}
+      initial-versions: ${{ inputs.initial-versions }}
+      channel: ${{ inputs.channel }}
+  build:
+    name: Collect metadata and prepare verified service assets
+    needs: [select, versions]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.select.outputs.source-sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: carmanspb/k2-unlocked-package-feed
+          ref: 7517d9fef3744c58c59a7678c95d91c552272e21
+          path: .release-tools
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: service-versions
+          path: .release-plan
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.mod
+      - name: Restore verified service payloads
+        if: '!inputs.force-rebuild'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .service-cache
+          key: service-payloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', '.github/scripts/package-services.py') }}-${{ needs.select.outputs.source-sha }}
+          restore-keys: |
+            service-payloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', '.github/scripts/package-services.py') }}-
+      - name: Collect dependencies centrally and assign service versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.select.outputs.tag }}
+          SOURCE_SHA: ${{ needs.select.outputs.source-sha }}
+        run: |
+          python3 .release-tools/scripts/collect_release_requirements.py \
+            --repository "$GITHUB_REPOSITORY" --commit "$SOURCE_SHA" --checkout . \
+            --release-tag "$RELEASE_TAG" --output release-metadata.json
+          python3 .github/scripts/package-services.py . --prepare --tag "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" --metadata release-metadata.json \
+            --service-versions .release-plan/service-versions.json
+      - name: Generate shared categorized release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.select.outputs.tag }}
+          SOURCE_SHA: ${{ needs.select.outputs.source-sha }}
+          HIGHLIGHTS: ${{ inputs.highlights }}
+        run: |
+          starting=$(python3 -c 'import json; print(json.load(open("release-metadata.json"))["starting_tag"])')
+          python3 .release-tools/.github/actions/release-notes/render.py \
+            --repository "$GITHUB_REPOSITORY" --source "$SOURCE_SHA" --version "$RELEASE_TAG" \
+            --starting-tag "$starting" --highlights "$HIGHLIGHTS" > release-notes.md
+      - name: Verify host behavior
+        run: |
+          python3 -B -m unittest discover -s tests
+          test -z "$(gofmt -l services internal)"
+          for script in openrc/*/init; do sh -n "$script"; done
+          go vet ./...
+          go test -race ./...
+      - name: Build or reuse individual service payloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.select.outputs.tag }}
+        run: |
+          python3 .github/scripts/package-services.py . --tag "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" --metadata release-metadata.json --cache .service-cache
+          sha256sum -c k2-platform-services-linux-armv7.tar.gz.sha256
+      - name: Record selected source and workflow identity
+        env:
+          SOURCE_SHA: ${{ needs.select.outputs.source-sha }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          Path('service-version-plan.json').write_bytes(Path('.release-plan/service-version-plan.json').read_bytes())
+          Path('candidate-build.json').write_text(json.dumps({
+              'repository': os.environ['GITHUB_REPOSITORY'], 'source_commit': os.environ['SOURCE_SHA'],
+              'workflow_commit': os.environ['GITHUB_SHA'], 'run_id': int(os.environ['GITHUB_RUN_ID']),
+              'branch': os.environ['GITHUB_REF_NAME'], 'workflow': '.github/workflows/prepare-release.yml',
+          }, indent=2) + '\n')
+          PY
+      - name: Upload candidate release assets
+        id: upload
+        uses: actions/upload-artifact@v6
+        with:
+          name: service-release-assets
+          if-no-files-found: error
+          path: |
+            k2-*-linux-armv7.tar.gz
+            k2-platform-services-linux-armv7.tar.gz.sha256
+            services-manifest.json
+            release-metadata.json
+            candidate-build.json
+            release-notes.md
+            service-version-plan.json
+      - name: Record immutable artifact identity
+        env:
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+        run: |
+          printf 'Service assets artifact `%s`, SHA-256 `%s`\n' "$ARTIFACT_ID" "$ARTIFACT_DIGEST" >> "$GITHUB_STEP_SUMMARY"
