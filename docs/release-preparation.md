@@ -38,6 +38,17 @@ release version for changed services.
 Regular CI packages `k2-dev-wifi` for Developer Boot. Release metadata and
 release archives omit this development-only service.
 
+CI restores the Go compiler cache and a checksum-verified service payload
+cache. Each payload fingerprint includes its Go dependency sources, toolchain,
+OpenRC files, packaged assets, and packaging script. Matching payloads retain
+their original build source commit. Changed inputs rebuild only the affected
+payloads. To rebuild every payload, run **Platform services** manually and
+select **force-rebuild**. For local builds, pass `--cache CACHE_DIRECTORY` to
+`package-services.py` to reuse payloads, or omit it to rebuild them.
+Documentation-only changes keep the required CI job successful while skipping
+service tests, Docker validation, and packaging. Explicit release builds run
+those checks even when the commit changes only release metadata.
+
 The release includes:
 
 - `release-metadata.json` as reviewed and merged.

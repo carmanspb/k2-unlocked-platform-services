@@ -6,6 +6,15 @@ on:
       release-tag:
         type: string
         default: ''
+      force-rebuild:
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      force-rebuild:
+        description: Rebuild service payloads without restoring cached payloads
+        type: boolean
+        default: false
   push:
     branches: [main]
   pull_request:
@@ -24,13 +33,29 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Check whether service build inputs changed
+        id: changes
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/build-changes@5792c2ac7e37ec2ca557749f7280c442c0b29651
+        with:
+          force: ${{ inputs.force-rebuild || inputs.release-tag != '' }}
       - uses: actions/setup-go@v6
+        if: steps.changes.outputs.build == 'true'
         with:
           go-version-file: go.mod
-          cache: false
+          cache-dependency-path: go.mod
+      - name: Restore verified service payloads
+        if: steps.changes.outputs.build == 'true' && !inputs.force-rebuild
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .service-cache
+          key: service-payloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', '.github/scripts/package-services.py') }}-${{ github.sha }}
+          restore-keys: |
+            service-payloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', '.github/scripts/package-services.py') }}-
       - name: Test OpenRC startup and service packaging
+        if: steps.changes.outputs.build == 'true'
         run: python3 -B -m unittest discover -s tests
       - name: Validate nginx configuration on Alpine
+        if: steps.changes.outputs.build == 'true'
         run: |
           docker run --rm -v "$PWD/services/k2-unlocked-ngnix-config:/configuration:ro" alpine:3.24.4 sh -ec '
             apk add --no-cache nginx
@@ -41,6 +66,7 @@ jobs:
             nginx -t
           '
       - name: Check formatting and run tests
+        if: steps.changes.outputs.build == 'true'
         run: |
           test -z "$(gofmt -l .)"
           for script in openrc/*/init; do sh -n "$script"; done
@@ -48,19 +74,22 @@ jobs:
           go test -race -coverpkg=./... -coverprofile=coverage.out ./...
           go tool cover -func=coverage.out
       - name: Build Linux ARMv7 packages
+        if: steps.changes.outputs.build == 'true'
         env:
           RELEASE_TAG: ${{ inputs.release-tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
           if [[ -n "$RELEASE_TAG" ]]; then
             python3 .github/scripts/package-services.py . \
-              --tag "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --metadata release-metadata.json
+              --tag "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --metadata release-metadata.json \
+              --cache .service-cache
           else
-            python3 .github/scripts/package-services.py .
+            python3 .github/scripts/package-services.py . --cache .service-cache
           fi
           tar -xOf k2-platform-services-linux-armv7.tar.gz ./etc/init.d/k2-boot-cleanup \
             | cmp openrc/k2-boot-cleanup/init -
       - uses: actions/upload-artifact@v6
+        if: steps.changes.outputs.build == 'true'
         with:
           name: k2-platform-services-linux-armv7
           if-no-files-found: error

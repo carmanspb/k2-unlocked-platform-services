@@ -194,7 +194,30 @@ def archive(root, path):
         "--numeric-owner", "-C", str(root), "-czf", str(path), ".")
 
 
-def package(output, tag, repo, metadata_path=None):
+def build_payload(service, files, entry, payload, work, cache):
+    cached = cache / service / entry["input_sha256"] if cache else None
+    if cached and (cached / "manifest.json").is_file() and (cached / "payload.tar.gz").is_file():
+        record = json.loads((cached / "manifest.json").read_text())
+        if (record.get("input_sha256") != entry["input_sha256"]
+                or record.get("sha256") != checksum(cached / "payload.tar.gz")):
+            raise ValueError(f"Cached payload checksum mismatch for {service}")
+        shutil.copyfile(cached / "payload.tar.gz", payload)
+        print(f"Reusing cached {service}", flush=True)
+        return record
+    print(f"Building {service}", flush=True)
+    root = work / service
+    build(service, files, root)
+    archive(root, payload)
+    record = {"input_sha256": entry["input_sha256"], "sha256": checksum(payload),
+              "source_commit": run("git", "rev-parse", "HEAD")}
+    if cached:
+        cached.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(payload, cached / "payload.tar.gz")
+        (cached / "manifest.json").write_text(json.dumps(record, sort_keys=True) + "\n")
+    return record
+
+
+def package(output, tag, repo, metadata_path=None, cache=None):
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     manifest = {}
@@ -221,12 +244,8 @@ def package(output, tag, repo, metadata_path=None):
                 shutil.copyfile(payload, output / payload.name)
                 print(f"Reusing {service} from {entry['release_tag']}", flush=True)
             else:
-                print(f"Building {service}", flush=True)
-                root = temp / service
-                build(service, files, root)
                 payload = (output if tag else temp) / entry["asset"]
-                archive(root, payload)
-                entry.update(sha256=checksum(payload), source_commit=run("git", "rev-parse", "HEAD"))
+                entry.update(build_payload(service, files, entry, payload, temp, cache))
             manifest[service] = entry
             add_to_combined(service, files, payload, combined)
         payload = output / "k2-platform-services-linux-armv7.tar.gz"
@@ -250,6 +269,7 @@ if __name__ == "__main__":
     parser.add_argument("--prepare", action="store_true")
     parser.add_argument("--service-versions", type=Path,
                         help="JSON map of independent service versions used during preparation")
+    parser.add_argument("--cache", type=Path, help="Directory for checksum-verified service payload reuse")
     args = parser.parse_args()
     if args.prepare:
         metadata = json.loads(args.metadata.read_text())
@@ -263,4 +283,4 @@ if __name__ == "__main__":
         metadata["services"] = proposed
         args.metadata.write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n")
     else:
-        package(args.output, args.tag, args.repo, args.metadata)
+        package(args.output, args.tag, args.repo, args.metadata, args.cache)
