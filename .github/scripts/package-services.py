@@ -1,0 +1,207 @@
+"""Build and version Linux ARMv7 service payloads."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import tempfile
+
+SERVICES = {
+    "k2-application-settings": {},
+    "k2-boot-cleanup": {},
+    "k2-bootsplash": {
+        "services/k2-bootsplash/boot-splash.gif": "usr/share/k2-unlocked/boot-splash.gif",
+    },
+    "k2-data-layout": {
+        "services/k2-data-layout/layout.json": "etc/k2-unlocked/data-layout.json",
+        "services/k2-data-layout/layout-assembled.json": "etc/k2-unlocked/data-layout-assembled.json",
+    },
+    "k2-dev-wifi": {},
+    "k2-network": {
+        "services/k2-network/interfaces": "etc/k2-unlocked/network/interfaces",
+        "openrc/k2-ssh-prepare/init": "etc/init.d/k2-ssh-prepare",
+    },
+    "k2-system": {},
+}
+TARGET = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH="arm", GOARM="7")
+
+
+def run(*args):
+    return subprocess.check_output(args, env=TARGET, text=True).strip()
+
+
+def checksum(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def fingerprint(service, files, toolchain):
+    paths = {Path(__file__).resolve(), Path("go.mod"), *(Path(p) for p in files)}
+    if Path("go.sum").is_file():
+        paths.add(Path("go.sum"))
+    deps = run(
+        "go", "list", "-deps", "-f",
+        '{{if .Module}}{{if .Module.Main}}{{$dir := .Dir}}{{range .GoFiles}}{{$dir}}/{{.}}{{"\\n"}}{{end}}{{range .SFiles}}{{$dir}}/{{.}}{{"\\n"}}{{end}}{{range .EmbedFiles}}{{$dir}}/{{.}}{{"\\n"}}{{end}}{{end}}{{end}}',
+        f"./services/{service}",
+    )
+    paths.update(Path(line) for line in deps.splitlines() if line)
+    inputs = {str(path.resolve().relative_to(Path.cwd())): checksum(path) for path in paths}
+    return hashlib.sha256(json.dumps([toolchain, inputs], sort_keys=True).encode()).hexdigest()
+
+
+def download(repo, tag, asset, destination):
+    run("gh", "release", "download", tag, "--repo", repo, "--pattern", asset, "--dir", str(destination))
+
+
+def previous_manifest(repo, base_tag, temp):
+    if not base_tag:
+        return {}
+    release = json.loads(run("gh", "release", "view", base_tag, "--repo", repo,
+                             "--json", "isDraft,assets"))
+    if release["isDraft"]:
+        raise ValueError(f"{base_tag} is a draft")
+    if not any(asset["name"] == "services-manifest.json" for asset in release["assets"]):
+        return {}
+    download(repo, base_tag, "services-manifest.json", temp)
+    previous = json.loads((temp / "services-manifest.json").read_text())
+    if previous["schema_version"] != 1 or previous["release_tag"] != base_tag:
+        raise ValueError(f"Invalid service manifest for {base_tag}")
+    return previous["services"]
+
+
+def service_files(service):
+    files = {f"openrc/{service}/init": f"etc/init.d/{service}", **SERVICES[service]}
+    conf = f"openrc/{service}/conf"
+    if Path(conf).is_file():
+        files[conf] = f"etc/conf.d/{service}"
+    return files
+
+
+def service_plan(tag, previous):
+    toolchain = run("go", "version")
+    proposed = {}
+    for service in SERVICES:
+        if tag and service == "k2-dev-wifi":
+            continue
+        digest = fingerprint(service, service_files(service), toolchain)
+        prior = previous.get(service, {})
+        if prior.get("input_sha256") == digest:
+            proposed[service] = prior
+        else:
+            proposed[service] = {
+                "version": tag.removeprefix("v"),
+                "release_tag": tag,
+                "asset": f"{service}-{tag}-linux-armv7.tar.gz",
+                "input_sha256": digest,
+            }
+    return proposed
+
+
+def reviewed_metadata(path, tag, repo, previous, *, validate_source=True):
+    metadata = json.loads(path.read_text())
+    if (metadata["schema_version"] != 1 or metadata["release_tag"] != tag
+            or metadata["repository"] != repo):
+        raise ValueError("Release metadata does not match the requested release")
+    if validate_source:
+        subprocess.run(["git", "merge-base", "--is-ancestor", metadata["commit"], "HEAD"], check=True)
+        subprocess.run(["git", "diff", "--exit-code", metadata["commit"], "HEAD",
+                        "--", ".", ":(exclude)release-metadata.json"], check=True)
+    proposed = service_plan(tag, previous)
+    if validate_source and metadata["services"] != proposed:
+        raise ValueError("Service versions or build inputs changed since preparation")
+    return metadata, proposed
+
+
+def build(service, files, root):
+    binary = root / "usr/sbin" / service
+    binary.parent.mkdir(parents=True)
+    run("go", "build", "-buildvcs=false", "-trimpath", "-ldflags=-s -w",
+        "-o", str(binary), f"./services/{service}")
+    if (
+        "ARM" not in next(line for line in run("readelf", "-h", str(binary)).splitlines() if "Machine:" in line)
+        or not any(line.strip().endswith(("GOARM=7", "GOARM=7,hardfloat"))
+                   for line in run("go", "version", "-m", str(binary)).splitlines())
+        or "INTERP" in run("readelf", "-l", str(binary))
+    ):
+        raise ValueError(f"{service} is not a static ARMv7 binary")
+    for source, target in files.items():
+        path = root / target
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, path)
+        path.chmod(0o755 if target.startswith("etc/init.d/") else 0o644)
+
+
+def archive(root, path):
+    run("tar", "--sort=name", "--mtime=@0", "--owner=0", "--group=0",
+        "--numeric-owner", "-C", str(root), "-czf", str(path), ".")
+
+
+def package(output, tag, repo, metadata_path=None):
+    output = output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    manifest = {}
+    with tempfile.TemporaryDirectory() as work:
+        temp = Path(work)
+        if tag:
+            metadata = json.loads(metadata_path.read_text())
+            previous = previous_manifest(repo, metadata["starting_tag"], temp)
+            _, proposed = reviewed_metadata(metadata_path, tag, repo, previous)
+        else:
+            previous = {}
+            proposed = service_plan(tag, previous)
+        combined = temp / "combined"
+        combined.mkdir()
+        for service in proposed:
+            files = service_files(service)
+            entry = proposed[service].copy()
+            prior = previous.get(service, {})
+            if prior and entry == prior:
+                download(repo, entry["release_tag"], entry["asset"], temp)
+                payload = temp / entry["asset"]
+                if checksum(payload) != entry["sha256"]:
+                    raise ValueError(f"Checksum mismatch for {payload.name}")
+                print(f"Reusing {service} from {entry['release_tag']}", flush=True)
+            else:
+                print(f"Building {service}", flush=True)
+                root = temp / service
+                build(service, files, root)
+                payload = (output if tag else temp) / entry["asset"]
+                archive(root, payload)
+                entry.update(sha256=checksum(payload), source_commit=run("git", "rev-parse", "HEAD"))
+            manifest[service] = entry
+            with tarfile.open(payload) as stream:
+                stream.extractall(combined, filter="data")
+        payload = output / "k2-platform-services-linux-armv7.tar.gz"
+        archive(combined, payload)
+        payload.with_suffix(".gz.sha256").write_text(f"{checksum(payload)}  {payload.name}\n")
+    if tag:
+        (output / "services-manifest.json").write_text(json.dumps({
+            "schema_version": 1,
+            "release_tag": tag,
+            "source_commit": run("git", "rev-parse", "HEAD"),
+            "services": manifest,
+        }, indent=2, sort_keys=True) + "\n")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--tag", default="")
+    parser.add_argument("--repo", default="")
+    parser.add_argument("--metadata", type=Path)
+    parser.add_argument("--prepare", action="store_true")
+    args = parser.parse_args()
+    if args.prepare:
+        metadata = json.loads(args.metadata.read_text())
+        with tempfile.TemporaryDirectory() as work:
+            previous = previous_manifest(args.repo, metadata["starting_tag"], Path(work))
+            metadata, proposed = reviewed_metadata(args.metadata, args.tag, args.repo,
+                                                   previous, validate_source=False)
+        metadata["services"] = proposed
+        args.metadata.write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n")
+    else:
+        package(args.output, args.tag, args.repo, args.metadata)

@@ -1,0 +1,84 @@
+name: Prepare release metadata
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Target release tag (e.g. v0.1.0)
+        required: true
+        type: string
+      starting-tag:
+        description: Starting tag (blank uses the latest published release)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: prepare-release-metadata
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate source and version
+        env:
+          RELEASE_TAG: ${{ inputs.version }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main ]]
+          number='(0|[1-9][0-9]*)'
+          identifier="($number|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+          [[ "$RELEASE_TAG" =~ ^v$number\.$number\.$number(-$identifier(\.$identifier)*)?$ ]]
+
+  collect:
+    needs: validate
+    uses: carmanspb/k2-unlocked-package-feed/.github/workflows/release-metadata.yml@main
+    with:
+      repository: ${{ github.repository }}
+      source-sha: ${{ github.sha }}
+      release-tag: ${{ inputs.version }}
+      starting-tag: ${{ inputs.starting-tag }}
+
+  propose:
+    needs: collect
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          token: ${{ github.token }}
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-metadata
+      - name: Calculate service versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.version }}
+        run: |
+          python3 .github/scripts/package-services.py . --prepare --tag "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" --metadata release-metadata.json
+      - name: Open metadata review PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.version }}
+        run: |
+          branch="repo/prepare-release-${RELEASE_TAG//./-}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c "$branch"
+          git add release-metadata.json
+          git commit -m "Prepare release metadata for $RELEASE_TAG"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "Prepared release metadata for $RELEASE_TAG" --label repository \
+            --body "Review the dependency declarations and proposed service versions in release-metadata.json."
