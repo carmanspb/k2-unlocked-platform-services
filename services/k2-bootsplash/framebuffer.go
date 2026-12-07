@@ -12,17 +12,34 @@ import (
 )
 
 type display struct {
+	file                          *os.File
 	memory                        []byte
 	width, height, stride, offset int
 	bgr                           bool
 }
+
+var errDisplayOwned = errors.New("framebuffer is already owned by another renderer")
 
 func openDisplay(device, stridePath string) (*display, error) {
 	f, err := os.OpenFile(device, os.O_RDWR|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, errDisplayOwned
+		}
+		return nil, err
+	}
+	screen, err := mapDisplay(f, stridePath)
+	if err != nil {
+		f.Close()
+	}
+	return screen, err
+}
+
+func mapDisplay(f *os.File, stridePath string) (*display, error) {
 	var info [40]uint32
 	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), 0x4600, uintptr(unsafe.Pointer(&info[0]))); errno != 0 {
 		return nil, errno
@@ -51,7 +68,7 @@ func openDisplay(device, stridePath string) (*display, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &display{memory, width, height, stride, offset, bgr}, nil
+	return &display{f, memory, width, height, stride, offset, bgr}, nil
 }
 
 func (d *display) draw(frame *image.RGBA) {
@@ -72,4 +89,4 @@ func (d *display) draw(frame *image.RGBA) {
 	}
 }
 
-func (d *display) close() error { return syscall.Munmap(d.memory) }
+func (d *display) close() error { return errors.Join(syscall.Munmap(d.memory), d.file.Close()) }
