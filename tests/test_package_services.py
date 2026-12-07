@@ -77,6 +77,34 @@ class ServiceVersionTests(unittest.TestCase):
         self.assertNotIn("k2-dev-wifi", release)
         self.assertEqual(set(regular) - {"k2-dev-wifi"}, set(release))
 
+    def test_changed_service_version_is_independent_of_release_tag(self):
+        with patch.object(PACKAGER, "SERVICES", {"k2-network": {}, "k2-system": {}}), \
+                patch.object(PACKAGER, "run", return_value="go version"), \
+                patch.object(PACKAGER, "fingerprint", side_effect=lambda service, *_: service):
+            previous = {"k2-system": {"version": "1.0.3", "input_sha256": "k2-system"}}
+            plan = PACKAGER.service_plan("v4.0.0", previous, {"k2-network": "1.2.0"})
+        self.assertEqual(plan["k2-network"]["version"], "1.2.0")
+        self.assertEqual(plan["k2-network"]["release_tag"], "v4.0.0")
+        self.assertEqual(plan["k2-system"], previous["k2-system"])
+
+    def test_invalid_service_version_assignments_fail(self):
+        previous = {"k2-network": {"version": "1.0.0", "input_sha256": "prior"}}
+        with patch.object(PACKAGER, "SERVICES", {"k2-network": {}}), \
+                patch.object(PACKAGER, "run", return_value="go version"), \
+                patch.object(PACKAGER, "fingerprint", return_value="changed"):
+            for versions in ({}, {"k2-network": "1.0.0"}, {"unknown": "1.2.0"},
+                             {"k2-network": "../../1.2.0"}, [], {"k2-network": 123}):
+                with self.subTest(versions=versions), self.assertRaises(ValueError):
+                    PACKAGER.service_plan("v4.0.0", previous, versions)
+
+    def test_unchanged_service_cannot_receive_new_version(self):
+        previous = {"k2-network": {"version": "1.0.0", "input_sha256": "same"}}
+        with patch.object(PACKAGER, "SERVICES", {"k2-network": {}}), \
+                patch.object(PACKAGER, "run", return_value="go version"), \
+                patch.object(PACKAGER, "fingerprint", return_value="same"), \
+                self.assertRaisesRegex(ValueError, "Unchanged service"):
+            PACKAGER.service_plan("v4.0.0", previous, {"k2-network": "1.1.0"})
+
     def test_flat_archive_reconstructs_combined_layout(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

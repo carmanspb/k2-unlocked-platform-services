@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tarfile
@@ -94,7 +95,16 @@ def service_files(service):
     return files
 
 
-def service_plan(tag, previous):
+def service_plan(tag, previous, versions=None):
+    if versions is not None:
+        if not isinstance(versions, dict) or set(versions) - SERVICES.keys():
+            raise ValueError("Service versions must map known services to versions")
+        for version in versions.values():
+            if not isinstance(version, str) or not re.fullmatch(
+                r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+                r"(?:-(?:alpha|beta|rc)\.[1-9][0-9]*)?", version
+            ):
+                raise ValueError("Invalid service version")
     toolchain = run("go", "version")
     proposed = {}
     for service in SERVICES:
@@ -103,10 +113,15 @@ def service_plan(tag, previous):
         digest = fingerprint(service, service_files(service), toolchain)
         prior = previous.get(service, {})
         if prior.get("input_sha256") == digest:
+            if versions is not None and versions.get(service, prior["version"]) != prior["version"]:
+                raise ValueError(f"Unchanged service version must be preserved: {service}")
             proposed[service] = prior
         else:
+            version = tag.removeprefix("v") if versions is None else versions.get(service)
+            if versions is not None and (not version or version == prior.get("version")):
+                raise ValueError(f"Changed service needs a new version: {service}")
             proposed[service] = {
-                "version": tag.removeprefix("v"),
+                "version": version,
                 "release_tag": tag,
                 "asset": f"{service}-{tag}-linux-armv7.tar.gz",
                 "input_sha256": digest,
@@ -123,7 +138,7 @@ def reviewed_metadata(path, tag, repo, previous, *, validate_source=True):
         subprocess.run(["git", "merge-base", "--is-ancestor", metadata["commit"], "HEAD"], check=True)
         subprocess.run(["git", "diff", "--exit-code", metadata["commit"], "HEAD",
                         "--", ".", ":(exclude)release-metadata.json"], check=True)
-    proposed = service_plan(tag, previous)
+    proposed = service_plan(tag, previous, metadata.get("service_versions"))
     if validate_source and metadata["services"] != proposed:
         raise ValueError("Service versions or build inputs changed since preparation")
     return metadata, proposed
@@ -233,6 +248,8 @@ if __name__ == "__main__":
     parser.add_argument("--repo", default="")
     parser.add_argument("--metadata", type=Path)
     parser.add_argument("--prepare", action="store_true")
+    parser.add_argument("--service-versions", type=Path,
+                        help="JSON map of independent service versions used during preparation")
     args = parser.parse_args()
     if args.prepare:
         metadata = json.loads(args.metadata.read_text())
@@ -240,6 +257,9 @@ if __name__ == "__main__":
             previous = previous_manifest(args.repo, metadata["starting_tag"], Path(work))
             metadata, proposed = reviewed_metadata(args.metadata, args.tag, args.repo,
                                                    previous, validate_source=False)
+            if args.service_versions:
+                metadata["service_versions"] = json.loads(args.service_versions.read_text())
+                proposed = service_plan(args.tag, previous, metadata["service_versions"])
         metadata["services"] = proposed
         args.metadata.write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n")
     else:
