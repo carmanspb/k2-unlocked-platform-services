@@ -36,9 +36,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: read
     outputs:
       source-sha: ${{ steps.source.outputs.sha }}
-      tag: ${{ steps.channel.outputs.tag }}
+      tag: ${{ steps.baseline.outputs.release-required == 'false' && steps.baseline.outputs.tag || steps.channel.outputs.tag }}
+      release-required: ${{ steps.baseline.outputs.release-required }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -69,12 +71,39 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write(f'has-baseline={str(found).lower()}\n')
           PYCODE
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.mod
+      - uses: actions/checkout@v5
+        with:
+          repository: carmanspb/k2-unlocked-package-feed
+          ref: e6910ca544f002a0e063e83c5af481ff31491b07
+          path: .source-tools
+          persist-credentials: false
+      - name: Collect verified same-channel service history and payloads
+        id: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          python3 .github/scripts/service-channel-baseline.py --repository "$GITHUB_REPOSITORY" \
+            --source "$SOURCE_SHA" --channel "$CHANNEL" --tooling .source-tools \
+            --output .service-baseline
+      - uses: actions/upload-artifact@v6
+        with:
+          name: service-release-baseline
+          path: .service-baseline/*
+          include-hidden-files: true
+          if-no-files-found: error
       - name: Calculate aggregate semantic version
         id: version
         uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@b32461e1b69ba7094df2ff3e8c73ece3e04d1cbc
         with:
           change-path: services internal openrc go.mod go.sum .github/scripts/package-services.py :(exclude)**/*_test.go :(exclude)**/*.md
       - name: Select aggregate release channel
+        if: steps.baseline.outputs.release-required == 'true'
         id: channel
         uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-channel@81d1114636d34815ac4df31d9a704f96a06ed2d1
         with:
@@ -86,11 +115,12 @@ jobs:
     name: Calculate independent service versions
     needs: select
     permissions:
-      contents: write
+      contents: read
     uses: ./.github/workflows/service-versions.yml
     with:
       source-sha: ${{ needs.select.outputs.source-sha }}
       initial-versions: ${{ inputs.initial-versions }}
+      baseline-artifact: service-release-baseline
       channel: ${{ inputs.channel }}
   build:
     name: Collect metadata and prepare verified service assets
@@ -115,6 +145,10 @@ jobs:
         with:
           name: service-versions
           path: .release-plan
+      - uses: actions/download-artifact@v7
+        with:
+          name: service-release-baseline
+          path: .service-baseline
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -138,7 +172,7 @@ jobs:
             --release-tag "$RELEASE_TAG" --output release-metadata.json
           python3 .github/scripts/package-services.py . --prepare --tag "$RELEASE_TAG" \
             --repo "$GITHUB_REPOSITORY" --metadata release-metadata.json \
-            --service-versions .release-plan/service-versions.json
+            --service-versions .release-plan/service-versions.json --baseline .service-baseline
       - name: Generate shared categorized release notes
         env:
           GH_TOKEN: ${{ github.token }}
@@ -159,14 +193,18 @@ jobs:
           go test -race ./...
       - name: Build or reuse individual service payloads
         env:
+          FORCE_REBUILD: ${{ inputs.force-rebuild }}
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.select.outputs.tag }}
         run: |
+          args=()
+          if [[ "$FORCE_REBUILD" == true ]]; then args+=(--force-rebuild); fi
           python3 .github/scripts/package-services.py . --tag "$RELEASE_TAG" \
-            --repo "$GITHUB_REPOSITORY" --metadata release-metadata.json --cache .service-cache
+            --repo "$GITHUB_REPOSITORY" --metadata release-metadata.json --cache .service-cache --baseline .service-baseline "${args[@]}"
           sha256sum -c k2-platform-services-linux-armv7.tar.gz.sha256
       - name: Record selected source and workflow identity
         env:
+          RELEASE_REQUIRED: ${{ needs.select.outputs.release-required }}
           SOURCE_SHA: ${{ needs.select.outputs.source-sha }}
         run: |
           python3 - <<'PY'
@@ -175,6 +213,7 @@ jobs:
           Path('service-version-plan.json').write_bytes(Path('.release-plan/service-version-plan.json').read_bytes())
           Path('candidate-build.json').write_text(json.dumps({
               'repository': os.environ['GITHUB_REPOSITORY'], 'source_commit': os.environ['SOURCE_SHA'],
+              'release_required': os.environ['RELEASE_REQUIRED'] == 'true',
               'workflow_commit': os.environ['GITHUB_SHA'], 'run_id': int(os.environ['GITHUB_RUN_ID']),
               'branch': os.environ['GITHUB_REF_NAME'], 'workflow': '.github/workflows/prepare-release.yml',
           }, indent=2) + '\n')
