@@ -326,3 +326,20 @@ func TestAppliedVersionDirectoryLivesOnRootfs(t *testing.T) {
 		t.Fatal("followed symbolic link into version state")
 	}
 }
+
+func TestWritableBackupDirectoryRejectsConfigUpgrade(t *testing.T) {
+	f := newVersionFixture(t)
+	writeConfig(t, f.target, "klipper/printer.cfg", "old calibration")
+	writeConfig(t, f.state, versionFile, "1.0.0\n")
+	if err := f.backups.Chmod(".", 0770); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.update(t, "K2Plus", "1.1.0"); err == nil {
+		t.Fatal("accepted a backup directory writable by users")
+	}
+	expectConfig(t, f.target, "klipper/printer.cfg", "old calibration")
+	expectConfig(t, f.state, versionFile, "1.0.0\n")
+	if len(f.archives(t)) != 0 {
+		t.Fatal("published backup in unsafe directory")
+	}
+}

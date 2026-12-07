@@ -91,9 +91,13 @@ func privateStateDirectory(parent *os.Root, name string) (*os.Root, error) {
 }
 
 func sameSetting(expected, actual fs.FileInfo) bool {
-	return expected != nil && actual != nil && actual.Mode().IsRegular() &&
-		os.SameFile(expected, actual) && expected.Size() == actual.Size() &&
-		expected.ModTime().Equal(actual.ModTime())
+	if expected == nil || actual == nil || !actual.Mode().IsRegular() {
+		return false
+	}
+	before, after := expected.Sys().(*syscall.Stat_t), actual.Sys().(*syscall.Stat_t)
+	return os.SameFile(expected, actual) && expected.Size() == actual.Size() &&
+		expected.ModTime().Equal(actual.ModTime()) && expected.Mode() == actual.Mode() &&
+		before.Uid == after.Uid && before.Gid == after.Gid && before.Ctim == after.Ctim
 }
 
 func provisionVersioned(defaults, target, storage *os.Root, model string, entries []setting) error {

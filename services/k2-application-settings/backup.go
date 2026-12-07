@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"syscall"
 	"time"
 
@@ -158,17 +157,16 @@ func backupPrinterConfigs(target, backups *os.Root, previous string, now time.Ti
 	if err != nil {
 		return err
 	}
+	owner := info.Sys().(*syscall.Stat_t)
+	if int(owner.Uid) != os.Geteuid() || info.Mode().Perm()&0022 != 0 {
+		return errors.New("config backups directory must be privately writable by the service owner")
+	}
 	temp := ".k2-backup-" + rand.Text()
 	file, err := backups.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
 	defer backups.Remove(temp)
-	group := info.Sys().(*syscall.Stat_t).Gid
-	if err := errors.Join(file.Chown(-1, int(group)), file.Chmod(0640)); err != nil {
-		file.Close()
-		return err
-	}
 	compressed := gzip.NewWriter(file)
 	writer := tar.NewWriter(compressed)
 	contents := make(map[string]archiveEntry)
@@ -183,12 +181,15 @@ func backupPrinterConfigs(target, backups *os.Root, previous string, now time.Ti
 	if err := verifyBackup(backups, temp, contents); err != nil {
 		return err
 	}
+	if err := prepareVerifiedBackup(backups, temp, int(owner.Gid)); err != nil {
+		return err
+	}
 	if previous == "" {
 		previous = "unrecorded"
 	}
 	name := fmt.Sprintf("config-v%s-%s-%s.tar.gz", previous,
 		now.UTC().Format("20060102-150405"), rand.Text())
-	if err := backups.Link(temp, filepath.Base(name)); err != nil {
+	if err := backups.Link(temp, name); err != nil {
 		return err
 	}
 	dir, err := backups.Open(".")
@@ -197,4 +198,13 @@ func backupPrinterConfigs(target, backups *os.Root, previous string, now time.Ti
 	}
 	defer dir.Close()
 	return dir.Sync()
+}
+
+// Give the config group read access only after the complete archive is verified.
+func prepareVerifiedBackup(backups *os.Root, name string, group int) error {
+	file, err := backups.OpenFile(name, os.O_RDWR|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	return errors.Join(file.Chown(-1, group), file.Chmod(0640), file.Sync(), file.Close())
 }
