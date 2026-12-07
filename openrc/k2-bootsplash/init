@@ -11,6 +11,15 @@ depend() {
 }
 
 start_pre() {
+    # Stop fbcon from repainting its cursor over the splash or touchscreen.
+    if [ -e /sys/class/graphics/fbcon/cursor_blink ]; then
+        printf '0\n' > /sys/class/graphics/fbcon/cursor_blink ||
+            ewarn "Could not disable framebuffer console cursor blinking"
+        if [ -c /dev/tty0 ]; then
+            printf '\033[?25l' > /dev/tty0 ||
+                ewarn "Could not hide the active console cursor"
+        fi
+    fi
     if [ -S /run/k2-unlocked/display.sock ]; then
         rm -f /run/k2-unlocked/display.sock
     fi
