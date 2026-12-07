@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-3.0-only
+
+description="Clear consumed K2 Unlocked one-time boot requests"
+
+depend() {
+    need localmount
+}
+
+start() {
+    ebegin "Checking for a consumed one-time boot request"
+    /usr/sbin/k2-boot-cleanup
+    eend $?
+}
