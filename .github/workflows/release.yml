@@ -108,7 +108,7 @@ jobs:
         run: |
           flags=()
           if [[ "$RELEASE_TAG" == *-* ]]; then
-            flags+=(--prerelease)
+            flags+=(--draft --prerelease)
           fi
           gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" \
             --notes-file release-notes.md "${flags[@]}" \
