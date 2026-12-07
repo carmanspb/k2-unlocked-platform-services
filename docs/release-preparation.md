@@ -4,10 +4,13 @@
 
 Use **Prepare Platform Services release assets** to build the complete service
 collection before distribution approval. Select `develop` for alpha or beta,
-or `main` for stable. During migration, supply the owner-selected aggregate
-`initial-version` and per-service `initial-versions` map. Later runs calculate
-the aggregate and independent service versions automatically. The optional
-`source-sha` must belong to the selected branch's history.
+or `main` for stable. Stable preparation verifies the merged develop-to-main
+promotion and builds its identical develop source. During migration, store the
+owner-selected aggregate version in `K2_INITIAL_VERSION` and the per-service
+JSON version map in `K2_INITIAL_SERVICE_VERSIONS` repository variables.
+These persistent defaults apply only until their respective stable baselines
+exist. You can also supply `initial-version` and `initial-versions` explicitly
+for migration. Later runs calculate aggregate and service versions automatically.
 
 The workflow collects dependencies centrally, generates the shared categorized
 notes, verifies service behavior, and builds or reuses payloads. Download its

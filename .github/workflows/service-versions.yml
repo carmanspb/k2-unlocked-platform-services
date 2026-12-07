@@ -53,8 +53,9 @@ jobs:
         id: services
         env:
           INITIAL_VERSIONS: ${{ inputs.initial-versions }}
+          DEFAULT_INITIAL_VERSIONS: ${{ vars.K2_INITIAL_SERVICE_VERSIONS || '{}' }}
         run: |
-          matrix=$(python3 .github/scripts/service-version-inputs.py --initial-versions "$INITIAL_VERSIONS")
+          matrix=$(python3 .github/scripts/service-version-inputs.py --initial-versions "$INITIAL_VERSIONS" --default-initial-versions "$DEFAULT_INITIAL_VERSIONS")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
   calculate:
     name: Calculate ${{ matrix.service }} version
@@ -73,7 +74,7 @@ jobs:
       - name: Calculate semantic version
         id: version
         if: matrix.initial_version == ''
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@671953cee178a781b19be13ce3d03345972764c8
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@b32461e1b69ba7094df2ff3e8c73ece3e04d1cbc
         with:
           change-path: ${{ matrix.paths }}
           namespace: ${{ matrix.service }}

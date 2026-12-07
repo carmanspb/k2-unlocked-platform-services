@@ -8,10 +8,6 @@ on:
         type: choice
         options: [alpha, beta, stable]
         default: alpha
-      source-sha:
-        description: Optional source commit on the selected branch history
-        type: string
-        default: ''
       initial-version:
         description: Owner-selected initial aggregate version without v prefix
         type: string
@@ -48,11 +44,16 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Resolve verified release source
+        id: identity
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-source@b32461e1b69ba7094df2ff3e8c73ece3e04d1cbc
+        with:
+          channel: ${{ inputs.channel }}
       - name: Verify source branch and commit
         id: source
         env:
           CHANNEL: ${{ inputs.channel }}
-          SOURCE_SHA: ${{ inputs.source-sha || github.sha }}
+          SOURCE_SHA: ${{ steps.identity.outputs.source-sha }}
         run: |
           expected=develop
           if [[ "$CHANNEL" == stable ]]; then expected=main; fi
@@ -70,7 +71,7 @@ jobs:
           PYCODE
       - name: Calculate aggregate semantic version
         id: version
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@671953cee178a781b19be13ce3d03345972764c8
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@b32461e1b69ba7094df2ff3e8c73ece3e04d1cbc
         with:
           change-path: services internal openrc go.mod go.sum .github/scripts/package-services.py :(exclude)**/*_test.go :(exclude)**/*.md
       - name: Select aggregate release channel
@@ -79,7 +80,7 @@ jobs:
         with:
           base-version: ${{ steps.version.outputs.version }}
           previous-version: ${{ steps.source.outputs.has-baseline == 'true' && steps.version.outputs.previous-version || '' }}
-          initial-version: ${{ inputs.initial-version }}
+          initial-version: ${{ inputs.initial-version || (steps.source.outputs.has-baseline != 'true' && vars.K2_INITIAL_VERSION) || '' }}
           channel: ${{ inputs.channel }}
   versions:
     name: Calculate independent service versions

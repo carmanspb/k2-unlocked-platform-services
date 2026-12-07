@@ -11,10 +11,18 @@ PACKAGER = runpy.run_path(str(Path(__file__).with_name("package-services.py")))
 VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 
 
-def matrix(initial):
-    services = set(PACKAGER["SERVICES"]) - {"k2-dev-wifi"}
-    if not isinstance(initial, dict) or set(initial) - services:
+def validate_versions(versions, services):
+    if not isinstance(versions, dict) or set(versions) - services:
         raise ValueError("Initial versions must map release service names to stable versions")
+    if any(not isinstance(value, str) or not re.fullmatch(VERSION, value) for value in versions.values()):
+        raise ValueError("Invalid initial version")
+
+
+def matrix(initial, defaults=None):
+    services = set(PACKAGER["SERVICES"]) - {"k2-dev-wifi"}
+    defaults = {} if defaults is None else defaults
+    validate_versions(initial, services)
+    validate_versions(defaults, services)
     tags = subprocess.check_output(["git", "tag", "--list"], text=True).splitlines()
     records = []
     for service in sorted(services):
@@ -24,6 +32,8 @@ def matrix(initial):
             raise ValueError(f"Invalid initial version for {service}")
         if baseline and supplied:
             raise ValueError(f"Service already has a stable baseline: {service}")
+        if not baseline and not supplied:
+            supplied = defaults.get(service, "")
         if not baseline and not supplied:
             raise ValueError(f"Supply the initial version for {service}")
         paths = PACKAGER["input_paths"](service, PACKAGER["service_files"](service))
@@ -39,5 +49,6 @@ def matrix(initial):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--initial-versions", default="{}")
+    parser.add_argument("--default-initial-versions", default="{}")
     args = parser.parse_args()
-    print(json.dumps(matrix(json.loads(args.initial_versions))))
+    print(json.dumps(matrix(json.loads(args.initial_versions), json.loads(args.default_initial_versions))))
