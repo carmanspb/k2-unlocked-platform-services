@@ -24,9 +24,9 @@ formatting with a disposable drive.
 
 ## Prepare and publish a release
 
-Configure the repository Actions secret `RELEASE_PR_TOKEN` with a
-repository-scoped token that can write contents and pull requests.
-This lets the generated PR trigger the normal required CI checks.
+Allow GitHub Actions to create pull requests in the repository workflow
+settings. The preparation workflow uses the built-in `GITHUB_TOKEN`.
+Approve workflow execution on the generated PR when GitHub prompts for it.
 
 1. Open [Prepare release metadata](https://github.com/carmanspb/k2-unlocked-platform-services/actions/workflows/prepare-release-metadata.yml)
    and select `main`.
