@@ -41,3 +41,8 @@ The release includes:
 Verify the [published assets](https://github.com/carmanspb/k2-unlocked-platform-services/releases).
 Download the combined archive and checksum to the same directory and run
 `sha256sum -c k2-platform-services-linux-armv7.tar.gz.sha256` before use.
+
+The k2-unlocked-ngnix-config payload contains only the shared nginx site and proxy
+snippets. It is versioned alongside the other service payloads without a Go
+binary. The Package Feed installs it as an architecture-independent APK and
+restarts the existing nginx service when it is running.

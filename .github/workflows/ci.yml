@@ -30,6 +30,16 @@ jobs:
           cache: false
       - name: Test OpenRC startup and release notes
         run: python3 -B -m unittest discover -s tests
+      - name: Validate nginx configuration on Alpine
+        run: |
+          docker run --rm -v "$PWD/services/k2-unlocked-ngnix-config:/configuration:ro" alpine:3.24.4 sh -ec '
+            apk add --no-cache nginx
+            rm -f /etc/nginx/http.d/default.conf
+            mkdir -p /etc/nginx/snippets
+            cp /configuration/k2-unlocked.conf /etc/nginx/http.d/k2-unlocked.conf
+            cp /configuration/snippets/*.conf /etc/nginx/snippets/
+            nginx -t
+          '
       - name: Check formatting and run tests
         run: |
           test -z "$(gofmt -l .)"

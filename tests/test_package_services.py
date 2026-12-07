@@ -63,3 +63,22 @@ class ServiceVersionTests(unittest.TestCase):
             self.assertEqual((combined / "usr/sbin/k2-network").read_text(), "k2-network")
             self.assertEqual((combined / "etc/init.d/k2-ssh-prepare").read_text(), "k2-ssh-prepare.init")
             self.assertEqual((combined / "etc/k2-unlocked/network/interfaces").read_text(), "interfaces")
+
+    def test_nginx_configuration_is_packaged_without_a_binary(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            payload = root / "payload"
+            files = PACKAGER.service_files("k2-unlocked-ngnix-config")
+            with patch.object(PACKAGER, "run") as go:
+                PACKAGER.build("k2-unlocked-ngnix-config", files, payload)
+                go.assert_not_called()
+            self.assertEqual({p.name for p in payload.iterdir()},
+                             {"k2-unlocked.conf", "k2-web.conf", "k2-proxy.conf", "k2-creality-print.conf"})
+            archive = root / "nginx.tar.gz"
+            with tarfile.open(archive, "w:gz") as stream:
+                stream.add(payload, arcname=".")
+            combined = root / "combined"
+            PACKAGER.add_to_combined("k2-unlocked-ngnix-config", files, archive, combined)
+            self.assertEqual((combined / "etc/nginx/http.d/k2-unlocked.conf").read_bytes(),
+                             Path("services/k2-unlocked-ngnix-config/k2-unlocked.conf").read_bytes())
+            self.assertFalse((combined / "usr/sbin/k2-unlocked-ngnix-config").exists())
