@@ -2,6 +2,10 @@ name: Platform services
 
 on:
   workflow_call:
+    inputs:
+      release-tag:
+        type: string
+        default: ''
   push:
     branches: [main]
   pull_request:
@@ -19,6 +23,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -32,48 +37,25 @@ jobs:
           go vet ./...
           go test -race -coverpkg=./... -coverprofile=coverage.out ./...
           go tool cover -func=coverage.out
-      - name: Build Linux ARMv7 package
+      - name: Build Linux ARMv7 packages
         env:
-          CGO_ENABLED: '0'
-          GOOS: linux
-          GOARCH: arm
-          GOARM: '7'
+          RELEASE_TAG: ${{ inputs.release-tag }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -eu
-          umask 022
-          package="$RUNNER_TEMP/platform-services"
-          install -d "$package/usr/sbin" "$package/etc/init.d" "$package/etc/conf.d"
-          for service in k2-application-settings k2-boot-cleanup k2-bootsplash k2-data-layout k2-dev-wifi k2-network k2-system; do
-            go build -trimpath -ldflags="-s -w" -o "$package/usr/sbin/$service" "./services/$service"
-            install -m 0755 "openrc/$service/init" "$package/etc/init.d/$service"
-            if test -f "openrc/$service/conf"; then
-              install -m 0644 "openrc/$service/conf" "$package/etc/conf.d/$service"
-            fi
-            readelf -h "$package/usr/sbin/$service" | grep -E 'Machine:.*ARM'
-            go version -m "$package/usr/sbin/$service" | grep -E 'GOARM=7(,hardfloat)?$'
-            if readelf -l "$package/usr/sbin/$service" | grep -q INTERP; then
-              exit 1
-            fi
-          done
-          install -D -m 0644 services/k2-bootsplash/boot-splash.gif \
-            "$package/usr/share/k2-unlocked/boot-splash.gif"
-          install -D -m 0644 services/k2-data-layout/layout.json \
-            "$package/etc/k2-unlocked/data-layout.json"
-          install -D -m 0644 services/k2-data-layout/layout-assembled.json \
-            "$package/etc/k2-unlocked/data-layout-assembled.json"
-          install -D -m 0644 services/k2-network/interfaces \
-            "$package/etc/k2-unlocked/network/interfaces"
-          install -D -m 0755 openrc/k2-ssh-prepare/init \
-            "$package/etc/init.d/k2-ssh-prepare"
-          tar --sort=name --owner=0 --group=0 --numeric-owner -C "$package" -czf k2-platform-services-linux-armv7.tar.gz .
+          if [[ -n "$RELEASE_TAG" ]]; then
+            python3 .github/scripts/package-services.py . \
+              --tag "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --metadata release-metadata.json
+          else
+            python3 .github/scripts/package-services.py .
+          fi
           tar -xOf k2-platform-services-linux-armv7.tar.gz ./etc/init.d/k2-boot-cleanup \
             | cmp openrc/k2-boot-cleanup/init -
-          sha256sum k2-platform-services-linux-armv7.tar.gz > k2-platform-services-linux-armv7.tar.gz.sha256
       - uses: actions/upload-artifact@v6
         with:
           name: k2-platform-services-linux-armv7
           if-no-files-found: error
           path: |
-            k2-platform-services-linux-armv7.tar.gz
+            k2-*-linux-armv7.tar.gz
             k2-platform-services-linux-armv7.tar.gz.sha256
+            services-manifest.json
             coverage.out

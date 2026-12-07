@@ -1,11 +1,7 @@
 name: Release Platform Services
-run-name: Prepare Platform Services ${{ inputs.version || github.ref_name }}
+run-name: Release Platform Services ${{ inputs.version }}
 
 on:
-  push:
-    tags:
-      - 'v[0-9]+.[0-9]+.[0-9]+'
-      - 'v[0-9]+.[0-9]+.[0-9]+-*'
   workflow_dispatch:
     inputs:
       version:
@@ -21,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.version || github.ref_name }}
+  group: release-${{ inputs.version }}
   cancel-in-progress: false
 
 jobs:
@@ -32,7 +28,7 @@ jobs:
     steps:
       - name: Validate version and source
         env:
-          RELEASE_TAG: ${{ inputs.version || github.ref_name }}
+          RELEASE_TAG: ${{ inputs.version }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" != refs/heads/main ]]; then
             echo "::error::Manual releases must run from main."
@@ -49,9 +45,11 @@ jobs:
   build:
     needs: validate
     uses: ./.github/workflows/ci.yml
+    with:
+      release-tag: ${{ inputs.version }}
 
   publish:
-    name: Prepare GitHub release draft
+    name: Publish GitHub release
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -67,7 +65,6 @@ jobs:
       - name: Verify release package
         run: sha256sum -c k2-platform-services-linux-armv7.tar.gz.sha256
       - name: Create or verify tag for manual release
-        if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -86,26 +83,33 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ inputs.version || github.ref_name }}
+          RELEASE_TAG: ${{ inputs.version }}
           RELEASE_HIGHLIGHTS: ${{ inputs.highlights }}
         run: |
-          gh api --method POST "repos/$GH_REPO/releases/generate-notes" \
+          starting_tag=$(python3 -c 'import json; print(json.load(open("release-metadata.json"))["starting_tag"])')
+          args=()
+          if [[ -n "$starting_tag" ]]; then
+            args+=(-f "previous_tag_name=$starting_tag")
+          fi
+          gh api --method POST "repos/$GH_REPO/releases/generate-notes" "${args[@]}" \
             -f tag_name="$RELEASE_TAG" -f target_commitish="$GITHUB_SHA" \
             -f configuration_file_path='.github/release.yml' --jq '.body' > generated-notes.md
           python3 .github/scripts/render-release-notes.py \
             .github/release-notes-template.md generated-notes.md \
             --highlights="$RELEASE_HIGHLIGHTS" > release-notes.md
-      - name: Create GitHub release draft
+      - name: Publish release assets
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ inputs.version || github.ref_name }}
+          RELEASE_TAG: ${{ inputs.version }}
         run: |
           flags=()
           if [[ "$RELEASE_TAG" == *-* ]]; then
             flags+=(--prerelease)
           fi
-          gh release create "$RELEASE_TAG" --verify-tag --draft --title "$RELEASE_TAG" \
+          gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" \
             --notes-file release-notes.md "${flags[@]}" \
-            k2-platform-services-linux-armv7.tar.gz \
-            k2-platform-services-linux-armv7.tar.gz.sha256
+            k2-*-linux-armv7.tar.gz \
+            k2-platform-services-linux-armv7.tar.gz.sha256 \
+            services-manifest.json \
+            release-metadata.json
