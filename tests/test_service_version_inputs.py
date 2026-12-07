@@ -28,7 +28,8 @@ class ServiceVersionInputTests(unittest.TestCase):
             result = MATRIX({'k2-network': '1.2.0', 'k2-system': '1.0.3'})
         self.assertEqual(result['include'][0]['service'], 'k2-network')
         self.assertEqual(result['include'][0]['initial_version'], '1.2.0')
-        self.assertEqual(result['include'][0]['paths'], 'services/k2-network/main.go')
+        self.assertEqual(set(result['include'][0]['paths'].split()),
+                         {'services/k2-network', 'openrc/k2-network'})
         self.assertEqual(len(result['include']), 2)
 
     def test_existing_namespace_tags_select_calculator(self):
@@ -52,3 +53,14 @@ class ServiceVersionInputTests(unittest.TestCase):
                           {'k2-network': 'v1.0.0'}, {'k2-network': '1.0.0-alpha.1'}):
                 with self.subTest(value=json.dumps(value)), self.assertRaises(ValueError):
                     MATRIX(value)
+
+    def test_paths_cover_removed_service_and_shared_package_files(self):
+        self.packager['input_paths'] = lambda service, files: {
+            Path('services') / service / 'main.go', Path('internal/command/run.go')}
+        with patch.dict(GLOBALS, PACKAGER=self.packager), \
+                patch('subprocess.check_output', return_value='v1.2.0-k2-network\nv1.0.3-k2-system\n'):
+            records = MATRIX({})['include']
+        paths = set(records[0]['paths'].split())
+        self.assertIn('internal/command', paths)
+        self.assertIn('openrc/k2-network', paths)
+        self.assertIn('services/k2-network', paths)

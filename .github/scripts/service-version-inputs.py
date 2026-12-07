@@ -27,7 +27,10 @@ def matrix(initial):
         if not baseline and not supplied:
             raise ValueError(f"Supply the initial version for {service}")
         paths = PACKAGER["input_paths"](service, PACKAGER["service_files"](service))
-        paths = sorted(str(path.resolve().relative_to(Path.cwd())) for path in paths)
+        paths = {path.resolve().relative_to(Path.cwd()) for path in paths}
+        paths = {path.parent if path.suffix.lower() in {'.go', '.s'} else path for path in paths}
+        paths.update({Path('services') / service, Path('openrc') / service})
+        paths = sorted(str(path) for path in paths)
         records.append({"service": service, "paths": " ".join(paths), "initial_version": supplied})
     return {"include": records}
 
