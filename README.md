@@ -11,7 +11,8 @@ the installable firmware.
 provides custom kernel, the Linux base and boot integration.
 + This repository coontains Go services that are involved in K2 Unlocked FW boot and normal operation.
 
-Read the [services overview](docs/services-overview.md) for details
+Read the [services overview](docs/services-overview.md) for details. See the
+[release preparation flow](docs/release-preparation.md) when preparing a release.
 
 
 ### Affiliation
