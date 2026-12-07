@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"context"
+	"os"
+	"syscall"
+	"testing"
+)
 
 func TestDHCPClientArgsMatchesOnlySelectedInterface(t *testing.T) {
 	for _, test := range []struct {
@@ -25,5 +30,48 @@ func TestWiFiAddressExcludesLinkLocalAndIPv6(t *testing.T) {
 	}
 	if got := wifiIPv4(append(addresses, "192.0.2.10/24")); got != "192.0.2.10" {
 		t.Fatalf("got IPv4 address %q", got)
+	}
+}
+
+func TestRenewWiFiLeaseClearsOldAddressBeforeRenewing(t *testing.T) {
+	const lease = "192.0.2.10"
+	address := lease
+	signal := func(value os.Signal) error {
+		switch value {
+		case syscall.SIGUSR2:
+			address = ""
+		case syscall.SIGUSR1:
+			if address != "" {
+				t.Fatal("renewed before the previous address was removed")
+			}
+			address = lease
+		default:
+			t.Fatalf("unexpected signal %v", value)
+		}
+		return nil
+	}
+	current := func() (string, error) { return address, nil }
+	if err := renewWiFiLease(t.Context(), signal, current); err != nil {
+		t.Fatal(err)
+	}
+	got, err := waitForWiFiAddress(t.Context(), current, func(address string) bool { return address != "" })
+	if err != nil || got != lease {
+		t.Fatalf("reissued lease = %q, %v", got, err)
+	}
+}
+
+func TestRenewWiFiLeaseDoesNotRenewIfOldAddressStays(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	signal := func(value os.Signal) error {
+		if value != syscall.SIGUSR2 {
+			t.Fatalf("unexpected signal %v while the old address remains", value)
+		}
+		cancel()
+		return nil
+	}
+	current := func() (string, error) { return "192.0.2.10", nil }
+	if err := renewWiFiLease(ctx, signal, current); err != context.Canceled {
+		t.Fatalf("renewWiFiLease = %v, want cancellation", err)
 	}
 }
