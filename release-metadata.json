@@ -1,6 +1,6 @@
 {
-  "commit": "277b5428a8eba7ad7206b28b5acd4ee2f66dfa01",
-  "release_tag": "v0.1.0-alpha.2",
+  "commit": "a50b6e6dd1e514229b5eda1e094e6075bbb09ff2",
+  "release_tag": "v0.1.0-alpha.3",
   "repository": "carmanspb/k2-unlocked-platform-services",
   "requires": [
     {
@@ -12,40 +12,40 @@
   "schema_version": 1,
   "services": {
     "k2-application-settings": {
-      "asset": "k2-application-settings-v0.1.0-alpha.2-linux-armv7.tar.gz",
-      "input_sha256": "1cf65a7bb368505dd4703ff4da8faba8c4deccf5ce4ff9c12cbf4f9c14073803",
-      "release_tag": "v0.1.0-alpha.2",
-      "version": "0.1.0-alpha.2"
+      "asset": "k2-application-settings-v0.1.0-alpha.3-linux-armv7.tar.gz",
+      "input_sha256": "21e9fcc9890ce8c74eb9c99bb32a705e5d72d516462bffa80118172c9ab42986",
+      "release_tag": "v0.1.0-alpha.3",
+      "version": "0.1.0-alpha.3"
     },
     "k2-boot-cleanup": {
-      "asset": "k2-boot-cleanup-v0.1.0-alpha.2-linux-armv7.tar.gz",
-      "input_sha256": "def25592141293772f2f37a3520537bc10d520add3f3b94993fcf800e1cdb4fb",
-      "release_tag": "v0.1.0-alpha.2",
-      "version": "0.1.0-alpha.2"
+      "asset": "k2-boot-cleanup-v0.1.0-alpha.3-linux-armv7.tar.gz",
+      "input_sha256": "2b5517362288d1f4c8b807a529024f594d7bb66acc117d413ad842639d0709c9",
+      "release_tag": "v0.1.0-alpha.3",
+      "version": "0.1.0-alpha.3"
     },
     "k2-bootsplash": {
-      "asset": "k2-bootsplash-v0.1.0-alpha.2-linux-armv7.tar.gz",
-      "input_sha256": "2479a96fd8e4ad7ad0510225f6b236b07672556a574588acf57dcf7608311731",
-      "release_tag": "v0.1.0-alpha.2",
-      "version": "0.1.0-alpha.2"
+      "asset": "k2-bootsplash-v0.1.0-alpha.3-linux-armv7.tar.gz",
+      "input_sha256": "12a8f545072a9a8086ad76a8a3ccc7f02240582c427bed592b3d929d341a2bcb",
+      "release_tag": "v0.1.0-alpha.3",
+      "version": "0.1.0-alpha.3"
     },
     "k2-data-layout": {
-      "asset": "k2-data-layout-v0.1.0-alpha.2-linux-armv7.tar.gz",
-      "input_sha256": "67f25dc072c9b3f0c4ef7cd1107e506a1f392e7a4e9c6bc0f40378ffd7de0869",
-      "release_tag": "v0.1.0-alpha.2",
-      "version": "0.1.0-alpha.2"
+      "asset": "k2-data-layout-v0.1.0-alpha.3-linux-armv7.tar.gz",
+      "input_sha256": "a26e8c95ba1bca6f76f6092e0c20f52f410c376d47d5c1a61e3dc33e4ff320f1",
+      "release_tag": "v0.1.0-alpha.3",
+      "version": "0.1.0-alpha.3"
     },
     "k2-network": {
-      "asset": "k2-network-v0.1.0-alpha.2-linux-armv7.tar.gz",
-      "input_sha256": "73abbfdfd1d6bbdc6a7f61f5f6f5c5a84fa06fab7ad3952f3c3426e4fa8bd506",
-      "release_tag": "v0.1.0-alpha.2",
-      "version": "0.1.0-alpha.2"
+      "asset": "k2-network-v0.1.0-alpha.3-linux-armv7.tar.gz",
+      "input_sha256": "1a0b83d0fdde2c040ee82085402d3e98e80b612eb6bf6e0a924da1b6eb2d1071",
+      "release_tag": "v0.1.0-alpha.3",
+      "version": "0.1.0-alpha.3"
     },
     "k2-system": {
-      "asset": "k2-system-v0.1.0-alpha.2-linux-armv7.tar.gz",
-      "input_sha256": "1b4c4d2509924d6bc5fc174c6247f38fd151e42239af393b0c0110397d3f97f7",
-      "release_tag": "v0.1.0-alpha.2",
-      "version": "0.1.0-alpha.2"
+      "asset": "k2-system-v0.1.0-alpha.3-linux-armv7.tar.gz",
+      "input_sha256": "d4083ec4ceedf96527c98df498775b306b170810dd46d621b90b92f5afab1b32",
+      "release_tag": "v0.1.0-alpha.3",
+      "version": "0.1.0-alpha.3"
     }
   },
   "starting_tag": ""
