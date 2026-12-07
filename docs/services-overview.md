@@ -14,7 +14,7 @@ and boot cleanup services.
 | 1 | [k2-data-layout](k2-data-layout.md) | UDISK mounted by Alpine | Verify the mount, then create or repair managed directories, permissions, and links. Finish after preparing the layout. | One-shot on every boot | — | Paths required for inspection | — | Paths required by the selected firmware services |
 | 1 | [k2-boot-cleanup](k2-boot-cleanup.md) | Alpine `localmount` | Restore temporary boot settings for a verified consumed K2 Unlocked one-time boot request. | One-shot on every boot when enabled | — | — | — | Included |
 | 2 | [k2-network](k2-network.md) | `k2-system` for the derived hostname. Wait for verified UDISK when the selected network settings require it. | Set the hostname and prepare the network profile. Finish before Alpine starts its interfaces. | One-shot on every boot | — | Yes | — | Yes |
-| 2 | [k2-application-settings](k2-application-settings.md) | `k2-system` for model selection, `k2-data-layout` for verified storage, and bundled defaults | Seed missing settings for the selected applications and printer model. Preserve existing settings, then finish. | One-shot on every boot | — | — | — | For selected applications |
+| 2 | [k2-application-settings](k2-application-settings.md) | `k2-system` for model selection, `k2-data-layout` for verified storage, and bundled defaults | Seed missing settings, or back up and replace mapped settings after a Config APK version change. | One-shot on every boot and during config upgrades | — | — | — | For selected applications |
 | 3 | [k2-dev-wifi](k2-dev-wifi.md) | `k2-data-layout` for verified UDISK and `k2-network` for baseline interface settings | Prepare the staged Wi-Fi profile and radio before Alpine networking starts. Keep the baseline settings when no profile was staged. | One-shot on every boot | — | Yes | — | — |
 | 4 | [k2-ssh-prepare](k2-network.md#ssh-startup) | `k2-data-layout`. Ordered after Alpine networking and before Dropbear. | Prepare persistent Dropbear credentials independently of network startup. | One-shot when started as an SSH dependency | — | — | — | Required by Dropbear in the assembled trial image |
 
@@ -233,10 +233,12 @@ Install the defaults for the detected printer model and the selected
 applications. If the model cannot be identified or the required defaults
 are unavailable, fail before writing settings.
 
-On every startup, copy in any missing settings files for the selected
-applications. Leave existing files in place without comparing their
-contents to the packaged defaults. A user-edited file is treated the same
-as any other existing file.
+When the Config APK version is unchanged or absent, copy in missing settings
+without comparing existing files to the packaged defaults. When the version
+changes, archive and verify the existing printer configurations before
+replacing the mapped files. The applied version lives on rootfs; timestamped
+archives remain on UDISK. See [application settings](k2-application-settings.md)
+for the update and recovery contract.
 
 For builds with CFS, the service can also import saved Creality slot
 profiles when Klipper's CFS state file is absent. See

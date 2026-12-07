@@ -1,9 +1,11 @@
 # k2-application-settings
 
-Installs missing configuration files for the applications chosen by firmware
-assembly. Each row in the build's `settings.json` names the exact source
-file and destination. Existing regular files keep their contents and
-permissions, including files installed on an earlier boot.
+Installs missing configuration files for the applications selected by firmware
+assembly. Each row in `settings.json` names a bundled source file and its
+destination. When the Config APK's version changes, the service backs up the
+existing printer configurations and replaces the mapped files. Existing files
+remain unchanged on ordinary restarts and files outside the mapping are never
+replaced.
 
 ## Required inputs
 
@@ -11,6 +13,9 @@ permissions, including files installed on an earlier boot.
 | --- | --- | --- |
 | File mapping | `/etc/k2-unlocked/defaults/settings.json` | Firmware assembly lists one `source` and one `target` per file to install. The service does not scan directories to discover applications. |
 | Bundled default files | `/etc/k2-unlocked/defaults/` | Resolve each `source` relative to this directory. Replace `{model}` in the source with `K2Plus` or `K2Pro` from the system API. Sources without the placeholder apply to either model. |
+| Bundled version | `/etc/k2-unlocked/defaults/config-version` | Optional Config APK source version, without the APK packaging revision. When absent, the service only seeds missing files. |
+| Applied version | `/var/lib/k2-unlocked/application-settings/config-version` | Last successfully applied config version, stored privately on the writable rootfs. |
+| Backup directory | `/mnt/UDISK/.k2-unlocked/printer_data/config/backups/` | Persistent archives of the previous `printer/` configuration tree, excluding the separate backup directory. |
 | Factory model | `/run/k2-unlocked/system.sock` | Connect as a client and send the version 1 `factory.model` request. This socket is required on every run, even if no source uses `{model}`. The job listens on no socket. |
 | Destination directory | `/mnt/UDISK/.k2-unlocked/printer_data/config/printer/` | Resolve each `target` relative to this fixed directory on verified UDISK. Include the destination parent directories in the data layout manifest. |
 
@@ -32,15 +37,38 @@ The model changes only the source.
 ## Startup and failure behavior
 
 1. OpenRC waits for `k2-system` and `k2-data-layout`.
-2. The job requests the model, reads the mapping, and verifies the UDISK device.
-3. It checks every source and the mapping before writing the first file.
-4. It publishes missing files atomically. It skips existing regular files
-   and fails on conflicting paths such as directories or symbolic links.
-5. If the mapping includes `klipper/cfs.cfg`, check whether Klipper needs
-   its initial CFS slot profiles.
+2. The service requests the model, reads the mapping, and verifies the UDISK
+   device. It checks each bundled source and target path before writing files.
+3. If the bundled version is missing or unchanged, it creates only missing
+   files. It preserves existing regular files without checking their contents.
+4. If the bundled version differs from the applied version, or no applied
+   version is recorded, it archives the existing `printer/` tree. A fresh
+   installation without existing files needs no archive.
+5. It verifies the archive, then atomically replaces the mapped files. The
+   existing model-specific source selection still applies. Unmapped files
+   remain untouched.
+6. It records the applied version on rootfs after every mapped file is installed.
+7. If the mapping includes `klipper/cfs.cfg`, the service checks whether Klipper
+   needs its initial CFS slot profiles.
 
-A failed run can leave files it already published. A later run skips them.
-The job does not create destination directories.
+Each backup has a UTC timestamp, the previous version (or `unrecorded`), and a
+unique suffix. Its `.tar.gz` archive contains paths relative to the config
+directory, such as `printer/klipper/printer.cfg`. The backup is group-readable
+by the configured config group so users can retrieve it through the web config
+browser. The service does not follow symbolic links when backing up or
+replacing files; a conflicting or unsupported entry aborts the update.
+
+An update stops before any replacement if input validation or backup fails.
+If a file changes during replacement or a later write fails, the completed
+backup stays available, and the applied version is not advanced. An
+interrupted update can leave some mapped files replaced. Retrying preserves
+the existing archive and creates a separate backup before attempting the
+remaining update. Inspect prior backups before recovering customised
+calibration or macros. Run configuration upgrades only in an idle printer
+maintenance window, and restart dependent applications after the settings
+service succeeds.
+
+The service does not create destination directories.
 
 Use `udisk_device` in `/etc/conf.d/k2-application-settings` to select a
 different block device. For direct invocation, `-defaults`, `-socket`,

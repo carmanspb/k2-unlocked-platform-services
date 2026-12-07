@@ -4,6 +4,7 @@
     {"path": ".k2-unlocked/printer_data", "mode": "0755"},
     {"path": ".k2-unlocked/printer_data/config", "mode": "2770"},
     {"path": ".k2-unlocked/printer_data/config/printer", "mode": "2770"},
+    {"path": ".k2-unlocked/printer_data/config/backups", "mode": "0750"},
     {"path": ".k2-unlocked/printer_data/database", "mode": "0700"},
     {"path": ".k2-unlocked/printer_data/logs", "mode": "2770"},
     {"path": ".k2-unlocked/update", "mode": "0700"},
