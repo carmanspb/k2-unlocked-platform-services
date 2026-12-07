@@ -2,6 +2,8 @@
 
 import importlib.util
 from pathlib import Path
+import tarfile
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -41,3 +43,23 @@ class ServiceVersionTests(unittest.TestCase):
         self.assertIn("k2-dev-wifi", regular)
         self.assertNotIn("k2-dev-wifi", release)
         self.assertEqual(set(regular) - {"k2-dev-wifi"}, set(release))
+
+    def test_flat_archive_reconstructs_combined_layout(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            payload = root / "payload"
+            payload.mkdir()
+            files = PACKAGER.service_files("k2-network")
+            names = {"k2-network", "k2-network.init", "k2-ssh-prepare.init", "interfaces"}
+            for name in names:
+                file = payload / name
+                file.write_text(name)
+                file.chmod(0o755 if name.endswith(".init") or name == "k2-network" else 0o644)
+            archive = root / "network.tar.gz"
+            with tarfile.open(archive, "w:gz") as stream:
+                stream.add(payload, arcname=".")
+            combined = root / "combined"
+            PACKAGER.add_to_combined("k2-network", files, archive, combined)
+            self.assertEqual((combined / "usr/sbin/k2-network").read_text(), "k2-network")
+            self.assertEqual((combined / "etc/init.d/k2-ssh-prepare").read_text(), "k2-ssh-prepare.init")
+            self.assertEqual((combined / "etc/k2-unlocked/network/interfaces").read_text(), "interfaces")
