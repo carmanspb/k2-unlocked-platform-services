@@ -1,6 +1,6 @@
 #!/sbin/openrc-run
 
-description="Seed missing model-specific application settings"
+description="Apply model-specific application settings"
 
 depend() {
     need k2-system k2-data-layout
