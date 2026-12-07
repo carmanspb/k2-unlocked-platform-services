@@ -28,8 +28,6 @@ def matrix(initial, defaults=None):
     for service in sorted(services):
         baseline = any(re.fullmatch(rf"v{VERSION}-{service}", tag) for tag in tags)
         supplied = initial.get(service, "")
-        if supplied and (not isinstance(supplied, str) or not re.fullmatch(VERSION, supplied)):
-            raise ValueError(f"Invalid initial version for {service}")
         if baseline and supplied:
             raise ValueError(f"Service already has a stable baseline: {service}")
         if not baseline and not supplied:

@@ -85,6 +85,10 @@ Alpha and beta suffix allocation belongs to the release coordinator.
 Regular CI packages `k2-dev-wifi` for Developer Boot. Release metadata and
 release archives omit this development-only service.
 
+The compiler patch version is pinned in `go.mod`, which each compiled service
+includes in its version paths and payload fingerprint. Updating that pin therefore
+bumps affected service versions before rebuilding their payloads.
+
 CI restores the Go compiler cache and a checksum-verified service payload
 cache. Each payload fingerprint includes its Go dependency sources, toolchain,
 OpenRC files, packaged assets, and packaging script. Matching payloads retain
