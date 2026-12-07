@@ -47,11 +47,10 @@ def checksum(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def fingerprint(service, files, toolchain):
+def input_paths(service, files):
     paths = {Path(__file__).resolve(), *(Path(p) for p in files)}
     if service in CONFIG_ONLY:
-        inputs = {str(path.resolve().relative_to(Path.cwd())): checksum(path) for path in paths}
-        return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+        return paths
     paths.add(Path("go.mod"))
     if Path("go.sum").is_file():
         paths.add(Path("go.sum"))
@@ -61,7 +60,14 @@ def fingerprint(service, files, toolchain):
         f"./services/{service}",
     )
     paths.update(Path(line) for line in deps.splitlines() if line)
+    return paths
+
+
+def fingerprint(service, files, toolchain):
+    paths = input_paths(service, files)
     inputs = {str(path.resolve().relative_to(Path.cwd())): checksum(path) for path in paths}
+    if service in CONFIG_ONLY:
+        return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
     return hashlib.sha256(json.dumps([toolchain, inputs], sort_keys=True).encode()).hexdigest()
 
 

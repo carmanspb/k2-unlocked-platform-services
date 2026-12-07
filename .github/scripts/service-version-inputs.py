@@ -1,0 +1,39 @@
+"""Collect independently versioned service inputs for release calculation."""
+
+import argparse
+import json
+from pathlib import Path
+import re
+import runpy
+import subprocess
+
+PACKAGER = runpy.run_path(str(Path(__file__).with_name("package-services.py")))
+VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+
+
+def matrix(initial):
+    services = set(PACKAGER["SERVICES"]) - {"k2-dev-wifi"}
+    if not isinstance(initial, dict) or set(initial) - services:
+        raise ValueError("Initial versions must map release service names to stable versions")
+    tags = subprocess.check_output(["git", "tag", "--list"], text=True).splitlines()
+    records = []
+    for service in sorted(services):
+        baseline = any(re.fullmatch(rf"v{VERSION}-{service}", tag) for tag in tags)
+        supplied = initial.get(service, "")
+        if supplied and (not isinstance(supplied, str) or not re.fullmatch(VERSION, supplied)):
+            raise ValueError(f"Invalid initial version for {service}")
+        if baseline and supplied:
+            raise ValueError(f"Service already has a stable baseline: {service}")
+        if not baseline and not supplied:
+            raise ValueError(f"Supply the initial version for {service}")
+        paths = PACKAGER["input_paths"](service, PACKAGER["service_files"](service))
+        paths = sorted(str(path.resolve().relative_to(Path.cwd())) for path in paths)
+        records.append({"service": service, "paths": " ".join(paths), "initial_version": supplied})
+    return {"include": records}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--initial-versions", default="{}")
+    args = parser.parse_args()
+    print(json.dumps(matrix(json.loads(args.initial_versions))))

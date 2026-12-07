@@ -1,0 +1,107 @@
+name: Calculate service versions
+on:
+  workflow_call:
+    inputs:
+      initial-versions:
+        description: JSON service-to-version map for services without a stable baseline
+        type: string
+        default: '{}'
+    outputs:
+      artifact-name:
+        value: service-versions
+  workflow_dispatch:
+    inputs:
+      initial-versions:
+        description: JSON service-to-version map for services without a stable baseline
+        type: string
+        default: '{}'
+permissions:
+  contents: read
+jobs:
+  inputs:
+    name: Read service build inputs
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.services.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.mod
+      - name: Identify service paths and initial versions
+        id: services
+        env:
+          INITIAL_VERSIONS: ${{ inputs.initial-versions }}
+        run: |
+          matrix=$(python3 .github/scripts/service-version-inputs.py --initial-versions "$INITIAL_VERSIONS")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+  calculate:
+    name: Calculate ${{ matrix.service }} version
+    needs: inputs
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: ${{ fromJSON(needs.inputs.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Calculate semantic version
+        id: version
+        if: matrix.initial_version == ''
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@671953cee178a781b19be13ce3d03345972764c8
+        with:
+          change-path: ${{ matrix.paths }}
+          namespace: ${{ matrix.service }}
+      - name: Record proposed service version
+        env:
+          SERVICE: ${{ matrix.service }}
+          VERSION: ${{ matrix.initial_version || steps.version.outputs.version }}
+          CHANGE: ${{ steps.version.outputs.change }}
+          INITIAL_VERSION: ${{ matrix.initial_version }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          service, version = os.environ['SERVICE'], os.environ['VERSION']
+          Path('version.json').write_text(json.dumps({
+              'service': service, 'version': version,
+              'stable_tag': f'v{version}-{service}', 'source_commit': os.environ['GITHUB_SHA'],
+              'change': os.environ['CHANGE'] or 'initial',
+              'initial': bool(os.environ['INITIAL_VERSION']),
+          }) + '\n')
+          PY
+      - uses: actions/upload-artifact@v6
+        with:
+          name: service-version-${{ matrix.service }}
+          path: version.json
+          if-no-files-found: error
+  collect:
+    name: Collect independent service versions
+    needs: calculate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: service-version-*
+          path: versions
+      - name: Assemble version map and provenance
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          records = [json.loads(path.read_text()) for path in sorted(Path('versions').glob('*/version.json'))]
+          Path('service-versions.json').write_text(json.dumps({row['service']: row['version'] for row in records}, indent=2) + '\n')
+          Path('service-version-plan.json').write_text(json.dumps(records, indent=2) + '\n')
+          PY
+      - uses: actions/upload-artifact@v6
+        with:
+          name: service-versions
+          path: |
+            service-versions.json
+            service-version-plan.json
+          if-no-files-found: error
