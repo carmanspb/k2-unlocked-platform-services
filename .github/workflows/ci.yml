@@ -23,8 +23,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Test release notes formatting
-        run: python3 -B -m unittest discover -s tests -p test_release_notes.py
+      - name: Test OpenRC startup and release notes
+        run: python3 -B -m unittest discover -s tests
       - name: Check formatting and run tests
         run: |
           test -z "$(gofmt -l .)"
@@ -40,9 +40,10 @@ jobs:
           GOARM: '7'
         run: |
           set -eu
+          umask 022
           package="$RUNNER_TEMP/platform-services"
           install -d "$package/usr/sbin" "$package/etc/init.d" "$package/etc/conf.d"
-          for service in k2-application-settings k2-bootsplash k2-data-layout k2-dev-wifi k2-network k2-system; do
+          for service in k2-application-settings k2-boot-cleanup k2-bootsplash k2-data-layout k2-dev-wifi k2-network k2-system; do
             go build -trimpath -ldflags="-s -w" -o "$package/usr/sbin/$service" "./services/$service"
             install -m 0755 "openrc/$service/init" "$package/etc/init.d/$service"
             if test -f "openrc/$service/conf"; then
@@ -65,6 +66,8 @@ jobs:
           install -D -m 0755 openrc/k2-ssh-prepare/init \
             "$package/etc/init.d/k2-ssh-prepare"
           tar --sort=name --owner=0 --group=0 --numeric-owner -C "$package" -czf k2-platform-services-linux-armv7.tar.gz .
+          tar -xOf k2-platform-services-linux-armv7.tar.gz ./etc/init.d/k2-boot-cleanup \
+            | cmp openrc/k2-boot-cleanup/init -
           sha256sum k2-platform-services-linux-armv7.tar.gz > k2-platform-services-linux-armv7.tar.gz.sha256
       - uses: actions/upload-artifact@v6
         with:
