@@ -2,20 +2,21 @@
 
 This document defines the intended service layout for assembled K2 firmware
 and Developer Boot. Firmware assembly selects the services for each build.
-Platform supplies the Linux base, its packaged services, and the K2 boot splash
-inherited by assembled firmware.
+Platform supplies the Linux base. Firmware assembly adds the K2 boot splash
+and boot cleanup services.
 
 ## Service selection and startup
 
 | Stage | K2 service | Depends on | Responsibility | Run policy | Base Linux | Developer Boot | Platform | Assembled Firmware |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0 | [k2-bootsplash](k2-bootsplash.md) | Display device available | Play the startup animation and release the display when the selected boot mode is ready. | Starts every boot and exits after handoff or final status | — | Yes | Included | Inherited from Platform |
+| 0 | [k2-bootsplash](k2-bootsplash.md) | Display device available | Play the startup animation and release the display when the selected boot mode is ready. | Starts every boot and exits after handoff or final status | — | Yes | — | Included |
 | 1 | [k2-system](k2-system.md) | Runtime socket directory | Serve local requests for identity, status, and supported file operations. Stay running. | Starts every boot and stays running | — | Yes | — | Yes |
 | 1 | [k2-data-layout](k2-data-layout.md) | UDISK mounted by Alpine | Verify the mount, then create or repair managed directories, permissions, and links. Finish after preparing the layout. | One-shot on every boot | — | Paths required for inspection | — | Paths required by the selected firmware services |
-| 1 | [k2-boot-cleanup](k2-boot-cleanup.md) | Alpine `localmount` | Restore temporary boot settings for a verified consumed K2 Unlocked one-time boot request. | One-shot on every boot when enabled | — | — | Packaged by Platform Services | Enabled by Platform image selection |
-| 2 | [k2-network](k2-network.md) | `k2-system` for the derived hostname. Wait for verified persistent storage when the network profile is on UDISK or SSH is enabled. | Set the hostname, prepare the network profile, and prepare SSH when enabled. Finish before Alpine starts its interfaces. | One-shot on every boot | — | Yes | — | Yes |
+| 1 | [k2-boot-cleanup](k2-boot-cleanup.md) | Alpine `localmount` | Restore temporary boot settings for a verified consumed K2 Unlocked one-time boot request. | One-shot on every boot when enabled | — | — | — | Included |
+| 2 | [k2-network](k2-network.md) | `k2-system` for the derived hostname. Wait for verified UDISK when the selected network settings require it. | Set the hostname and prepare the network profile. Finish before Alpine starts its interfaces. | One-shot on every boot | — | Yes | — | Yes |
 | 2 | [k2-application-settings](k2-application-settings.md) | `k2-system` for model selection, `k2-data-layout` for verified storage, and bundled defaults | Seed missing settings for the selected applications and printer model. Preserve existing settings, then finish. | One-shot on every boot | — | — | — | For selected applications |
 | 3 | [k2-dev-wifi](k2-dev-wifi.md) | `k2-data-layout` for verified UDISK and `k2-network` for baseline interface settings | Prepare the staged Wi-Fi profile and radio before Alpine networking starts. Keep the baseline settings when no profile was staged. | One-shot on every boot | — | Yes | — | — |
+| 4 | [k2-ssh-prepare](k2-network.md#ssh-startup) | `k2-data-layout`. Ordered after Alpine networking and before Dropbear. | Prepare persistent Dropbear credentials independently of network startup. | One-shot when started as an SSH dependency | — | — | — | Required by Dropbear in the assembled trial image |
 
 The build columns show which K2 services each build includes or enables.
 Base Linux supplies the base filesystem and packaged Linux services. In the table, **Platform** means the base archive used by firmware assembly.
@@ -28,17 +29,16 @@ Services that consume application settings start after those settings are
 provisioned.
 
 Alpine's packaged OpenRC services mount filesystems, configure interfaces,
-collect system logs, and synchronize time. Alpine networking waits for
-`k2-network`, then brings up the configured Ethernet and Wi-Fi interfaces.
+collect system logs, and synchronize time. Alpine networking waits for `k2-network`, or for `k2-dev-wifi` in
+Developer Boot, then brings up the configured Ethernet and Wi-Fi interfaces.
 Network preparation finishes even when no cable, DHCP lease,
 or internet connection is available.
 
 ## k2-bootsplash Service
 
 `k2-bootsplash` is an OpenRC service that runs on every boot as soon as the
-display device is available. Platform includes the service, animation, and
-OpenRC definition in Assembled Firmware mode. Assembled firmware inherits
-them from Platform. Developer Boot uses the same service and animation
+display device is available. Firmware assembly adds the service, animation, and OpenRC definition
+to Assembled Firmware. Developer Boot uses the same service and animation
 with its own mode setting.
 
 1. Play the animated K2 Unlocked splash from
@@ -60,23 +60,33 @@ The service exits after the handoff or after displaying the final status.
 
 ### API breakdown
 
-| Request | Returns or does | Source and lifetime |
+| Method | Action | Result or effect |
 | --- | --- | --- |
-| Get factory model | Printer model, such as K2 Plus. Firmware initialization uses it to select application defaults. | Factory identity, cached for the boot |
-| Get factory serial | The printer's factory serial, available to authorized local clients. | Factory identity, cached for the boot |
-| Get hostname | Returns the hostname derived from the factory model and the last four serial characters, such as `K2Plus-65DF`. If either factory field cannot be validated, returns the fallback from `/etc/hostname`. | Factory identity, cached for the boot when valid. Fallback from `/etc/hostname`. |
-| Read or change a managed hardware option | Report the current option or enable or disable Cartographer, the DXC2 extruder profile, or the Micro Swiss FlowTech profile. Apply the managed configuration change only after confirmation and an idle check. | K2 owns the configuration change. Use Moonraker to verify printer state, request a Klipper restart, and confirm the result. Restore the previous configuration if the change cannot be verified. |
-| Get web current | Return the active web client ID, `fluidd` or `mainsail`. | Read the verified runtime web selection. |
-| Set web current | Select an installed client by its ID, `fluidd` or `mainsail`. Apply the selection and preserve it across reboots. | After data layout is ready, validate the installed web root, then replace the persistent `system/platform/web-current` link and the runtime `/run/k2-unlocked/web/current` link. Preserve the previous selection if applying the new one fails. |
-| Read or change service state | Report whether an approved OpenRC service such as Creality Bridge is running and enabled at boot. Provide separate actions for start, stop, restart, enable at boot, and disable at boot. | Check the services allowed by the build profile. The touchscreen supplies an approved service ID and an action. |
-| Get Ethernet status | Report whether the wired link is up and which IP address it has. | Read live interface state. A connected cable and an assigned IP address are separate states. |
-| Inspect or configure Wi-Fi | Report connection status and IP address, scan for networks, or connect to a selected network. | Use the networking backend. Keep credentials private and retain the previous profile if the new connection fails. |
-| Check internet connectivity | Report whether an Internet connection is reachable when the touchscreen explicitly requests a check. | Run a bounded check on demand. An Ethernet or Wi-Fi connection alone does not establish internet access. |
-| Read or set the time zone | Report the current time zone or apply a supported zone. | Use the installed time-zone database and the firmware's managed time settings. |
-| Inspect, eject, or format removable USB storage | Report the available removable drive or apply the chosen action to it. Require explicit confirmation before formatting. | Select and verify the removable device in the system API. Refuse operations on printer storage or media in use. |
-| Export printer files to USB | Export selected logs or a recording to verified removable storage. | Moonraker supplies printer logs and recordings. K2 owns the local USB destination and checks that it stays mounted during the copy. |
-| Read or change display sleep settings | Report or set the screen-off timeout, including disabling automatic sleep. | Store the managed setting. The touchscreen tracks user activity and requests a backlight change when it sleeps or wakes. |
-| Set display backlight | Apply a supported brightness level or turn the backlight off or on. | Use the printer's backlight interface. |
+| `factory.model` | Get factory model | Returns `model`, such as `K2Plus`. |
+| `factory.serial` | Get factory serial | Returns the 14-character `serial` to authorized local clients. |
+| `factory.hostname` | Get hostname | Returns `hostname`, such as `K2Plus-65DF`. |
+| `hardware.get` | Get a managed hardware option | Returns `enabled` for `cartographer`, `dxc2`, or `micro-swiss-flowtech`. |
+| `hardware.set` | Set a managed hardware option | Applies a managed option with confirmation and an idle check. |
+| `web.get` | Get the active web client | Returns `id`, either `fluidd` or `mainsail`. |
+| `web.set` | Select a web client | Applies the installed client and returns its `id`. |
+| `service.get` | Get service state | Returns `running` and `enabled` for a build-approved OpenRC service. |
+| `service.set` | Change service state | Applies `start`, `stop`, `restart`, `enable`, or `disable` and returns the resulting `running` and `enabled` state. |
+| `ethernet.status` | Get Ethernet status | Returns carrier `link` and interface `addresses`. |
+| `wifi.status` | Get Wi-Fi status | Returns `state`, `ssid`, `addresses`, and `rssi` when available. |
+| `wifi.scan` | Scan for Wi-Fi networks | Returns a bounded `networks` list with `ssid`, `bssid`, `frequency`, `signal`, and `flags`. |
+| `wifi.connect` | Connect to Wi-Fi | Associates with the selected network and saves the profile. |
+| `internet.check` | Check internet reachability | Returns `reachable`. |
+| `timezone.get` | Get the time zone | Returns `zone`. |
+| `timezone.set` | Set the time zone | Applies the zone and returns `zone`. |
+| `usb.get` | Find removable USB storage | Returns `drive` with `id`, `device`, `bytes`, and `mounted`, or `drive: null`. |
+| `usb.eject` | Eject a USB drive | Unmounts the verified drive and returns `ejected: true`. |
+| `usb.format` | Format a USB drive | Formats a verified drive as FAT32 after explicit confirmation. |
+| `usb.export` | Export a printer file to USB | Copies one file and returns the exported `name` and byte count in `bytes`. |
+| `sleep.get` | Get the display sleep timeout | Returns `seconds`, defaulting to 600 when no setting is stored. |
+| `sleep.set` | Set the display sleep timeout | Stores the screen-off timeout. Zero disables automatic sleep. |
+| `backlight.set` | Set the display backlight | Applies a brightness level or turns the backlight on or off. |
+
+[Full k2-system API reference](k2-system.md#local-api)
 
 ### Factory identity and hostname
 
@@ -106,20 +116,6 @@ identity.
 
 The storage layout and model mapping must be verified on each supported
 hardware layout before using them to select printer configuration.
-
-### Cached values
-
-| Value | Cached form |
-| --- | --- |
-| Factory model | Validated product name, such as `K2Plus`. |
-| Factory serial | Validated 14-character serial, accessible only to authorized local clients. |
-| Derived hostname | Model prefix and last four serial characters, such as `K2Plus-65DF`. |
-
-The first successful identity lookup fills all three values together. Keep
-them in memory for the life of the API process. A failed lookup leaves the
-cache empty, so the next request can retry. Read the hostname fallback from
-`/etc/hostname` when needed. Read changing information, such as network
-status and available storage, on request.
 
 ## k2-data-layout Service
 
@@ -178,39 +174,52 @@ Fluidd. Keep a valid existing selection on later boots.
 Expose it through `/run/k2-unlocked/web/current` for the web server.
 Changing the web client does not create a configuration archive.
 
+## k2-boot-cleanup Service
+
+After Alpine mounts local storage, `k2-boot-cleanup` checks for a consumed
+K2 Unlocked one-time boot request. It verifies the installer's record and
+bootloader state, restores the temporary boot settings, checks the readback,
+and clears the saved request. The default boot slot stays selected.
+Networking and the touchscreen can start independently of cleanup.
+
+See [k2-boot-cleanup](k2-boot-cleanup.md) for the boot request handling rules.
+
 ## k2-network Service
 
-`k2-network` runs once per boot before Alpine's networking service. It
-sets the running hostname, prepares network settings, and prepares SSH when
-the build enables it.
-
-1. Request the hostname from `k2-system` and apply it to the running
-   kernel before DHCP. The API derives it from factory identity and uses
-   the default in `/etc/hostname` when the factory identity is unavailable.
-2. Prepare the selected interface settings. Wait for the verified UDISK
-   mount if the selected network profile is stored there. Keep any
-   temporary network inputs in `/run`.
-3. When SSH is enabled, wait for verified private storage and prepare the
-   credentials described below.
-4. Finish once preparation is complete. OpenRC starts Alpine networking
-   to bring up the configured Ethernet and Wi-Fi interfaces, then starts
-   Dropbear when SSH is enabled and its credentials are ready.
-
-The job exits after preparation. It does not wait for a cable, Wi-Fi
-association, a DHCP lease, or internet access.
+`k2-network` runs once per boot before Alpine networking. It requests the
+hostname from `k2-system`, applies it to the kernel before DHCP, and
+publishes the selected interface settings under `/run`. It verifies UDISK
+when the selected profile or installed Wi-Fi setup needs persistent storage.
+Alpine networking then brings up the configured interfaces.
 
 ### SSH startup
 
-`k2-network` prepares SSH credentials before OpenRC starts Dropbear.
+The assembled trial image installs `k2-ssh-prepare` as a separate OpenRC
+job that runs the same `k2-network` executable in `-ssh-only` mode. The
+separate job isolates failures. Alpine networking waits for `k2-network`,
+and Dropbear waits for `k2-ssh-prepare`. If credential preparation fails,
+Dropbear stays down and Alpine can still bring up Ethernet or Wi-Fi.
+The Developer Boot image enables SSH preparation inside its
+`k2-network` job.
 
-| Case | Behavior |
-| --- | --- |
-| First K2 Unlocked install | Generate a unique Dropbear host key on the printer and store it in private persistent storage. Initialize the root password from the predefined password hash shipped in the image. |
-| Later boot or firmware update | Reuse the saved host key and root password hash. Preserve any password the user has changed. Replacing the firmware image does not reset either credential. |
+On first use, the job generates a Dropbear host key and seeds the root
+password hash from the image when either credential is missing. On later
+boots, it validates and reuses the saved credentials. See
+[SSH startup in the k2-network reference](k2-network.md#ssh-startup).
 
-Each credential is initialized only when absent. Existing credentials
-must pass validation before use. If private storage is unavailable or a
-saved credential is invalid, report the problem before starting Dropbear.
+## k2-dev-wifi Service
+
+`k2-dev-wifi` is a one-shot for developers using Developer Boot. When
+preparing Developer Boot from stock Creality firmware, provisioning can stage
+the active Wi-Fi network's SSID and WPA-PSK credential in private storage
+on the printer. The image can boot with those credentials without shipping
+them or asking the developer to enter the password again.
+
+After `k2-network` prepares the baseline settings, `k2-dev-wifi` loads the
+staged radio firmware, verifies the radio's country setting, and publishes
+the staged profile under `/run`. Alpine networking uses the profile to
+reconnect to the same Wi-Fi. If no profile was staged, the job keeps the
+baseline settings. See [k2-dev-wifi](k2-dev-wifi.md) for the staging contract.
 
 ## k2-application-settings Service
 

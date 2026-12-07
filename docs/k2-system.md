@@ -14,8 +14,9 @@ use it at boot. The root-owned socket has mode
 local client group access. This group can read the serial and invoke
 privileged operations.
 
-Send one newline-terminated JSON object with `version`, `method`, and
-optional `params`. The server sends one line with `result` or
+Send one newline-terminated JSON object with `version: 1` and a
+`method` from the table. Include a `params` object for methods that take
+parameters. The server sends one line with `result` or
 `error.code` and `error.message`, then closes the connection.
 
 ```json
@@ -28,26 +29,38 @@ optional `params`. The server sends one line with `result` or
 
 Requests are capped at 16 KiB and responses at 64 KiB. The daemon accepts
 up to eight simultaneous connections with bounded read, operation, and
-write times. State changes are serialized and concurrent changes can
-receive `busy`. It writes no request logs. Boot errors go to OpenRC.
+write times. State changes and Wi-Fi scans share a lock. A concurrent operation that
+needs the lock can receive `busy`. It writes no request logs. Boot errors go to OpenRC.
 
-| Method | Parameters | Result or effect |
-| --- | --- | --- |
-| `factory.model`, `factory.serial`, `factory.hostname` | None | Returns the named field. Hostname falls back to `/etc/hostname`. |
-| `hardware.get` | `id` | Returns `enabled` for `cartographer`, `dxc2`, or `micro-swiss-flowtech`. |
-| `hardware.set` | `id`, `enabled`, `confirm: true` | Checks idle state through Moonraker, updates the managed Klipper include, then restarts and verifies Klipper. Restores the prior config if verification fails. |
-| `web.get`, `web.set` | Set takes `id` | Returns or selects `fluidd` or `mainsail`. Selection updates the persistent and runtime links. |
-| `service.get`, `service.set` | `id`, plus `action` | Returns `running` and `enabled` for a build-approved OpenRC service. Actions are `start`, `stop`, `restart`, `enable`, and `disable`. |
-| `ethernet.status` | None | Returns carrier `link` and interface `addresses` as separate fields. |
-| `wifi.status`, `wifi.scan` | None | Returns supplicant state and addresses, or a bounded list of scan results. |
-| `wifi.connect` | `ssid`, `password` | Associates through wpa_supplicant and saves the profile. Supply an empty password for an open network. The previous network is restored on failure. |
-| `internet.check` | None | Returns `reachable` based on a bounded HTTPS probe. |
-| `timezone.get`, `timezone.set` | Set takes `zone` | Returns or applies an installed IANA time zone. |
-| `usb.get` | None | Returns `drive` with its opaque `id`, device, size in bytes, and mount status, or `null`. |
-| `usb.eject`, `usb.format` | `id`, plus `confirm: true` | Unmounts the verified drive or formats it as FAT32. Unmanaged or busy mounts are refused. |
-| `usb.export` | `id`, `kind`, `name` | Copies one Moonraker file to a verified mounted drive. Use `logs` or `timelapse` for `kind`. Returns the exported name and byte count. |
-| `sleep.get`, `sleep.set` | Set takes `seconds` | Returns or stores the display timeout. Zero disables automatic sleep. |
-| `backlight.set` | `percent` or `on` | Sets brightness from 0 to 100 percent or switches the backlight on or off. |
+| Method | Parameters | Result or effect | Source and lifetime |
+| --- | --- | --- | --- |
+| `factory.model` | None | Returns `model`, such as `K2Plus`. | Factory eMMC identity cached for the life of the process. |
+| `factory.serial` | None | Returns the 14-character `serial` to authorized local clients. | Factory eMMC identity cached for the life of the process. |
+| `factory.hostname` | None | Returns `hostname`, such as `K2Plus-65DF`. | Derived from cached factory identity. On identity failure, reads the fallback from `/etc/hostname` on request. |
+| `hardware.get` | `id` | Returns `enabled` for `cartographer`, `dxc2`, or `micro-swiss-flowtech`. | Reads the managed Klipper configuration on verified UDISK. |
+| `hardware.set` | `id`, `enabled` (boolean), `confirm: true` | Returns `enabled`. A change requires an idle printer and a verified Klipper restart. | Updates the managed Klipper include on verified UDISK. Uses Moonraker to check printer state and verify the restart. Attempts to restore the previous configuration if verification fails. |
+| `web.get` | None | Returns `id`, either `fluidd` or `mainsail`. | Reads and verifies the runtime link at `/run/k2-unlocked/web/current`. |
+| `web.set` | `id` (`fluidd` or `mainsail`) | Applies the installed client and returns its `id`. | Validates the installed web root and updates the persistent UDISK link `system/platform/web-current` and the runtime link. The saved selection is used at boot. |
+| `service.get` | `id` | Returns `running` and `enabled` for a build-approved OpenRC service. | Reads OpenRC's started state and default runlevel on request. |
+| `service.set` | `id`, `action` | Applies `start`, `stop`, `restart`, `enable`, or `disable` and returns the resulting `running` and `enabled` state. | OpenRC manages runtime state and default runlevel membership. |
+| `ethernet.status` | None | Returns carrier `link` and interface `addresses`. | Reads live interface state. Carrier and an assigned address are separate. |
+| `wifi.status` | None | Returns `state`, `ssid`, `addresses`, and `rssi` when available. | Reads live supplicant and interface state. |
+| `wifi.scan` | None | Returns a bounded `networks` list with `ssid`, `bssid`, `frequency`, `signal`, and `flags`. | Requests a scan through the supplicant. |
+| `wifi.connect` | `ssid` (1–32 bytes), optional `password` | Returns `connected: true`, `address` (IPv4 address or empty), and `dhcp` (`pending`, `unavailable`, or `address_available`). Use an empty password for an open network, a printable ASCII passphrase of 8–63 characters, or a 64-digit hexadecimal PSK. | Uses the supplicant and saves the profile on verified UDISK after association. Attempts to restore the previous network and profile on failure. |
+| `internet.check` | None | Returns `reachable`. | Runs a bounded HTTPS probe on demand. |
+| `timezone.get` | None | Returns `zone`. | Reads `/etc/timezone` on request. |
+| `timezone.set` | `zone` (installed IANA time zone) | Applies the zone and returns `zone`. | Validates against `/usr/share/zoneinfo`, then updates `/etc/timezone` and the `/etc/localtime` link. |
+| `usb.get` | None | Returns `drive` with `id`, `device`, `bytes`, and `mounted`, or `drive: null`. | Discovers live removable storage and mount state. |
+| `usb.eject` | `id` | Unmounts the verified drive and returns `ejected: true`. | Rechecks the selected drive and mount, and refuses unmanaged or busy mounts. |
+| `usb.format` | `id`, `confirm: true` | Formats a verified 256 MB to 2 TB drive as FAT32 and returns `formatted: true`. | Rechecks the selected drive, unmounts it, and verifies the device before formatting. |
+| `usb.export` | `id`, `kind` (`logs` or `timelapse`), `name` | Copies one file and returns the exported `name` and byte count in `bytes`. | Reads the file from Moonraker and checks that the verified USB destination stays mounted. |
+| `sleep.get` | None | Returns `seconds`, defaulting to 600 when no setting is stored. | Reads the managed setting on verified UDISK. |
+| `sleep.set` | `seconds` (integer from 0 to 86400) | Stores and returns `seconds`. Zero disables automatic sleep. | Persists the setting on verified UDISK. The touchscreen tracks activity and controls when to dim or wake the display. |
+| `backlight.set` | Exactly one of `percent` (integer from 0 to 100) or `on` (boolean) | Applies the requested brightness or power state and returns `applied: true`. | Writes the printer's sysfs backlight interface. The daemon remembers the last nonzero brightness in memory and uses maximum brightness on wake if it has no saved value. |
+
+The first successful factory identity lookup caches the model, serial, and
+hostname together. A failed lookup leaves the cache empty so the next request
+can retry. The fallback hostname is read as needed.
 
 ## Backend connections
 
