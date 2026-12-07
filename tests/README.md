@@ -31,7 +31,8 @@ Approve workflow execution on the generated PR when GitHub prompts for it.
 1. Open [Prepare release metadata](https://github.com/carmanspb/k2-unlocked-platform-services/actions/workflows/prepare-release-metadata.yml)
    and select `main`.
 2. Enter the target release version, such as `v0.1.0`. Leave the starting tag
-   blank to use the latest published release, or enter an earlier published tag.
+   blank to use the latest published stable release, or enter an earlier
+   published tag explicitly.
 3. Run the workflow. Review the generated PR's `release-metadata.json`,
    including the dependencies and proposed versions for all services.
    Edit the file on the PR branch if needed, then merge the PR.
