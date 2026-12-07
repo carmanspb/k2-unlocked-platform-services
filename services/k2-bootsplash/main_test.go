@@ -8,6 +8,7 @@ import (
 	"image/gif"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -66,6 +67,33 @@ func TestFramebufferRotation(t *testing.T) {
 	screen.draw(frame)
 	if !bytes.Equal(screen.memory[:4], []byte{30, 20, 10, 0}) {
 		t.Fatalf("first rotated pixel: %v", screen.memory[:4])
+	}
+}
+
+func TestFramebufferOwnershipBlocksAnotherRendererUntilClose(t *testing.T) {
+	device := filepath.Join(t.TempDir(), "framebuffer")
+	holder, err := os.Create(device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	if err := syscall.Flock(int(holder.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openDisplay(device, ""); err != errDisplayOwned {
+		t.Fatalf("second renderer got %v, want framebuffer ownership error", err)
+	}
+	memory, err := syscall.Mmap(-1, 0, os.Getpagesize(), syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_PRIVATE|syscall.MAP_ANON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (&display{file: holder, memory: memory}).close(); err != nil {
+		t.Fatal(err)
+	}
+	// The regular test file cannot respond to framebuffer ioctls. Reaching
+	// that check confirms a new renderer acquired the lock after close.
+	if _, err := openDisplay(device, ""); err != syscall.ENOTTY {
+		t.Fatalf("renderer after close got %v, want framebuffer ioctl error", err)
 	}
 }
 

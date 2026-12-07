@@ -282,6 +282,9 @@ func run() error {
 		if err == nil {
 			break
 		}
+		if errors.Is(err, errDisplayOwned) {
+			return nil
+		}
 		if attempt == 20 || !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
