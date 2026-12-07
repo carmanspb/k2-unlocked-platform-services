@@ -31,7 +31,8 @@ The release includes:
 - `release-metadata.json` as reviewed and merged.
 - `services-manifest.json`, with the version, source commit, release tag,
   asset name, and SHA-256 of every service.
-- Individual archives for changed services, such as
+- Individual archives for all services, including verified copies of unchanged
+  service archives with their original versions and checksums, such as
   `k2-network-v0.1.0-linux-armv7.tar.gz`. Each archive contains flat payload
   files such as `k2-network`, `k2-network.init`, and `interfaces`. Package Feed
   maps those names to installation paths.
