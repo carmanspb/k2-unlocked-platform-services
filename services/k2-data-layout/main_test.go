@@ -8,6 +8,24 @@ import (
 	"testing"
 )
 
+func TestLayoutResolvesNamedOwners(t *testing.T) {
+	plan, err := parseLayout([]byte(`{"directories":[
+		{"path":".k2-unlocked","mode":"0711","user":"root","group":"root"}
+	]}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := plan.dirs[0]
+	if root.uid == nil || *root.uid != 0 || root.gid == nil || *root.gid != 0 {
+		t.Fatalf("root ownership was not resolved: %+v", root)
+	}
+	if _, err := parseLayout([]byte(`{"directories":[
+		{"path":".k2-unlocked","mode":"0711","user":"root","uid":0}
+	]}`), nil); err == nil {
+		t.Fatal("expected ambiguous ownership to be rejected")
+	}
+}
+
 func TestRepairPreservesData(t *testing.T) {
 	mount := t.TempDir()
 	root, err := os.OpenRoot(mount)

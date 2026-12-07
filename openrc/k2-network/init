@@ -4,7 +4,8 @@ description="Prepare hostname, network profiles, and optional SSH"
 
 depend() {
     need k2-system
-    if [ "${persistent_profile:-false}" = true ] || [ "${ssh_enabled:-false}" = true ]; then
+    if [ "${persistent_profile:-false}" = true ] ||
+       [ "${wifi_enabled:-false}" = true ] || [ "${ssh_enabled:-false}" = true ]; then
         need k2-data-layout
     fi
     before networking dropbear
@@ -13,6 +14,7 @@ depend() {
 start() {
     ebegin "Preparing K2 networking"
     /usr/sbin/k2-network "-persistent=${persistent_profile:-false}" \
-        "-ssh=${ssh_enabled:-false}" -device "${udisk_device:-/dev/mmcblk0p14}"
+        "-wifi=${wifi_enabled:-false}" "-ssh=${ssh_enabled:-false}" \
+        -device "${udisk_device:-/dev/mmcblk0p14}"
     eend $?
 }

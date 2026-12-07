@@ -1,0 +1,16 @@
+#!/sbin/openrc-run
+
+description="Prepare persistent Dropbear credentials"
+
+depend() {
+    need k2-data-layout
+    after networking
+    before dropbear
+}
+
+start() {
+    ebegin "Preparing K2 SSH credentials"
+    /usr/sbin/k2-network -ssh-only "-ssh-report=${ssh_report:-false}" \
+        -device "${udisk_device:-/dev/mmcblk0p14}"
+    eend $?
+}

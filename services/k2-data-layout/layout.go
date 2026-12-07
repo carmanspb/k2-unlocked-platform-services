@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -23,6 +24,8 @@ type manifest struct {
 		Application string `json:"application,omitempty"`
 		UID         *int   `json:"uid,omitempty"`
 		GID         *int   `json:"gid,omitempty"`
+		User        string `json:"user,omitempty"`
+		Group       string `json:"group,omitempty"`
 	} `json:"directories"`
 	Shared []string `json:"shared_directories"`
 	Links  []link   `json:"links"`
@@ -67,6 +70,40 @@ func managedPath(path string) bool {
 
 var applicationTag = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 
+func ownerID(id *int, name string, lookup func(string) (string, error)) (*int, error) {
+	if name == "" {
+		return id, nil
+	}
+	if id != nil {
+		return nil, errors.New("declare ownership by ID or name")
+	}
+	value, err := lookup(name)
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := strconv.Atoi(value)
+	if err != nil || resolved < 0 {
+		return nil, fmt.Errorf("invalid ID for %q", name)
+	}
+	return &resolved, nil
+}
+
+func lookupUser(name string) (string, error) {
+	account, err := user.Lookup(name)
+	if err != nil {
+		return "", err
+	}
+	return account.Uid, nil
+}
+
+func lookupGroup(name string) (string, error) {
+	group, err := user.LookupGroup(name)
+	if err != nil {
+		return "", err
+	}
+	return group.Gid, nil
+}
+
 func parseLayout(data []byte, applications []string) (layout, error) {
 	var source manifest
 	if err := control.Decode(data, &source); err != nil {
@@ -107,8 +144,16 @@ func parseLayout(data []byte, applications []string) (layout, error) {
 		if bits&02000 != 0 {
 			mode |= fs.ModeSetgid
 		}
+		uid, err := ownerID(dir.UID, dir.User, lookupUser)
+		if err != nil {
+			return layout{}, fmt.Errorf("resolve user for %q: %w", dir.Path, err)
+		}
+		gid, err := ownerID(dir.GID, dir.Group, lookupGroup)
+		if err != nil {
+			return layout{}, fmt.Errorf("resolve group for %q: %w", dir.Path, err)
+		}
 		managed[dir.Path] = true
-		plan.dirs = append(plan.dirs, managedDirectory{directory{dir.Path, mode}, dir.UID, dir.GID})
+		plan.dirs = append(plan.dirs, managedDirectory{directory{dir.Path, mode}, uid, gid})
 	}
 	for _, application := range applications {
 		if !tags[application] {
