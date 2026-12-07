@@ -116,9 +116,35 @@ def reviewed_metadata(path, tag, repo, previous, *, validate_source=True):
     return metadata, proposed
 
 
+def payload_name(target):
+    path = Path(target)
+    if path.parent == Path("etc/init.d"):
+        return f"{path.name}.init"
+    if path.parent == Path("etc/conf.d"):
+        return f"{path.name}.conf"
+    return path.name
+
+
+def add_to_combined(service, files, payload, combined):
+    """Retain the rootfs layout of the combined firmware input."""
+    targets = {service: f"usr/sbin/{service}"}
+    targets.update({payload_name(target): target for target in files.values()})
+    with tarfile.open(payload) as stream:
+        members = {str(Path(member.name)): member for member in stream.getmembers()
+                   if member.isfile()}
+        if set(members) != set(targets):
+            raise ValueError(f"Unexpected files in {service} payload")
+        for name, target in targets.items():
+            path = combined / target
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with stream.extractfile(members[name]) as source, path.open("xb") as output:
+                shutil.copyfileobj(source, output)
+            path.chmod(members[name].mode & 0o777)
+
+
 def build(service, files, root):
-    binary = root / "usr/sbin" / service
-    binary.parent.mkdir(parents=True)
+    root.mkdir(parents=True)
+    binary = root / service
     run("go", "build", "-buildvcs=false", "-trimpath", "-ldflags=-s -w",
         "-o", str(binary), f"./services/{service}")
     if (
@@ -129,8 +155,7 @@ def build(service, files, root):
     ):
         raise ValueError(f"{service} is not a static ARMv7 binary")
     for source, target in files.items():
-        path = root / target
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path = root / payload_name(target)
         shutil.copyfile(source, path)
         path.chmod(0o755 if target.startswith("etc/init.d/") else 0o644)
 
@@ -173,8 +198,7 @@ def package(output, tag, repo, metadata_path=None):
                 archive(root, payload)
                 entry.update(sha256=checksum(payload), source_commit=run("git", "rev-parse", "HEAD"))
             manifest[service] = entry
-            with tarfile.open(payload) as stream:
-                stream.extractall(combined, filter="data")
+            add_to_combined(service, files, payload, combined)
         payload = output / "k2-platform-services-linux-armv7.tar.gz"
         archive(combined, payload)
         payload.with_suffix(".gz.sha256").write_text(f"{checksum(payload)}  {payload.name}\n")

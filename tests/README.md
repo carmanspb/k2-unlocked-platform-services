@@ -55,7 +55,9 @@ The release includes:
 - `services-manifest.json`, with the version, source commit, release tag,
   asset name, and SHA-256 of every service.
 - Individual archives for changed services, such as
-  `k2-network-v0.1.0-linux-armv7.tar.gz`.
+  `k2-network-v0.1.0-linux-armv7.tar.gz`. Each archive contains flat payload
+  files such as `k2-network`, `k2-network.init`, and `interfaces`. Package Feed
+  maps those names to installation paths.
 - `k2-platform-services-linux-armv7.tar.gz` and its SHA-256 file for existing
   firmware assembly consumers.
 
