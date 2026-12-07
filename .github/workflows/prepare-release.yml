@@ -108,7 +108,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: 7517d9fef3744c58c59a7678c95d91c552272e21
+          ref: 7b96bb976d7ed94a1681c455edb783b50dc4fd5e
           path: .release-tools
           persist-credentials: false
       - uses: actions/download-artifact@v7
