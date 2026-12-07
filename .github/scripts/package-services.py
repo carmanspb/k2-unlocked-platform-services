@@ -26,7 +26,14 @@ SERVICES = {
         "openrc/k2-ssh-prepare/init": "etc/init.d/k2-ssh-prepare",
     },
     "k2-system": {},
+    "k2-unlocked-ngnix-config": {
+        "services/k2-unlocked-ngnix-config/k2-unlocked.conf": "etc/nginx/http.d/k2-unlocked.conf",
+        "services/k2-unlocked-ngnix-config/snippets/k2-creality-print.conf": "etc/nginx/snippets/k2-creality-print.conf",
+        "services/k2-unlocked-ngnix-config/snippets/k2-proxy.conf": "etc/nginx/snippets/k2-proxy.conf",
+        "services/k2-unlocked-ngnix-config/snippets/k2-web.conf": "etc/nginx/snippets/k2-web.conf",
+    },
 }
+CONFIG_ONLY = {"k2-unlocked-ngnix-config"}
 TARGET = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH="arm", GOARM="7")
 
 
@@ -40,7 +47,11 @@ def checksum(path):
 
 
 def fingerprint(service, files, toolchain):
-    paths = {Path(__file__).resolve(), Path("go.mod"), *(Path(p) for p in files)}
+    paths = {Path(__file__).resolve(), *(Path(p) for p in files)}
+    if service in CONFIG_ONLY:
+        inputs = {str(path.resolve().relative_to(Path.cwd())): checksum(path) for path in paths}
+        return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+    paths.add(Path("go.mod"))
     if Path("go.sum").is_file():
         paths.add(Path("go.sum"))
     deps = run(
@@ -74,6 +85,8 @@ def previous_manifest(repo, base_tag, temp):
 
 
 def service_files(service):
+    if service in CONFIG_ONLY:
+        return SERVICES[service].copy()
     files = {f"openrc/{service}/init": f"etc/init.d/{service}", **SERVICES[service]}
     conf = f"openrc/{service}/conf"
     if Path(conf).is_file():
@@ -127,7 +140,7 @@ def payload_name(target):
 
 def add_to_combined(service, files, payload, combined):
     """Retain the rootfs layout of the combined firmware input."""
-    targets = {service: f"usr/sbin/{service}"}
+    targets = {} if service in CONFIG_ONLY else {service: f"usr/sbin/{service}"}
     targets.update({payload_name(target): target for target in files.values()})
     with tarfile.open(payload) as stream:
         members = {str(Path(member.name)): member for member in stream.getmembers()
@@ -144,16 +157,17 @@ def add_to_combined(service, files, payload, combined):
 
 def build(service, files, root):
     root.mkdir(parents=True)
-    binary = root / service
-    run("go", "build", "-buildvcs=false", "-trimpath", "-ldflags=-s -w",
-        "-o", str(binary), f"./services/{service}")
-    if (
-        "ARM" not in next(line for line in run("readelf", "-h", str(binary)).splitlines() if "Machine:" in line)
-        or not any(line.strip().endswith(("GOARM=7", "GOARM=7,hardfloat"))
-                   for line in run("go", "version", "-m", str(binary)).splitlines())
-        or "INTERP" in run("readelf", "-l", str(binary))
-    ):
-        raise ValueError(f"{service} is not a static ARMv7 binary")
+    if service not in CONFIG_ONLY:
+        binary = root / service
+        run("go", "build", "-buildvcs=false", "-trimpath", "-ldflags=-s -w",
+            "-o", str(binary), f"./services/{service}")
+        if (
+            "ARM" not in next(line for line in run("readelf", "-h", str(binary)).splitlines() if "Machine:" in line)
+            or not any(line.strip().endswith(("GOARM=7", "GOARM=7,hardfloat"))
+                       for line in run("go", "version", "-m", str(binary)).splitlines())
+            or "INTERP" in run("readelf", "-l", str(binary))
+        ):
+            raise ValueError(f"{service} is not a static ARMv7 binary")
     for source, target in files.items():
         path = root / payload_name(target)
         shutil.copyfile(source, path)
