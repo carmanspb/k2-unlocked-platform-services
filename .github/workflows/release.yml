@@ -55,10 +55,12 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+      pull-requests: read
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/download-artifact@v7
         with:
           name: k2-platform-services-linux-armv7
@@ -79,24 +81,25 @@ jobs:
             gh api --method POST "repos/$GH_REPO/git/refs" \
               -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA" --silent
           fi
-      - name: Generate and format release notes
+      - name: Read reviewed starting tag
+        id: release-notes-inputs
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          starting = json.loads(Path("release-metadata.json").read_text())["starting_tag"]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"starting-tag={starting}\n")
+          PY
+      - name: Render shared release notes
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-notes@main
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ inputs.version }}
-          RELEASE_HIGHLIGHTS: ${{ inputs.highlights }}
-        run: |
-          starting_tag=$(python3 -c 'import json; print(json.load(open("release-metadata.json"))["starting_tag"])')
-          args=()
-          if [[ -n "$starting_tag" ]]; then
-            args+=(-f "previous_tag_name=$starting_tag")
-          fi
-          gh api --method POST "repos/$GH_REPO/releases/generate-notes" "${args[@]}" \
-            -f tag_name="$RELEASE_TAG" -f target_commitish="$GITHUB_SHA" \
-            -f configuration_file_path='.github/release.yml' --jq '.body' > generated-notes.md
-          python3 .github/scripts/render-release-notes.py \
-            .github/release-notes-template.md generated-notes.md \
-            --highlights="$RELEASE_HIGHLIGHTS" > release-notes.md
+        with:
+          version: ${{ inputs.version }}
+          starting-tag: ${{ steps.release-notes-inputs.outputs.starting-tag }}
+          highlights: ${{ inputs.highlights }}
       - name: Publish release assets
         env:
           GH_TOKEN: ${{ github.token }}
