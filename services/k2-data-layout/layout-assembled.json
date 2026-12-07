@@ -1,0 +1,171 @@
+{
+  "directories": [
+    {
+      "path": ".k2-unlocked",
+      "mode": "0711",
+      "user": "root",
+      "group": "root"
+    },
+    {
+      "path": ".k2-unlocked/printer_data",
+      "mode": "0755",
+      "user": "moonraker",
+      "group": "moonraker"
+    },
+    {
+      "path": ".k2-unlocked/printer_data/config",
+      "mode": "2770",
+      "user": "moonraker",
+      "group": "k2-config"
+    },
+    {
+      "path": ".k2-unlocked/printer_data/config/printer",
+      "mode": "2770",
+      "user": "moonraker",
+      "group": "k2-config"
+    },
+    {
+      "path": ".k2-unlocked/printer_data/database",
+      "mode": "0700",
+      "user": "moonraker",
+      "group": "moonraker"
+    },
+    {
+      "path": ".k2-unlocked/printer_data/logs",
+      "mode": "2770",
+      "user": "root",
+      "group": "k2-config"
+    },
+    {
+      "path": ".k2-unlocked/update",
+      "mode": "0700"
+    },
+    {
+      "path": ".k2-unlocked/update/pending",
+      "mode": "0700"
+    },
+    {
+      "path": ".k2-unlocked/system",
+      "mode": "0755"
+    },
+    {
+      "path": ".k2-unlocked/system/platform",
+      "mode": "0755"
+    },
+    {
+      "path": ".k2-unlocked/system/platform/network",
+      "mode": "0700"
+    },
+    {
+      "path": ".k2-unlocked/system/platform/wifi",
+      "mode": "0700"
+    },
+    {
+      "path": ".k2-unlocked/system/platform/private",
+      "mode": "0700"
+    },
+    {
+      "path": ".k2-unlocked/printer_data/config/printer/klipper",
+      "mode": "2770",
+      "application": "klipper",
+      "user": "klipper",
+      "group": "k2-config"
+    },
+    {
+      "path": ".k2-unlocked/printer_data/config/printer/moonraker",
+      "mode": "2770",
+      "application": "moonraker",
+      "user": "moonraker",
+      "group": "k2-config"
+    },
+    {
+      "path": ".k2-unlocked/printer_data/config/printer/touchscreen",
+      "mode": "2770",
+      "application": "touchscreen",
+      "user": "touchscreen",
+      "group": "k2-config"
+    },
+    {
+      "path": ".k2-unlocked/printer_data/config/printer/camera",
+      "mode": "2770",
+      "application": "camera",
+      "user": "camera",
+      "group": "k2-config"
+    },
+    {
+      "path": ".k2-unlocked/printer_data/logs/klipper",
+      "mode": "0750",
+      "user": "klipper",
+      "group": "klipper"
+    },
+    {
+      "path": ".k2-unlocked/printer_data/logs/moonraker",
+      "mode": "0750",
+      "user": "moonraker",
+      "group": "moonraker"
+    },
+    {
+      "path": ".k2-unlocked/printer_data/config/backups",
+      "mode": "0750",
+      "user": "root",
+      "group": "k2-config"
+    },
+    {
+      "path": ".k2-unlocked/printer_data/state",
+      "mode": "0700",
+      "user": "klipper",
+      "group": "klipper"
+    },
+    {
+      "path": ".k2-unlocked/cache",
+      "mode": "0755",
+      "user": "root",
+      "group": "root"
+    },
+    {
+      "path": ".k2-unlocked/scratch",
+      "mode": "0755",
+      "user": "root",
+      "group": "root"
+    },
+    {
+      "path": ".k2-unlocked/cache/touchscreen",
+      "mode": "0750",
+      "user": "touchscreen",
+      "group": "touchscreen"
+    },
+    {
+      "path": ".k2-unlocked/cache/touchscreen/thumbnails",
+      "mode": "0750",
+      "user": "touchscreen",
+      "group": "touchscreen"
+    },
+    {
+      "path": ".k2-unlocked/scratch/nginx",
+      "mode": "0700",
+      "user": "nginx",
+      "group": "nginx"
+    },
+    {
+      "path": ".k2-unlocked/scratch/timelapse",
+      "mode": "0700",
+      "user": "moonraker",
+      "group": "moonraker"
+    }
+  ],
+  "shared_directories": [
+    "printer_data",
+    "printer_data/gcodes",
+    "printer_data/timelapse"
+  ],
+  "links": [
+    {
+      "path": ".k2-unlocked/printer_data/gcodes",
+      "target": "printer_data/gcodes"
+    },
+    {
+      "path": ".k2-unlocked/printer_data/timelapse",
+      "target": "printer_data/timelapse"
+    }
+  ]
+}

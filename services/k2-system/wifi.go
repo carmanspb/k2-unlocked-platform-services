@@ -96,11 +96,20 @@ func (p *platform) wifiStatus(ctx context.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	var rssi *int
+	if fields["wpa_state"] == "COMPLETED" {
+		if poll, err := w.command(ctx, "SIGNAL_POLL"); err == nil {
+			if value, err := strconv.Atoi(fieldMap(poll)["RSSI"]); err == nil {
+				rssi = &value
+			}
+		}
+	}
 	return struct {
 		State     string   `json:"state"`
 		SSID      string   `json:"ssid"`
 		Addresses []string `json:"addresses"`
-	}{fields["wpa_state"], fields["ssid"], network.Addresses}, nil
+		RSSI      *int     `json:"rssi,omitempty"`
+	}{fields["wpa_state"], fields["ssid"], network.Addresses, rssi}, nil
 }
 
 type accessPoint struct {
@@ -306,7 +315,7 @@ func (p *platform) wifiConnect(ctx context.Context, input struct{ SSID, Password
 	if err := bootfile.Publish(persistent, persistentProfile, data, 0600, true); err != nil {
 		return nil, err
 	}
-	return map[string]bool{"connected": true}, nil
+	return p.addressAfterJoin(ctx), nil
 }
 
 func wpaPSK(password, ssid string) string {
