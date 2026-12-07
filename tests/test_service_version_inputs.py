@@ -29,7 +29,8 @@ class ServiceVersionInputTests(unittest.TestCase):
         self.assertEqual(result['include'][0]['service'], 'k2-network')
         self.assertEqual(result['include'][0]['initial_version'], '1.2.0')
         self.assertEqual(set(result['include'][0]['paths'].split()),
-                         {'services/k2-network', 'openrc/k2-network'})
+                         {'services/k2-network', 'openrc/k2-network',
+                          ':(exclude)**/*_test.go', ':(exclude)**/*.md'})
         self.assertEqual(len(result['include']), 2)
 
     def test_existing_namespace_tags_select_calculator(self):

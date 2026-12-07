@@ -31,6 +31,7 @@ def matrix(initial):
         paths = {path.parent if path.suffix.lower() in {'.go', '.s'} else path for path in paths}
         paths.update({Path('services') / service, Path('openrc') / service})
         paths = sorted(str(path) for path in paths)
+        paths.extend([':(exclude)**/*_test.go', ':(exclude)**/*.md'])
         records.append({"service": service, "paths": " ".join(paths), "initial_version": supplied})
     return {"include": records}
 
