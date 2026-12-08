@@ -3,9 +3,6 @@ name: Platform services
 on:
   workflow_call:
     inputs:
-      release-tag:
-        type: string
-        default: ''
       force-rebuild:
         type: boolean
         default: false
@@ -37,7 +34,7 @@ jobs:
         id: changes
         uses: carmanspb/k2-unlocked-package-feed/.github/actions/build-changes@5792c2ac7e37ec2ca557749f7280c442c0b29651
         with:
-          force: ${{ inputs.force-rebuild || inputs.release-tag != '' }}
+          force: ${{ inputs.force-rebuild }}
       - uses: actions/setup-go@v6
         if: steps.changes.outputs.build == 'true'
         with:
@@ -76,16 +73,11 @@ jobs:
       - name: Build Linux ARMv7 packages
         if: steps.changes.outputs.build == 'true'
         env:
-          RELEASE_TAG: ${{ inputs.release-tag }}
-          GH_TOKEN: ${{ github.token }}
+          FORCE_REBUILD: ${{ inputs.force-rebuild }}
         run: |
-          if [[ -n "$RELEASE_TAG" ]]; then
-            python3 .github/scripts/package-services.py . \
-              --tag "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --metadata release-metadata.json \
-              --cache .service-cache
-          else
-            python3 .github/scripts/package-services.py . --cache .service-cache
-          fi
+          args=()
+          if [[ "$FORCE_REBUILD" == true ]]; then args+=(--force-rebuild); fi
+          python3 .github/scripts/package-services.py . --cache .service-cache "${args[@]}"
           tar -xOf k2-platform-services-linux-armv7.tar.gz ./etc/init.d/k2-boot-cleanup \
             | cmp openrc/k2-boot-cleanup/init -
       - uses: actions/upload-artifact@v6

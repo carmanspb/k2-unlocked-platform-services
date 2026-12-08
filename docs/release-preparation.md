@@ -30,30 +30,25 @@ after the applicable distribution promotion. Finalization reserves namespaced
 service tags only for changed services and preserves original source identity
 for reused payloads.
 
-## Publish through the existing release workflow
+## Release through the root coordinator
 
-Allow GitHub Actions to create pull requests in the repository workflow
-settings. The preparation workflow uses the built-in `GITHUB_TOKEN`.
-Approve workflow execution on the generated PR when GitHub prompts for it.
+Before enabling releases, deploy the root coordinator and finalization control
+workflows and the prepared component publisher. The owner reviews that setup
+before retiring legacy entry points. Configure initial versions once using the
+repository variables described in this guide.
 
-1. Open [Prepare release metadata](https://github.com/carmanspb/k2-unlocked-platform-services/actions/workflows/prepare-release-metadata.yml)
-   and select `main`.
-2. Enter the target release version, such as `v0.1.0`. Leave the starting tag
-   blank to use the latest published stable release, or enter an earlier
-   published tag explicitly.
-3. Run the workflow. Review the generated PR's `release-metadata.json`,
-   including the dependencies and proposed versions for all services.
-   Edit the file on the PR branch if needed, then merge the PR.
-4. Open [Release Platform Services](https://github.com/carmanspb/k2-unlocked-platform-services/actions/workflows/release.yml)
-   on `main` and enter the reviewed version. Optionally enter release highlights.
-5. Run the workflow. It validates the reviewed metadata against the build inputs,
-   builds the changed services, verifies the archive, creates the tag, and
-   publishes the release.
+1. Start the root release coordinator in `k2-unlocked` and select Platform
+   Services and the release channel.
+2. Review and approve the complete dependency map in Package Feed. The workflow
+   verifies service payloads and produces only affected APKs after that approval.
+3. Review and merge the distribution integration and promotion PRs. Finalization
+   publishes the exact validated service payloads and selected aggregate and
+   namespaced stable tags after the applicable firmware checks.
 
-If source changes land after preparation, regenerate the metadata before
-publishing. Service versions stay unchanged when their inputs match the
-reviewed starting release. A release without prior metadata rebuilds all
-services and reconstructs dependencies from merged PR history.
+The old metadata-PR preparation and standalone service publishing workflows are
+retired. Tag and release events do not build or publish service payloads. CI and
+manual force rebuilds remain available for diagnostics and produce artifacts
+without publishing a release. Do not create a release or tag to trigger builds.
 
 For automated preparation, pass `--service-versions SERVICE_VERSIONS.json` to
 `package-services.py --prepare`. The JSON object maps service names to their
@@ -108,12 +103,13 @@ when this option is selected and requires their bytes to match the original
 checksums. For local builds, pass `--cache CACHE_DIRECTORY` to
 `package-services.py` to reuse payloads, or omit it to rebuild them.
 Documentation-only changes keep the required CI job successful while skipping
-service tests, Docker validation, and packaging. Explicit release builds run
-those checks even when the commit changes only release metadata.
+service tests, Docker validation, and packaging. Explicit candidate preparation runs those checks even when service inputs are
+unchanged, then reuses verified payloads when possible.
 
 The release includes:
 
-- `release-metadata.json` as reviewed and merged.
+- `release-metadata.json` collected from the selected source and approved with
+  the complete package dependency map.
 - `services-manifest.json`, with the version, source commit, release tag,
   asset name, and SHA-256 of every service.
 - Individual archives for all services, including verified copies of unchanged
