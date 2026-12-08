@@ -67,6 +67,18 @@ The first successful factory identity lookup caches the model, serial, and
 hostname together. A failed lookup leaves the cache empty so the next request
 can retry. The fallback hostname is read as needed.
 
+## Error messages
+
+K2 System owns the text in `error.message`. Clients can display it directly;
+use `error.code` only to decide behavior, such as handling an unavailable
+hardware option. Messages explain what happened and what to do next without
+including backend output, credentials, or private paths. Clients provide their
+own connection message only when the service cannot return a valid response.
+
+After `usb.format`, a `mount_failed` response means the drive was formatted
+but could not be mounted. Reconnect the drive rather than formatting it again.
+On success, read `usb.get` for the resulting mount state.
+
 ## Backend connections
 
 Wi-Fi methods connect to the wpa_supplicant Unix datagram socket at

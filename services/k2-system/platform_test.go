@@ -50,7 +50,7 @@ func TestWiFiCredentials(t *testing.T) {
 func TestWiFiConnectMessagesKeepCodesAndScope(t *testing.T) {
 	for _, test := range []struct{ code, message, want string }{
 		{"busy", "another platform change is in progress", "Another change is in progress. Try again in a few seconds."},
-		{"invalid_params", "request parameters are missing or invalid", "Could not start the connection. Try again."},
+		{"invalid_params", "Some required settings are missing or invalid. Check them and try again.", "Could not start the connection. Try again."},
 		{"invalid_params", "The password contains an unsupported character.", "The password contains an unsupported character."},
 		{"operation_failed", "the local operation failed", "Connection failed. Try again."},
 		{"not_connected", "Could not connect to this network. Try again.", "Could not connect to this network. Try again."},

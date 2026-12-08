@@ -146,7 +146,7 @@ func apiResult(value any, err error) (any, *control.APIError) {
 	}
 	// Keep raw backend errors, credential-bearing paths and subprocess output
 	// out of both the response and diagnostic log.
-	return nil, apiError("operation_failed", "the local operation failed")
+	return nil, apiError("operation_failed", "The system could not complete this operation. Try again.")
 }
 
 func noParams(run func(context.Context) (any, error)) method {
@@ -154,7 +154,7 @@ func noParams(run func(context.Context) (any, error)) method {
 		if len(data) != 0 && string(data) != "null" {
 			var empty struct{}
 			if err := control.Decode(data, &empty); err != nil {
-				return nil, apiError("invalid_params", "this method takes no parameters")
+				return nil, apiError("invalid_params", "This request does not accept additional settings.")
 			}
 		}
 		return apiResult(run(ctx))
@@ -165,7 +165,7 @@ func params[T any](run func(context.Context, T) (any, error)) method {
 	return func(ctx context.Context, data json.RawMessage) (any, *control.APIError) {
 		var input *T
 		if err := control.Decode(data, &input); err != nil || input == nil {
-			return nil, apiError("invalid_params", "request parameters are missing or invalid")
+			return nil, apiError("invalid_params", "Some required settings are missing or invalid. Check them and try again.")
 		}
 		return apiResult(run(ctx, *input))
 	}
@@ -174,7 +174,7 @@ func params[T any](run func(context.Context, T) (any, error)) method {
 func (p *platform) changeMethod(run method) method {
 	return func(ctx context.Context, data json.RawMessage) (any, *control.APIError) {
 		if !p.change.TryLock() {
-			return nil, apiError("busy", "another platform change is in progress")
+			return nil, apiError("busy", "Another system change is in progress. Try again in a few seconds.")
 		}
 		defer p.change.Unlock()
 		return run(ctx, data)
@@ -192,7 +192,7 @@ func wifiConnectMessages(run method) method {
 		case "busy":
 			return nil, apiError(err.Code, "Another change is in progress. Try again in a few seconds.")
 		case "invalid_params":
-			if err.Message == "request parameters are missing or invalid" {
+			if err.Message == "Some required settings are missing or invalid. Check them and try again." {
 				return nil, apiError(err.Code, "Could not start the connection. Try again.")
 			}
 		case "operation_failed":
@@ -242,7 +242,7 @@ func (p *platform) webGet(context.Context) (any, error) {
 func verifyWebRoot(path string) error {
 	info, err := os.Stat(filepath.Join(path, "index.html"))
 	if err != nil || !info.Mode().IsRegular() {
-		return operationError{"not_installed", "the selected web client is unavailable"}
+		return operationError{"not_installed", "The selected web interface is not installed."}
 	}
 	return nil
 }
@@ -259,7 +259,7 @@ func replaceLink(root *os.Root, path, target string) error {
 func (p *platform) webSet(_ context.Context, input struct{ ID string }) (any, error) {
 	path := webRoots[input.ID]
 	if path == "" {
-		return nil, operationError{"invalid_params", "expected fluidd or mainsail"}
+		return nil, operationError{"invalid_params", "Choose Fluidd or Mainsail."}
 	}
 	if err := verifyWebRoot(path); err != nil {
 		return nil, err
@@ -288,7 +288,7 @@ func (p *platform) webSet(_ context.Context, input struct{ ID string }) (any, er
 	}
 	if err := replaceLink(runtime, live, path); err != nil {
 		if rollback := replaceLink(storage, saved, old); rollback != nil {
-			return nil, operationError{"rollback_failed", "could not restore the previous web selection"}
+			return nil, operationError{"rollback_failed", "The web interface change failed and the previous selection could not be restored. Restart the printer before trying again."}
 		}
 		return nil, err
 	}
@@ -299,7 +299,7 @@ var safeService = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
 func (p *platform) serviceGet(_ context.Context, input struct{ ID string }) (any, error) {
 	if !slices.Contains(p.approvedServices, input.ID) || !safeService.MatchString(input.ID) {
-		return nil, operationError{"not_allowed", "service is not approved by this image"}
+		return nil, operationError{"not_allowed", "This service cannot be controlled on this firmware."}
 	}
 	states := make(map[string]bool)
 	for label, path := range map[string]string{
@@ -328,7 +328,7 @@ func (p *platform) serviceSet(ctx context.Context, input struct{ ID, Action stri
 	case "disable":
 		_, err = checkedCommand(ctx, "rc-update", "del", input.ID, "default")
 	default:
-		return nil, operationError{"invalid_params", "unknown OpenRC action"}
+		return nil, operationError{"invalid_params", "Choose a supported service action."}
 	}
 	if err != nil {
 		return nil, err
@@ -352,7 +352,7 @@ func (p *platform) timezoneGet(context.Context) (any, error) {
 func (p *platform) timezoneSet(_ context.Context, input struct{ Zone string }) (any, error) {
 	if input.Zone == "." || !fs.ValidPath(input.Zone) || len(input.Zone) > 128 ||
 		strings.ContainsAny(input.Zone, "\\\x00") || strings.ContainsFunc(input.Zone, unicode.IsSpace) {
-		return nil, operationError{"invalid_params", "invalid IANA time zone"}
+		return nil, operationError{"invalid_params", "Choose an available time zone."}
 	}
 	const zones = "/usr/share/zoneinfo"
 	db, err := os.OpenRoot(zones)
@@ -362,12 +362,12 @@ func (p *platform) timezoneSet(_ context.Context, input struct{ Zone string }) (
 	defer db.Close()
 	f, err := db.Open(input.Zone)
 	if err != nil {
-		return nil, operationError{"invalid_params", "time zone is unavailable"}
+		return nil, operationError{"invalid_params", "This time zone is unavailable."}
 	}
 	defer f.Close()
 	magic := [4]byte{}
 	if _, err := io.ReadFull(f, magic[:]); err != nil || string(magic[:]) != "TZif" {
-		return nil, operationError{"invalid_params", "time zone is unavailable"}
+		return nil, operationError{"invalid_params", "This time zone is unavailable."}
 	}
 	etc, err := os.OpenRoot(p.etc)
 	if err != nil {
@@ -418,7 +418,7 @@ func (p *platform) sleepGet(context.Context) (any, error) {
 
 func (p *platform) sleepSet(_ context.Context, input struct{ Seconds *int }) (any, error) {
 	if input.Seconds == nil || *input.Seconds < 0 || *input.Seconds > 86400 {
-		return nil, operationError{"invalid_params", "seconds must be between 0 and 86400"}
+		return nil, operationError{"invalid_params", "Choose a sleep delay between 0 and 86400 seconds."}
 	}
 	storage, err := udisk.Open(p.mount, p.device)
 	if err != nil {
@@ -436,7 +436,7 @@ func (p *platform) backlightSet(_ context.Context, input struct {
 	On      *bool
 }) (any, error) {
 	if (input.Percent == nil) == (input.On == nil) || (input.Percent != nil && (*input.Percent < 0 || *input.Percent > 100)) {
-		return nil, operationError{"invalid_params", "supply on or a percentage from 0 to 100"}
+		return nil, operationError{"invalid_params", "Choose on, off, or a brightness from 0 to 100 percent."}
 	}
 	path := p.backlight
 	if path == "" {

@@ -98,12 +98,12 @@ func selectUSBVolume(ctx context.Context, volumes []usbVolume) (*os.File, string
 		if selected != nil {
 			selected.Close()
 			file.Close()
-			return nil, "", operationError{"ambiguous_volume", "USB drive has multiple supported filesystems"}
+			return nil, "", operationError{"ambiguous_volume", "This USB drive has more than one supported partition. Use a drive with a single FAT32 or exFAT partition."}
 		}
 		selected, kind = file, current
 	}
 	if selected == nil {
-		return nil, "", operationError{"unsupported_filesystem", "USB drive needs a FAT32 or exFAT filesystem"}
+		return nil, "", operationError{"unsupported_filesystem", "This USB drive needs a FAT32 or exFAT filesystem. Formatting erases its files."}
 	}
 	return selected, kind, nil
 }
@@ -160,7 +160,7 @@ func prepareUSBMountWith(path string, check func(string, bool) error) error {
 		return err
 	}
 	if len(entries) != 0 {
-		return operationError{"drive_in_use", "USB mount directory contains local files"}
+		return operationError{"drive_in_use", "The USB mount folder contains files. Ask for support before mounting this drive."}
 	}
 	return nil
 }
@@ -175,14 +175,14 @@ func (p *platform) mountDrive(ctx context.Context, drive *usbDrive) error {
 		return nil
 	}
 	if len(mounts) != 0 {
-		return operationError{"drive_in_use", "USB drive has unmanaged mounts"}
+		return operationError{"drive_in_use", "The USB drive is in use by another application. Stop using its files before trying again."}
 	}
 	occupied, err := managedMount(p.usbMount)
 	if err != nil {
 		return err
 	}
 	if occupied != "" {
-		return operationError{"drive_in_use", "USB mount point is already occupied"}
+		return operationError{"drive_in_use", "Another drive is using the USB mount folder. Eject it before trying again."}
 	}
 	if err := prepareUSBMount(p.usbMount); err != nil {
 		return err
@@ -232,7 +232,7 @@ func (p *platform) retireUSBMount() error {
 	}
 	if number != "" && number == p.usbMountedDev {
 		if p.usbUsedByPrinter(number) {
-			return operationError{"drive_in_use", "printer data is using the removed USB drive"}
+			return operationError{"drive_in_use", "The printer was using files on the disconnected USB drive. Reconnect the drive."}
 		}
 		if err := syscall.Unmount(p.usbMount, 0); err != nil {
 			return err
