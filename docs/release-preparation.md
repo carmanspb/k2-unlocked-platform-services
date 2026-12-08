@@ -23,6 +23,18 @@ publishing. Service versions stay unchanged when their inputs match the
 reviewed starting release. A release without prior metadata rebuilds all
 services and reconstructs dependencies from merged PR history.
 
+For automated preparation, pass `--service-versions SERVICE_VERSIONS.json` to
+`package-services.py --prepare`. The JSON object maps service names to their
+independently calculated versions without a `v` prefix. Include a version for
+each changed service. Unchanged services retain their original versions and
+may be omitted from the map. The metadata records this map in
+`service_versions`, and the package step validates it against the service
+fingerprints. The aggregate release tag identifies where each newly built
+archive is stored. It can differ from the service version.
+
+Existing metadata without `service_versions` continues to use the aggregate
+release version for changed services.
+
 Regular CI packages `k2-dev-wifi` for Developer Boot. Release metadata and
 release archives omit this development-only service.
 
