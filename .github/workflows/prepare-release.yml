@@ -189,7 +189,7 @@ jobs:
               output.write(f'starting-tag={starting}\n')
           PYCODE
       - name: Generate shared categorized release notes
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-notes@2da93e4df60cecc0237f8cf1c88c7690953da362
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-notes@08f32bfb250a05e2daedfa1ba1044abfa4bb65d6
         env:
           GH_TOKEN: ${{ github.token }}
         with:
@@ -266,7 +266,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: 2da93e4df60cecc0237f8cf1c88c7690953da362
+          ref: 08f32bfb250a05e2daedfa1ba1044abfa4bb65d6
           persist-credentials: false
       - name: Download exact verified service assets
         uses: actions/download-artifact@v7
