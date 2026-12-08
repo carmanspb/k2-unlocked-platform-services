@@ -48,7 +48,7 @@ jobs:
           persist-credentials: false
       - name: Resolve verified release source
         id: identity
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-source@b32461e1b69ba7094df2ff3e8c73ece3e04d1cbc
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-source@9bbcabefea9326fc4c770c78fafc8f6c6449937e
         with:
           channel: ${{ inputs.channel }}
       - name: Verify source branch and commit
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: e6910ca544f002a0e063e83c5af481ff31491b07
+          ref: 9bbcabefea9326fc4c770c78fafc8f6c6449937e
           path: .source-tools
           persist-credentials: false
       - name: Collect verified same-channel service history and payloads
@@ -99,7 +99,7 @@ jobs:
           if-no-files-found: error
       - name: Calculate aggregate semantic version
         id: version
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@b32461e1b69ba7094df2ff3e8c73ece3e04d1cbc
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@5ffedccbe11d6d6bcc177b798470d4ae86b24701
         with:
           change-path: services internal openrc go.mod go.sum .github/scripts/package-services.py :(exclude)**/*_test.go :(exclude)**/*.md
       - name: Select aggregate release channel
