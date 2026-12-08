@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -90,6 +91,37 @@ func testReconcile(t *testing.T, slot, flag string, recovered, badIdentity, fore
 	got, err := reconcile(request, device, func() (string, error) { return flag, nil }, read, write)
 	if got != done || (err != nil) != fails || writes != wantWrites {
 		t.Fatalf("slot %s: done=%v err=%v writes=%d", slot, got, err, writes)
+	}
+}
+
+func TestRecognizedDeveloperRoutes(t *testing.T) {
+	for _, slot := range []string{"A", "B"} {
+		fallback := map[string]string{"A": "B", "B": "A"}[slot]
+		fastboot := "fastboot"
+		original := map[string]string{
+			"bootcmd": "run setargs_nand boot_normal", "boot_normal": "sunxi_flash read 43000000 ${boot_partition};bootm 43000000",
+			"boot_partition": "boot" + fallback, "root_partition": "rootfs" + fallback, "boot_fastboot": fastboot,
+			"setargs_nand": "setenv bootargs root=${nand_root} init=${init} rdinit=${rdinit}",
+		}
+		direct := legacyDeveloperRoute(slot)
+		direct["k2_compat_boot"] = strings.Replace(direct["k2_compat_boot"],
+			"setenv rdinit /init; run setargs_nand", "setenv bootargs root=${nand_root} init=${init}", 1)
+		for _, route := range []map[string]string{developerRoute(slot), legacyDeveloperRoute(slot), direct} {
+			request := intent{Slot: slot, Mode: "developer", StockRun: true, Device: "device", Baseline: digest(original),
+				Armed: route, Restore: map[string]*string{"boot_fastboot": &fastboot, "k2_compat_load": nil, "k2_compat_boot": nil}}
+			observed := maps.Clone(original)
+			maps.Copy(observed, route)
+			got, err := expectedEnvironment(request, observed)
+			if err != nil || !maps.Equal(got, original) || !validIntent(request, "device") {
+				t.Fatalf("slot %s: known handler rejected: %v", slot, err)
+			}
+			request.Armed = maps.Clone(route)
+			request.Armed["k2_compat_boot"] += "; saveenv"
+			maps.Copy(observed, request.Armed)
+			if _, err := expectedEnvironment(request, observed); err == nil {
+				t.Fatal("accepted modified handler even though it matched the saved intent")
+			}
+		}
 	}
 }
 

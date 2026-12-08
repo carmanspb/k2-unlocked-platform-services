@@ -223,10 +223,45 @@ func validIntent(r intent, device string) bool {
 			return false
 		}
 	}
-	return maps.Equal(r.Armed, developerRoute(r.Slot))
+	return true
 }
 
 func developerRoute(slot string) map[string]string {
+	fallback, partition := "B", "6"
+	if slot == "B" {
+		fallback, partition = "A", "7"
+	}
+	return map[string]string{
+		"boot_fastboot": "run k2_compat_load k2_compat_boot",
+		"k2_compat_load": "setenv boot_partition boot" + slot +
+			" && setenv root_partition rootfs" + slot + " && setenv mmc_root /dev/mmcblk0p" +
+			partition + " && run setargs_mmc",
+		"k2_compat_boot": "setenv bootargs ${bootargs} k2_dev_origin=" + fallback + " && run boot_normal",
+	}
+}
+
+func recognizedDeveloperRoute(r intent, original map[string]string) bool {
+	if maps.Equal(r.Armed, developerRoute(r.Slot)) || maps.Equal(r.Armed, legacyDeveloperRoute(r.Slot)) {
+		return true
+	}
+	// The short-lived direct-root form embedded the original NAND template.
+	template := original["setargs_nand"]
+	if !strings.HasPrefix(template, "setenv bootargs ") {
+		return false
+	}
+	arguments := []string{}
+	for _, word := range strings.Fields(template) {
+		if word != "rdinit=${rdinit}" {
+			arguments = append(arguments, word)
+		}
+	}
+	legacy := legacyDeveloperRoute(r.Slot)
+	legacy["k2_compat_boot"] = strings.Replace(legacy["k2_compat_boot"],
+		"setenv rdinit /init; run setargs_nand", strings.Join(arguments, " "), 1)
+	return maps.Equal(r.Armed, legacy)
+}
+
+func legacyDeveloperRoute(slot string) map[string]string {
 	fallback, partition := "B", "6"
 	if slot == "B" {
 		fallback, partition = "A", "7"
@@ -257,7 +292,8 @@ func expectedEnvironment(r intent, observed map[string]string) (map[string]strin
 	}
 	armed := maps.Clone(original)
 	maps.Copy(armed, r.Armed)
-	if digest(original) != r.Baseline || (!maps.Equal(observed, original) && !maps.Equal(observed, armed)) {
+	if !recognizedDeveloperRoute(r, original) || digest(original) != r.Baseline ||
+		(!maps.Equal(observed, original) && !maps.Equal(observed, armed)) {
 		return nil, errors.New("boot environment differs from saved intent")
 	}
 	return original, nil

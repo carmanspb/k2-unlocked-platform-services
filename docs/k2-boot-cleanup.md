@@ -8,7 +8,10 @@ U-Boot environment utilities and the board's environment configuration.
 The executable uses the installer's device-bound record and the bootloader
 state to identify a consumed request, including one left by an earlier boot.
 It restores only the temporary handler fields, checks the environment readback,
-and then removes the saved intent. The persistent default slot stays selected.
+and then removes the saved intent. The persistent default slot stays selected. The service recognizes the normal
+MMC boot handler and the two earlier developer handler forms. It checks the
+exact route against the saved environment; a journal alone does not authorize
+restoring an arbitrary handler.
 
 The service first reads the stock-compatible RTC `flag` attribute. If that
 attribute is absent on K2 Plus or K2 Pro, the service validates the board,
