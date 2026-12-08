@@ -3,7 +3,9 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"testing"
 )
@@ -139,19 +141,96 @@ func TestDirectoryOwnershipOverridesDefaults(t *testing.T) {
 func TestRejectInvalidLayouts(t *testing.T) {
 	const root = `{"path":".k2-unlocked","mode":"0755"}`
 	for name, raw := range map[string]string{
-		"escaping directory":     `{"directories":[` + root + `,{"path":".k2-unlocked/../elsewhere","mode":"0755"}]}`,
-		"missing parent":         `{"directories":[` + root + `,{"path":".k2-unlocked/missing/child","mode":"0755"}]}`,
-		"duplicate entry":        `{"directories":[` + root + `,` + root + `]}`,
-		"negative owner":         `{"directories":[{"path":".k2-unlocked","mode":"0755","uid":-1}]}`,
-		"unsupported mode":       `{"directories":[` + root + `,{"path":".k2-unlocked/setuid","mode":"4755"}]}`,
-		"undeclared link target": `{"directories":[` + root + `],"links":[{"path":".k2-unlocked/media","target":"recordings"}]}`,
-		"absolute shared path":   `{"directories":[` + root + `],"shared_directories":["/etc"]}`,
-		"unknown field":          `{"directories":[` + root + `],"execute":"ignored"}`,
+		"escaping directory":            `{"directories":[` + root + `,{"path":".k2-unlocked/../elsewhere","mode":"0755"}]}`,
+		"missing parent":                `{"directories":[` + root + `,{"path":".k2-unlocked/missing/child","mode":"0755"}]}`,
+		"duplicate entry":               `{"directories":[` + root + `,` + root + `]}`,
+		"negative owner":                `{"directories":[{"path":".k2-unlocked","mode":"0755","uid":-1}]}`,
+		"unsupported mode":              `{"directories":[` + root + `,{"path":".k2-unlocked/setuid","mode":"4755"}]}`,
+		"undeclared link target":        `{"directories":[` + root + `],"links":[{"path":".k2-unlocked/media","target":"recordings"}]}`,
+		"absolute shared path":          `{"directories":[` + root + `],"shared_directories":["/etc"]}`,
+		"undeclared shared permissions": `{"directories":[` + root + `],"shared_directory_permissions":[{"path":"printer_data","mode":"2775","user":"root","group":"root"}]}`,
+		"invalid shared mode":           `{"directories":[` + root + `],"shared_directories":["printer_data"],"shared_directory_permissions":[{"path":"printer_data","mode":"4775","user":"root","group":"root"}]}`,
+		"missing shared owner":          `{"directories":[` + root + `],"shared_directories":["printer_data"],"shared_directory_permissions":[{"path":"printer_data","mode":"2775","group":"root"}]}`,
+		"unknown field":                 `{"directories":[` + root + `],"execute":"ignored"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := parseLayout([]byte(raw), nil); err == nil {
 				t.Fatal("accepted invalid layout")
 			}
 		})
+	}
+}
+
+func TestSharedTimelapsePermissions(t *testing.T) {
+	mount := t.TempDir()
+	root, err := os.OpenRoot(mount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	account, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := user.LookupGroupId(strconv.Itoa(os.Getegid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := fmt.Sprintf(`{"directories":[{"path":".k2-unlocked","mode":"0755"}],"shared_directories":["printer_data","printer_data/timelapse","printer_data/gcodes"],"shared_directory_permissions":[{"path":"printer_data/timelapse","mode":"2775","user":%q,"group":%q}]}`, account.Username, group.Name)
+	plan, err := parseLayout([]byte(raw), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"printer_data/timelapse", "printer_data/gcodes"} {
+		if err := root.MkdirAll(path, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := "printer_data/timelapse/existing.mp4"
+	if err := root.WriteFile(path, []byte("existing recording"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := repair(root, mount, os.Geteuid(), os.Getegid(), plan); err != nil {
+			t.Fatal(err)
+		}
+	}
+	info, err := root.Stat("printer_data/timelapse")
+	if err != nil || info.Mode()&(os.ModePerm|os.ModeSetgid) != os.ModeSetgid|0775 {
+		t.Fatalf("timelapse: %v, %v", info, err)
+	}
+	info, err = root.Stat("printer_data/gcodes")
+	if err != nil || info.Mode()&(os.ModePerm|os.ModeSetgid) != 0755 {
+		t.Fatalf("gcodes: %v, %v", info, err)
+	}
+	data, err := root.ReadFile(path)
+	if err != nil || string(data) != "existing recording" {
+		t.Fatalf("recording: %q, %v", data, err)
+	}
+	info, err = root.Stat(path)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("recording mode: %v, %v", info, err)
+	}
+}
+
+func TestSharedPermissionsRejectConflict(t *testing.T) {
+	mount := t.TempDir()
+	root, err := os.OpenRoot(mount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := root.Mkdir("printer_data", 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Symlink("elsewhere", "printer_data/timelapse"); err != nil {
+		t.Fatal(err)
+	}
+	plan := layout{shared: []string{"printer_data", "printer_data/timelapse"}, sharedPermissions: map[string]sharedPermission{"printer_data/timelapse": {mode: os.ModeSetgid | 0775, uid: os.Geteuid(), gid: os.Getegid()}}}
+	if err := repair(root, mount, os.Geteuid(), os.Getegid(), plan); err == nil {
+		t.Fatal("accepted shared symlink")
+	}
+	if _, err := root.Readlink("printer_data/timelapse"); err != nil {
+		t.Fatal("shared symlink was changed", err)
 	}
 }

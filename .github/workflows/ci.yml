@@ -35,9 +35,20 @@ jobs:
           fetch-depth: 0
       - name: Check whether service build inputs changed
         id: changes
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/build-changes@5792c2ac7e37ec2ca557749f7280c442c0b29651
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/build-changes@5c0e696a7b6a7e9cf4770080d47a234e6af5cade
         with:
           force: ${{ inputs.force-rebuild || inputs.release-tag != '' }}
+          ignored-paths: |
+            .github/workflows/service-versions.yml
+            .github/workflows/prepare-release.yml
+            .github/workflows/prepare-release-metadata.yml
+            .github/workflows/release.yml
+            .github/scripts/service-version-inputs.py
+            .github/scripts/service-channel-baseline.py
+            .github/release.yml
+            tests/test_service_version_inputs.py
+            tests/test_service_channel_baseline.py
+            tests/test_prepare_metadata.py
       - uses: actions/setup-go@v6
         if: steps.changes.outputs.build == 'true'
         with:
@@ -52,7 +63,6 @@ jobs:
           restore-keys: |
             service-payloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', '.github/scripts/package-services.py') }}-
       - name: Test OpenRC startup and service packaging
-        if: steps.changes.outputs.build == 'true'
         run: python3 -B -m unittest discover -s tests
       - name: Validate nginx configuration on Alpine
         if: steps.changes.outputs.build == 'true'
