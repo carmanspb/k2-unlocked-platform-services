@@ -135,9 +135,9 @@ func TestOperationalLoggingKeepsCredentialsPrivate(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(previous) })
 	const secret = "synthetic-secret-should-not-be-logged"
 	methods := map[string]method{
-		"wifi.connect": func(_ context.Context, _ json.RawMessage) (any, *control.APIError) {
+		"wifi.connect": wifiConnectMessages(func(_ context.Context, _ json.RawMessage) (any, *control.APIError) {
 			return apiResult(nil, operationFailure{"wifi.connect: verify saved private profile", fmt.Errorf("%s: %w", secret, bootfile.ErrPrivateFile)})
-		},
+		}),
 	}
 	server, client := net.Pipe()
 	done := make(chan struct{})
@@ -150,7 +150,7 @@ func TestOperationalLoggingKeepsCredentialsPrivate(t *testing.T) {
 	err = json.NewDecoder(client).Decode(&reply)
 	client.Close()
 	<-done
-	if err != nil || reply.Error == nil || reply.Error.Code != "operation_failed" || reply.Error.Message != "the local operation failed" {
+	if err != nil || reply.Error == nil || reply.Error.Code != "operation_failed" || reply.Error.Message != "Connection failed. Try again." {
 		t.Fatalf("unexpected response: %+v, %v", reply, err)
 	}
 	if strings.Contains(logs.String(), secret) {
