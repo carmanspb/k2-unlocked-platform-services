@@ -49,6 +49,12 @@
       "mode": "0755"
     },
     {
+      "path": ".k2-unlocked/system/creality-bridge-state",
+      "mode": "0700",
+      "user": "creality-bridge",
+      "group": "creality-bridge"
+    },
+    {
       "path": ".k2-unlocked/system/platform",
       "mode": "0755"
     },
@@ -90,6 +96,13 @@
       "mode": "2770",
       "application": "camera",
       "user": "camera",
+      "group": "k2-config"
+    },
+    {
+      "path": ".k2-unlocked/printer_data/config/printer/creality-bridge",
+      "mode": "2770",
+      "application": "creality-bridge",
+      "user": "creality-bridge",
       "group": "k2-config"
     },
     {
