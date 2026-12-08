@@ -27,14 +27,15 @@ import (
 )
 
 type platform struct {
-	lastBrightness            int
-	mount, device             string
-	runtime, etc              string
-	ethernet, wifi, wpaSocket string
-	internetURL, moonraker    string
-	backlight, usbMount       string
-	approvedServices          []string
-	change                    sync.Mutex
+	lastBrightness                            int
+	mount, device                             string
+	runtime, etc                              string
+	ethernet, wifi, wpaSocket                 string
+	internetURL, moonraker                    string
+	backlight, usbMount                       string
+	usbMountedID, usbMountedDev, usbEjectedID string
+	approvedServices                          []string
+	change                                    sync.Mutex
 }
 
 type connectionStatus struct {
@@ -70,6 +71,7 @@ func checkedCommand(ctx context.Context, name string, args ...string) ([]byte, e
 
 func (p *platform) register(methods map[string]method) {
 	methods["usb.get"] = noParams(p.usbGet)
+	methods["usb.mount"] = p.changeMethod(params(p.usbMountSelected))
 	methods["usb.eject"] = p.changeMethod(params(p.usbEject))
 	methods["usb.format"] = p.changeMethod(params(p.usbFormat))
 	methods["usb.export"] = p.changeMethod(params(p.usbExport))

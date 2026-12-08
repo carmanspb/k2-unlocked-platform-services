@@ -173,13 +173,20 @@ func (p *platform) eject(drive *usbDrive) error {
 	if err != nil || devID(info.Sys().(*syscall.Stat_t).Dev) != mount.device {
 		return errors.New("USB mount changed during verification")
 	}
-	for _, path := range []string{"printer_data/gcodes", "printer_data/timelapse", ".k2-unlocked/printer_data/logs"} {
-		tree := filepath.Join(p.mount, path)
-		if info, err := os.Stat(tree); err == nil && devID(info.Sys().(*syscall.Stat_t).Dev) == mount.device {
-			return operationError{"drive_in_use", "printer data is using this USB drive"}
-		}
+	if p.usbUsedByPrinter(mount.device) {
+		return operationError{"drive_in_use", "printer data is using this USB drive"}
 	}
 	return syscall.Unmount(p.usbMount, 0)
+}
+
+func (p *platform) usbUsedByPrinter(device string) bool {
+	for _, path := range []string{"printer_data/gcodes", "printer_data/timelapse", ".k2-unlocked/printer_data/logs"} {
+		tree := filepath.Join(p.mount, path)
+		if info, err := os.Stat(tree); err == nil && devID(info.Sys().(*syscall.Stat_t).Dev) == device {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *platform) usbEject(_ context.Context, input struct{ ID string }) (any, error) {
@@ -190,6 +197,8 @@ func (p *platform) usbEject(_ context.Context, input struct{ ID string }) (any, 
 	if err := p.eject(drive); err != nil {
 		return nil, err
 	}
+	p.usbEjectedID = drive.ID
+	p.usbMountedID, p.usbMountedDev = "", ""
 	return map[string]bool{"ejected": true}, nil
 }
 
@@ -227,6 +236,14 @@ func (p *platform) usbFormat(ctx context.Context, input struct {
 	format.ExtraFiles = []*os.File{file}
 	if err := format.Run(); err != nil {
 		return nil, err
+	}
+	if err := file.Close(); err != nil {
+		return nil, err
+	}
+	p.usbEjectedID = ""
+	p.usbMountedID, p.usbMountedDev = "", ""
+	if err := p.mountDrive(ctx, drive); err != nil {
+		return nil, operationError{"mount_failed", "USB drive was formatted but could not be mounted"}
 	}
 	return map[string]bool{"formatted": true}, nil
 }

@@ -161,6 +161,7 @@ func run() error {
 	cache := &identityCache{read: func() (identity, error) { return readFactory(*factory) }}
 	methods := identityMethods(cache, *fallback)
 	platform.register(methods)
+	go platform.watchUSB(ctx)
 	log.Print("K2 System API ready")
 	return serve(ctx, listener, methods)
 }

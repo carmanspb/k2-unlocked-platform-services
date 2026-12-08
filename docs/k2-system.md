@@ -55,8 +55,9 @@ parameters, backend response contents, and raw backend errors are not logged.
 | `timezone.get` | None | Returns `zone`. | Reads `/etc/timezone` on request. |
 | `timezone.set` | `zone` (installed IANA time zone) | Applies the zone and returns `zone`. | Validates against `/usr/share/zoneinfo`, then updates `/etc/timezone` and the `/etc/localtime` link. |
 | `usb.get` | None | Returns `drive` with `id`, `device`, `bytes`, and `mounted`, or `drive: null`. | Discovers live removable storage and mount state. |
+| `usb.mount` | `id` | Mounts the verified FAT/exFAT volume and returns `mounted: true`. | Uses the same serialized mount path as automatic startup and block-device event handling. |
 | `usb.eject` | `id` | Unmounts the verified drive and returns `ejected: true`. | Rechecks the selected drive and mount, and refuses unmanaged or busy mounts. |
-| `usb.format` | `id`, `confirm: true` | Formats a verified 256 MB to 2 TB drive as FAT32 and returns `formatted: true`. | Rechecks the selected drive, unmounts it, and verifies the device before formatting. |
+| `usb.format` | `id`, `confirm: true` | Formats a verified 256 MB to 2 TB drive as FAT32 and returns `formatted: true` after remounting. | Rechecks the selected drive, unmounts it, and verifies the device before formatting, then mounts the new filesystem. A `mount_failed` error means formatting completed but remounting did not. |
 | `usb.export` | `id`, `kind` (`logs` or `timelapse`), `name` | Copies one file and returns the exported `name` and byte count in `bytes`. | Reads the file from Moonraker and checks that the verified USB destination stays mounted. |
 | `sleep.get` | None | Returns `seconds`, defaulting to 600 when no setting is stored. | Reads the managed setting on verified UDISK. |
 | `sleep.set` | `seconds` (integer from 0 to 86400) | Stores and returns `seconds`. Zero disables automatic sleep. | Persists the setting on verified UDISK. The touchscreen tracks activity and controls when to dim or wake the display. |
@@ -81,3 +82,34 @@ overrides. The wpa_supplicant configuration needs a control socket and
 `update_config=1` for saved Wi-Fi connections. Use a persistent network
 profile to load the saved configuration on the next boot. USB formatting needs
 `mkfs.fat`.
+
+
+## USB mount lifecycle
+
+The daemon scans eligible USB storage at startup and subscribes to kernel
+block-device events. It debounces bursts of partition events and shares the
+platform change lock with formatting, ejection, and other changes. It does not
+poll the filesystem continuously. A busy change is retried after it releases
+that lock; an unavailable event source is logged and explicit `usb.mount`
+remains available.
+
+Only live removable USB SCSI disks are eligible. The service verifies the
+sysfs and block-node device numbers, probes held descriptors with `blkid`,
+and mounts only FAT or exFAT. It accepts a whole-disk filesystem or exactly
+one supported partition; ambiguous disks or volumes are refused. Unknown
+filesystems are left untouched and never formatted automatically.
+
+The mount target must be an owned, non-writable-by-others directory with no
+symlink components, local files, or unrelated mount. The fixed mount options
+are `nodev,nosuid,noexec`, root ownership, and application-readable file and
+directory masks. Printer storage cannot be substituted by this mount.
+
+Successful ejection suppresses automatic remounting until removal or an explicit
+`usb.mount`. On device removal, the daemon retires only its tracked mount and
+refuses to unmount storage used by printer media/log paths. Formatting remains
+an explicitly confirmed operation, and the newly formatted drive is remounted
+before a successful response. This flow requires the image's `dosfstools`,
+`blkid`, mount utilities, and FAT/exFAT kernel support.
+
+Host tests do not qualify physical USB hotplug, storage transfers, or formatting.
+Use a disposable drive for the on-printer acceptance checks.
