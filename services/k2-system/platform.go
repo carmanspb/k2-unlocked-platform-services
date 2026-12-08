@@ -76,7 +76,7 @@ func (p *platform) register(methods map[string]method) {
 	methods["hardware.set"] = p.changeMethod(params(p.hardwareSet))
 	methods["wifi.status"] = noParams(p.wifiStatus)
 	methods["wifi.scan"] = p.changeMethod(noParams(p.wifiScan))
-	methods["wifi.connect"] = p.changeMethod(params(p.wifiConnect))
+	methods["wifi.connect"] = wifiConnectMessages(p.changeMethod(params(p.wifiConnect)))
 	methods["ethernet.status"] = noParams(func(_ context.Context) (any, error) { return networkStatus(p.ethernet) })
 	methods["internet.check"] = noParams(p.internetCheck)
 	methods["web.get"] = noParams(p.webGet)
@@ -136,6 +136,27 @@ func (p *platform) changeMethod(run method) method {
 		}
 		defer p.change.Unlock()
 		return run(ctx, data)
+	}
+}
+
+// Keep shared API errors stable while giving Wi-Fi callers actionable text.
+func wifiConnectMessages(run method) method {
+	return func(ctx context.Context, data json.RawMessage) (any, *control.APIError) {
+		value, err := run(ctx, data)
+		if err == nil {
+			return value, nil
+		}
+		switch err.Code {
+		case "busy":
+			return nil, apiError(err.Code, "Another change is in progress. Try again in a few seconds.")
+		case "invalid_params":
+			if err.Message == "request parameters are missing or invalid" {
+				return nil, apiError(err.Code, "Could not start the connection. Try again.")
+			}
+		case "operation_failed":
+			return nil, apiError(err.Code, "Connection failed. Try again.")
+		}
+		return nil, err
 	}
 }
 
