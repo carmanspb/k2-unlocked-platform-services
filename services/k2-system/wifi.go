@@ -169,11 +169,11 @@ var rawPSK = regexp.MustCompile(`^[a-fA-F0-9]{64}$`)
 
 func wifiCredentials(ssid, password string) (string, string, error) {
 	if len(ssid) < 1 || len(ssid) > 32 || (password != "" && !rawPSK.MatchString(password) && (len(password) < 8 || len(password) > 63)) {
-		return "", "", operationError{"invalid_params", "invalid SSID or WPA passphrase length"}
+		return "", "", operationError{"invalid_params", "Check the network name and password, then try again."}
 	}
 	for _, char := range password {
 		if char < 32 || char > 126 {
-			return "", "", operationError{"invalid_params", "WPA passphrase must use printable ASCII"}
+			return "", "", operationError{"invalid_params", "The password contains an unsupported character."}
 		}
 	}
 	if password == "" {
@@ -282,7 +282,7 @@ func (p *platform) wifiConnect(ctx context.Context, input struct{ SSID, Password
 			}
 		}
 		if rollback != nil {
-			result = operationError{"rollback_failed", "could not restore the previous Wi-Fi state"}
+			result = operationError{"rollback_failed", "Wi-Fi settings could not be restored. Restart the printer before trying again."}
 		}
 	}()
 	stage = "wifi.connect: configure and select network"
@@ -309,7 +309,7 @@ func (p *platform) wifiConnect(ctx context.Context, input struct{ SSID, Password
 		}
 		select {
 		case <-wait.Done():
-			return nil, operationError{"not_connected", "the selected Wi-Fi network did not associate"}
+			return nil, operationError{"not_connected", "Could not connect to this network. Try again."}
 		case <-time.After(500 * time.Millisecond):
 		}
 	}

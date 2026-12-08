@@ -36,8 +36,39 @@ func TestWiFiCredentials(t *testing.T) {
 	if err != nil || ssid != "49454545" || credential != "psk f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e" {
 		t.Fatalf("WPA test vector did not match: %v", err)
 	}
-	if _, _, err := wifiCredentials("name", "password\n"); err == nil {
-		t.Fatal("accepted an invalid WPA passphrase")
+	for _, test := range []struct{ ssid, password, message string }{
+		{"", "password", "Check the network name and password, then try again."},
+		{"name", "short", "Check the network name and password, then try again."},
+		{"name", "password\n", "The password contains an unsupported character."},
+	} {
+		if _, _, err := wifiCredentials(test.ssid, test.password); err == nil || err.Error() != test.message {
+			t.Fatalf("wifiCredentials(%q) error = %v, want %q", test.ssid, err, test.message)
+		}
+	}
+}
+
+func TestWiFiConnectMessagesKeepCodesAndScope(t *testing.T) {
+	for _, test := range []struct{ code, message, want string }{
+		{"busy", "another platform change is in progress", "Another change is in progress. Try again in a few seconds."},
+		{"invalid_params", "request parameters are missing or invalid", "Could not start the connection. Try again."},
+		{"invalid_params", "The password contains an unsupported character.", "The password contains an unsupported character."},
+		{"operation_failed", "the local operation failed", "Connection failed. Try again."},
+		{"not_connected", "Could not connect to this network. Try again.", "Could not connect to this network. Try again."},
+		{"rollback_failed", "Wi-Fi settings could not be restored. Restart the printer before trying again.", "Wi-Fi settings could not be restored. Restart the printer before trying again."},
+	} {
+		t.Run(test.code+"/"+test.message, func(t *testing.T) {
+			run := func(context.Context, json.RawMessage) (any, *control.APIError) {
+				return nil, apiError(test.code, test.message)
+			}
+			_, got := wifiConnectMessages(run)(t.Context(), nil)
+			if got.Code != test.code || got.Message != test.want {
+				t.Fatalf("Wi-Fi error = %+v, want %s: %s", got, test.code, test.want)
+			}
+			_, shared := run(t.Context(), nil)
+			if shared.Message != test.message {
+				t.Fatalf("shared method error was changed: %+v", shared)
+			}
+		})
 	}
 }
 
