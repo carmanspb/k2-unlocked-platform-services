@@ -5,6 +5,8 @@ command=/usr/sbin/k2-system
 command_args="-socket-gid ${socket_gid:-0} -services=${approved_services:-} -udisk-device=${udisk_device:-/dev/mmcblk0p14}"
 command_background=true
 pidfile=/run/k2-unlocked/system.pid
+output_logger="/usr/bin/logger -t k2-system"
+error_logger="/usr/bin/logger -t k2-system"
 retry="TERM/50/KILL/2"
 
 depend() {

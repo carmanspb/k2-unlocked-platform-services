@@ -169,11 +169,11 @@ var rawPSK = regexp.MustCompile(`^[a-fA-F0-9]{64}$`)
 
 func wifiCredentials(ssid, password string) (string, string, error) {
 	if len(ssid) < 1 || len(ssid) > 32 || (password != "" && !rawPSK.MatchString(password) && (len(password) < 8 || len(password) > 63)) {
-		return "", "", operationError{"invalid_params", "invalid SSID or WPA passphrase length"}
+		return "", "", operationError{"invalid_params", "Check the network name and password, then try again."}
 	}
 	for _, char := range password {
 		if char < 32 || char > 126 {
-			return "", "", operationError{"invalid_params", "WPA passphrase must use printable ASCII"}
+			return "", "", operationError{"invalid_params", "The password contains an unsupported character."}
 		}
 	}
 	if password == "" {
@@ -189,15 +189,23 @@ func wifiCredentials(ssid, password string) (string, string, error) {
 }
 
 func (p *platform) wifiConnect(ctx context.Context, input struct{ SSID, Password string }) (_ any, result error) {
+	stage := "wifi.connect: validate credentials"
+	defer func() {
+		if result != nil {
+			result = operationFailure{stage, result}
+		}
+	}()
 	ssid, credential, err := wifiCredentials(input.SSID, input.Password)
 	if err != nil {
 		return nil, err
 	}
+	stage = "wifi.connect: verify persistent storage"
 	persistent, err := udisk.Open(p.mount, p.device)
 	if err != nil {
 		return nil, err
 	}
 	defer persistent.Close()
+	stage = "wifi.connect: open runtime directory"
 	runtime, err := os.OpenRoot(p.runtime)
 	if err != nil {
 		return nil, err
@@ -205,20 +213,24 @@ func (p *platform) wifiConnect(ctx context.Context, input struct{ SSID, Password
 	defer runtime.Close()
 	const runtimeProfile = "wpa_supplicant.conf"
 	const persistentProfile = ".k2-unlocked/system/platform/network/wpa_supplicant.conf"
+	stage = "wifi.connect: read runtime profile"
 	priorRuntime, err := bootfile.Read(runtime, runtimeProfile, 64<<10, true)
 	if err != nil {
 		return nil, err
 	}
+	stage = "wifi.connect: read persistent profile"
 	priorProfile, err := bootfile.Read(persistent, persistentProfile, 64<<10, true)
 	hadProfile := err == nil
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
+	stage = "wifi.connect: connect supplicant"
 	w, close, err := p.connectSupplicant()
 	if err != nil {
 		return nil, err
 	}
 	defer close()
+	stage = "wifi.connect: list existing networks"
 	old, err := w.command(ctx, "LIST_NETWORKS")
 	if err != nil {
 		return nil, err
@@ -239,6 +251,7 @@ func (p *platform) wifiConnect(ctx context.Context, input struct{ SSID, Password
 	if len(enabled) > 16 {
 		return nil, errors.New("too many active Wi-Fi profiles to switch safely")
 	}
+	stage = "wifi.connect: allocate network"
 	id, err := w.command(ctx, "ADD_NETWORK")
 	if err != nil || !networkID.MatchString(id) {
 		return nil, errors.New("supplicant did not allocate a network")
@@ -269,9 +282,10 @@ func (p *platform) wifiConnect(ctx context.Context, input struct{ SSID, Password
 			}
 		}
 		if rollback != nil {
-			result = operationError{"rollback_failed", "could not restore the previous Wi-Fi state"}
+			result = operationError{"rollback_failed", "Wi-Fi settings could not be restored. Restart the printer before trying again."}
 		}
 	}()
+	stage = "wifi.connect: configure and select network"
 	for _, action := range []string{
 		"SET_NETWORK " + id + " ssid " + ssid,
 		"SET_NETWORK " + id + " " + credential,
@@ -281,6 +295,7 @@ func (p *platform) wifiConnect(ctx context.Context, input struct{ SSID, Password
 			return nil, err
 		}
 	}
+	stage = "wifi.connect: wait for association"
 	wait, cancel := context.WithTimeout(ctx, 22*time.Second)
 	defer cancel()
 	for {
@@ -294,23 +309,27 @@ func (p *platform) wifiConnect(ctx context.Context, input struct{ SSID, Password
 		}
 		select {
 		case <-wait.Done():
-			return nil, operationError{"not_connected", "the selected Wi-Fi network did not associate"}
+			return nil, operationError{"not_connected", "Could not connect to this network. Try again."}
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
+	stage = "wifi.connect: re-enable prior networks"
 	for _, oldID := range enabled {
 		if err := w.accept(ctx, "ENABLE_NETWORK "+oldID+" no-connect"); err != nil {
 			return nil, err
 		}
 	}
+	stage = "wifi.connect: save supplicant profile"
 	saveAttempted = true
 	if err := w.accept(ctx, "SAVE_CONFIG"); err != nil {
 		return nil, err
 	}
+	stage = "wifi.connect: verify saved private profile"
 	data, err := bootfile.Read(runtime, runtimeProfile, 64<<10, true)
 	if err != nil {
 		return nil, err
 	}
+	stage = "wifi.connect: persist private profile"
 	persistAttempted = true
 	if err := bootfile.Publish(persistent, persistentProfile, data, 0600, true); err != nil {
 		return nil, err

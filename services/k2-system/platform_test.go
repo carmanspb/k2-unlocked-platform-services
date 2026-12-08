@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/carmanspb/k2-unlocked-platform-services/internal/bootfile"
 	"github.com/carmanspb/k2-unlocked-platform-services/internal/control"
 )
 
@@ -33,8 +36,39 @@ func TestWiFiCredentials(t *testing.T) {
 	if err != nil || ssid != "49454545" || credential != "psk f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e" {
 		t.Fatalf("WPA test vector did not match: %v", err)
 	}
-	if _, _, err := wifiCredentials("name", "password\n"); err == nil {
-		t.Fatal("accepted an invalid WPA passphrase")
+	for _, test := range []struct{ ssid, password, message string }{
+		{"", "password", "Check the network name and password, then try again."},
+		{"name", "short", "Check the network name and password, then try again."},
+		{"name", "password\n", "The password contains an unsupported character."},
+	} {
+		if _, _, err := wifiCredentials(test.ssid, test.password); err == nil || err.Error() != test.message {
+			t.Fatalf("wifiCredentials(%q) error = %v, want %q", test.ssid, err, test.message)
+		}
+	}
+}
+
+func TestWiFiConnectMessagesKeepCodesAndScope(t *testing.T) {
+	for _, test := range []struct{ code, message, want string }{
+		{"busy", "another platform change is in progress", "Another change is in progress. Try again in a few seconds."},
+		{"invalid_params", "request parameters are missing or invalid", "Could not start the connection. Try again."},
+		{"invalid_params", "The password contains an unsupported character.", "The password contains an unsupported character."},
+		{"operation_failed", "the local operation failed", "Connection failed. Try again."},
+		{"not_connected", "Could not connect to this network. Try again.", "Could not connect to this network. Try again."},
+		{"rollback_failed", "Wi-Fi settings could not be restored. Restart the printer before trying again.", "Wi-Fi settings could not be restored. Restart the printer before trying again."},
+	} {
+		t.Run(test.code+"/"+test.message, func(t *testing.T) {
+			run := func(context.Context, json.RawMessage) (any, *control.APIError) {
+				return nil, apiError(test.code, test.message)
+			}
+			_, got := wifiConnectMessages(run)(t.Context(), nil)
+			if got.Code != test.code || got.Message != test.want {
+				t.Fatalf("Wi-Fi error = %+v, want %s: %s", got, test.code, test.want)
+			}
+			_, shared := run(t.Context(), nil)
+			if shared.Message != test.message {
+				t.Fatalf("shared method error was changed: %+v", shared)
+			}
+		})
 	}
 }
 
@@ -91,5 +125,40 @@ func TestMoonrakerIdle(t *testing.T) {
 	status.Status.PrintStats.State = "printing"
 	if idle(status) {
 		t.Fatal("printing returned idle")
+	}
+}
+
+func TestOperationalLoggingKeepsCredentialsPrivate(t *testing.T) {
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	const secret = "synthetic-secret-should-not-be-logged"
+	methods := map[string]method{
+		"wifi.connect": wifiConnectMessages(func(_ context.Context, _ json.RawMessage) (any, *control.APIError) {
+			return apiResult(nil, operationFailure{"wifi.connect: verify saved private profile", fmt.Errorf("%s: %w", secret, bootfile.ErrPrivateFile)})
+		}),
+	}
+	server, client := net.Pipe()
+	done := make(chan struct{})
+	go func() { defer close(done); handle(server, methods) }()
+	_, err := client.Write([]byte(fmt.Sprintf(`{"version":1,"method":"wifi.connect","params":{"ssid":%q,"password":%q}}`+"\n", secret, secret)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reply control.Response
+	err = json.NewDecoder(client).Decode(&reply)
+	client.Close()
+	<-done
+	if err != nil || reply.Error == nil || reply.Error.Code != "operation_failed" || reply.Error.Message != "Connection failed. Try again." {
+		t.Fatalf("unexpected response: %+v, %v", reply, err)
+	}
+	if strings.Contains(logs.String(), secret) {
+		t.Fatal("credentials leaked into operational log")
+	}
+	for _, expected := range []string{"wifi.connect: verify saved private profile", "private file ownership or permissions rejected", "API method wifi.connect failed: operation_failed"} {
+		if !strings.Contains(logs.String(), expected) {
+			t.Fatalf("missing diagnostic %q in %q", expected, logs.String())
+		}
 	}
 }
