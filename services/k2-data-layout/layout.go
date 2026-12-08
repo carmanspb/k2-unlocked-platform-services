@@ -27,8 +27,21 @@ type manifest struct {
 		User        string `json:"user,omitempty"`
 		Group       string `json:"group,omitempty"`
 	} `json:"directories"`
-	Shared []string `json:"shared_directories"`
-	Links  []link   `json:"links"`
+	Shared            []string               `json:"shared_directories"`
+	SharedPermissions []sharedPermissionSpec `json:"shared_directory_permissions,omitempty"`
+	Links             []link                 `json:"links"`
+}
+
+type sharedPermissionSpec struct {
+	Path  string `json:"path"`
+	Mode  string `json:"mode"`
+	User  string `json:"user"`
+	Group string `json:"group"`
+}
+
+type sharedPermission struct {
+	mode     fs.FileMode
+	uid, gid int
 }
 
 type link struct {
@@ -42,9 +55,10 @@ type managedDirectory struct {
 }
 
 type layout struct {
-	dirs   []managedDirectory
-	shared []string
-	links  []link
+	dirs              []managedDirectory
+	shared            []string
+	sharedPermissions map[string]sharedPermission
+	links             []link
 }
 
 func loadLayout(path string, applications []string) (layout, error) {
@@ -104,12 +118,24 @@ func lookupGroup(name string) (string, error) {
 	return group.Gid, nil
 }
 
+func directoryMode(value string) (fs.FileMode, error) {
+	bits, err := strconv.ParseUint(value, 8, 12)
+	if err != nil || len(value) != 4 || bits & ^uint64(02777) != 0 || value[0] != '0' && value[0] != '2' {
+		return 0, fmt.Errorf("invalid directory mode %q", value)
+	}
+	mode := fs.FileMode(bits & 0777)
+	if bits&02000 != 0 {
+		mode |= fs.ModeSetgid
+	}
+	return mode, nil
+}
+
 func parseLayout(data []byte, applications []string) (layout, error) {
 	var source manifest
 	if err := control.Decode(data, &source); err != nil {
 		return layout{}, err
 	}
-	if len(source.Directories) == 0 || len(source.Directories)+len(source.Shared)+len(source.Links) > 256 {
+	if len(source.Directories) == 0 || len(source.Directories)+len(source.Shared)+len(source.SharedPermissions)+len(source.Links) > 256 {
 		return layout{}, errors.New("layout must contain at least one managed directory and at most 256 entries")
 	}
 	plan := layout{}
@@ -124,9 +150,9 @@ func parseLayout(data []byte, applications []string) (layout, error) {
 		if dir.Application != "" && !applicationTag.MatchString(dir.Application) {
 			return layout{}, fmt.Errorf("unknown application tag %q", dir.Application)
 		}
-		bits, err := strconv.ParseUint(dir.Mode, 8, 12)
-		if err != nil || len(dir.Mode) != 4 || bits & ^uint64(02777) != 0 || dir.Mode[0] != '0' && dir.Mode[0] != '2' {
-			return layout{}, fmt.Errorf("invalid directory mode %q for %s", dir.Mode, dir.Path)
+		mode, err := directoryMode(dir.Mode)
+		if err != nil {
+			return layout{}, fmt.Errorf("%s: %w", dir.Path, err)
 		}
 		for _, id := range []*int{dir.UID, dir.GID} {
 			if id != nil && *id < 0 {
@@ -139,10 +165,6 @@ func parseLayout(data []byte, applications []string) (layout, error) {
 		}
 		if dir.Application != "" && applications != nil && !slices.Contains(applications, dir.Application) {
 			continue
-		}
-		mode := fs.FileMode(bits & 0777)
-		if bits&02000 != 0 {
-			mode |= fs.ModeSetgid
 		}
 		uid, err := ownerID(dir.UID, dir.User, lookupUser)
 		if err != nil {
@@ -170,6 +192,11 @@ func parseLayout(data []byte, applications []string) (layout, error) {
 		used[path], shared[path] = true, true
 		plan.shared = append(plan.shared, path)
 	}
+	permissions, err := resolveSharedPermissions(source.SharedPermissions, shared)
+	if err != nil {
+		return layout{}, err
+	}
+	plan.sharedPermissions = permissions
 	for _, dir := range plan.dirs {
 		if dir.name != managedRoot && !managed[filepath.Dir(dir.name)] {
 			return layout{}, fmt.Errorf("missing managed parent directory for %q", dir.name)
@@ -190,6 +217,32 @@ func parseLayout(data []byte, applications []string) (layout, error) {
 	sort.Slice(plan.dirs, func(i, j int) bool { return plan.dirs[i].name < plan.dirs[j].name })
 	sort.Strings(plan.shared)
 	return plan, nil
+}
+
+func resolveSharedPermissions(specs []sharedPermissionSpec, shared map[string]bool) (map[string]sharedPermission, error) {
+	permissions := make(map[string]sharedPermission)
+	for _, spec := range specs {
+		if _, duplicate := permissions[spec.Path]; duplicate || !shared[spec.Path] {
+			return nil, fmt.Errorf("invalid or duplicate shared directory permissions for %q", spec.Path)
+		}
+		if spec.User == "" || spec.Group == "" {
+			return nil, fmt.Errorf("shared directory %q requires explicit user and group", spec.Path)
+		}
+		mode, err := directoryMode(spec.Mode)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", spec.Path, err)
+		}
+		uid, err := ownerID(nil, spec.User, lookupUser)
+		if err != nil {
+			return nil, fmt.Errorf("resolve user for %q: %w", spec.Path, err)
+		}
+		gid, err := ownerID(nil, spec.Group, lookupGroup)
+		if err != nil {
+			return nil, fmt.Errorf("resolve group for %q: %w", spec.Path, err)
+		}
+		permissions[spec.Path] = sharedPermission{mode, *uid, *gid}
+	}
+	return permissions, nil
 }
 
 func withinParent(root *os.Root, path string, run func(*os.Root, string) error) error {
@@ -231,6 +284,9 @@ func repair(root *os.Root, mount string, uid, gid int, plan layout) error {
 			}
 			if !info.IsDir() {
 				return fmt.Errorf("shared path %s is not a directory", path)
+			}
+			if permission, ok := plan.sharedPermissions[path]; ok {
+				return repairDirectoryMetadata(parent, directory{name, permission.mode}, permission.uid, permission.gid)
 			}
 			return nil
 		}); err != nil {

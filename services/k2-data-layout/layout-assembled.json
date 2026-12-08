@@ -158,6 +158,14 @@
     "printer_data/gcodes",
     "printer_data/timelapse"
   ],
+  "shared_directory_permissions": [
+    {
+      "path": "printer_data/timelapse",
+      "mode": "2775",
+      "user": "root",
+      "group": "moonraker"
+    }
+  ],
   "links": [
     {
       "path": ".k2-unlocked/printer_data/gcodes",
