@@ -92,12 +92,12 @@ func testReconcile(t *testing.T, slot, flag string, recovered, badIdentity, fore
 	}
 }
 
-func fixtureRTC() map[string][]byte {
+func fixtureRTC(board string) map[string][]byte {
 	registers := make([]byte, 8)
 	binary.BigEndian.PutUint32(registers, 0x07090000)
 	binary.BigEndian.PutUint32(registers[4:], 0x400)
 	return map[string][]byte{
-		boardCompatible: []byte("creality,k2plus\x00allwinner,sun8i-t113s\x00"),
+		boardCompatible: []byte(board + "\x00allwinner,sun8i-t113s\x00"),
 		rtcCompatible:   []byte("allwinner,sun20i-d1-rtc\x00allwinner,sun50i-r329-rtc\x00"),
 		rtcRegisters:    registers,
 		rtcNVMEM:        make([]byte, rtcBankSize),
@@ -118,27 +118,35 @@ func TestRTCReadMapping(t *testing.T) {
 		{name: "short bank", mutate: func(f map[string][]byte) { f[rtcNVMEM] = make([]byte, 28) }, fail: true},
 		{name: "large bank", mutate: func(f map[string][]byte) { f[rtcNVMEM] = make([]byte, 36) }, fail: true},
 		{name: "missing bank", mutate: func(f map[string][]byte) { delete(f, rtcNVMEM) }, fail: true},
-		{name: "wrong board", mutate: func(f map[string][]byte) { f[boardCompatible] = []byte("creality,k2pro\x00allwinner,sun8i-t113s\x00") }, fail: true},
+		{name: "wrong board", mutate: func(f map[string][]byte) {
+			f[boardCompatible] = []byte("creality,unknown\x00allwinner,sun8i-t113s\x00")
+		}, fail: true},
+		{name: "ambiguous board", mutate: func(f map[string][]byte) {
+			f[boardCompatible] = []byte("creality,k2plus\x00creality,k2pro\x00allwinner,sun8i-t113s\x00")
+		}, fail: true},
+		{name: "wrong SoC", mutate: func(f map[string][]byte) { f[boardCompatible] = []byte("creality,k2pro\x00other,soc\x00") }, fail: true},
 		{name: "wrong RTC", mutate: func(f map[string][]byte) { f[rtcCompatible] = []byte("other,rtc\x00") }, fail: true},
 		{name: "wrong region", mutate: func(f map[string][]byte) { f[rtcRegisters][3] = 1 }, fail: true},
 		{name: "short region", mutate: func(f map[string][]byte) { f[rtcRegisters] = []byte{1} }, fail: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			f := fixtureRTC()
-			if test.mutate != nil {
-				test.mutate(f)
-			}
-			got, err := readRTCFrom(func(path string) ([]byte, error) {
-				raw, ok := f[path]
-				if !ok {
-					return nil, os.ErrNotExist
+		for _, board := range []string{"creality,k2plus", "creality,k2pro"} {
+			t.Run(test.name+"/"+board, func(t *testing.T) {
+				f := fixtureRTC(board)
+				if test.mutate != nil {
+					test.mutate(f)
 				}
-				return raw, nil
+				got, err := readRTCFrom(func(path string) ([]byte, error) {
+					raw, ok := f[path]
+					if !ok {
+						return nil, os.ErrNotExist
+					}
+					return raw, nil
+				})
+				if got != test.want || (err != nil) != test.fail {
+					t.Fatalf("flag=%q err=%v", got, err)
+				}
 			})
-			if got != test.want || (err != nil) != test.fail {
-				t.Fatalf("flag=%q err=%v", got, err)
-			}
-		})
+		}
 	}
 }
 

@@ -33,8 +33,8 @@ const (
 	boardCompatible = "/proc/device-tree/compatible"
 	rtcCompatible   = "/sys/class/rtc/rtc0/device/of_node/compatible"
 	rtcRegisters    = "/sys/class/rtc/rtc0/device/of_node/reg"
-	// The K2 Plus stock device tree sets gpr_cur_pos to 6. The sun6i RTC
-	// NVMEM exports eight 32-bit general-purpose data registers.
+	// Both stock K2 Plus and K2 Pro device trees set gpr_cur_pos to 6.
+	// The sun6i RTC NVMEM exports eight 32-bit general-purpose data registers.
 	rtcBankSize   = 32
 	rtcFlagOffset = 6 * 4
 	state         = ".k2-unlocked-minimal-trial"
@@ -337,7 +337,9 @@ func verifyRTCMapping(read func(string) ([]byte, error)) error {
 	if err != nil {
 		return err
 	}
-	if !compatibleWith(board, "creality,k2plus") || !compatibleWith(board, "allwinner,sun8i-t113s") {
+	plus := compatibleWith(board, "creality,k2plus")
+	pro := compatibleWith(board, "creality,k2pro")
+	if plus == pro || !compatibleWith(board, "allwinner,sun8i-t113s") {
 		return errors.New("RTC NVMEM boot flag mapping is not qualified for this board")
 	}
 	device, err := read(rtcCompatible)
