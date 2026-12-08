@@ -1,10 +1,10 @@
 name: 01 Prepare release assets
-run-name: Prepare Platform Services ${{ inputs.channel }}
+run-name: Prepare Platform Services ${{ github.ref_name == 'main' && 'stable' || inputs.channel }}
 on:
   workflow_dispatch:
     inputs:
       channel:
-        description: Release channel
+        description: Alpha or beta on develop; main always prepares stable
         type: choice
         options: [alpha, beta, stable]
         default: alpha
@@ -50,11 +50,11 @@ jobs:
         id: identity
         uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-source@9bbcabefea9326fc4c770c78fafc8f6c6449937e
         with:
-          channel: ${{ inputs.channel }}
+          channel: ${{ github.ref_name == 'main' && 'stable' || inputs.channel }}
       - name: Verify source branch and commit
         id: source
         env:
-          CHANNEL: ${{ inputs.channel }}
+          CHANNEL: ${{ github.ref_name == 'main' && 'stable' || inputs.channel }}
           SOURCE_SHA: ${{ steps.identity.outputs.source-sha }}
         run: |
           expected=develop
@@ -86,7 +86,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ steps.source.outputs.sha }}
-          CHANNEL: ${{ inputs.channel }}
+          CHANNEL: ${{ github.ref_name == 'main' && 'stable' || inputs.channel }}
         run: |
           python3 .github/scripts/service-channel-baseline.py --repository "$GITHUB_REPOSITORY" \
             --source "$SOURCE_SHA" --channel "$CHANNEL" --tooling .source-tools \
@@ -110,7 +110,7 @@ jobs:
           base-version: ${{ steps.version.outputs.version }}
           previous-version: ${{ steps.source.outputs.has-baseline == 'true' && steps.version.outputs.previous-version || '' }}
           initial-version: ${{ inputs.initial-version || (steps.source.outputs.has-baseline != 'true' && vars.K2_INITIAL_VERSION) || '' }}
-          channel: ${{ inputs.channel }}
+          channel: ${{ github.ref_name == 'main' && 'stable' || inputs.channel }}
   versions:
     name: Calculate independent service versions
     needs: select
@@ -121,13 +121,14 @@ jobs:
       source-sha: ${{ needs.select.outputs.source-sha }}
       initial-versions: ${{ inputs.initial-versions }}
       baseline-artifact: service-release-baseline
-      channel: ${{ inputs.channel }}
+      channel: ${{ github.ref_name == 'main' && 'stable' || inputs.channel }}
   build:
-    name: Collect metadata and prepare verified service assets
+    name: Prepare service assets ${{ needs.select.outputs.tag }}
     needs: [select, versions]
     runs-on: ubuntu-latest
     outputs:
       artifact-digest: ${{ steps.upload.outputs.artifact-digest }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     permissions:
       contents: read
       pull-requests: read
@@ -188,7 +189,7 @@ jobs:
               output.write(f'starting-tag={starting}\n')
           PYCODE
       - name: Generate shared categorized release notes
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-notes@296bc030e19919113b84bcf3ad1d2a4da8de47fd
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-notes@2da93e4df60cecc0237f8cf1c88c7690953da362
         env:
           GH_TOKEN: ${{ github.token }}
         with:
@@ -252,79 +253,33 @@ jobs:
           printf 'Service assets artifact `%s`, SHA-256 `%s`\n' "$ARTIFACT_ID" "$ARTIFACT_DIGEST" >> "$GITHUB_STEP_SUMMARY"
 
   draft:
-    name: Preserve prepared assets in a draft release
+    name: Preserve verified draft ${{ needs.select.outputs.tag }}
     needs: [select, build]
     if: needs.select.outputs.release-required == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
+      pull-requests: read
     steps:
-      - uses: actions/download-artifact@v7
+      - name: Check out trusted shared release tooling
+        uses: actions/checkout@v5
         with:
-          name: service-release-assets
+          repository: carmanspb/k2-unlocked-package-feed
+          ref: 2da93e4df60cecc0237f8cf1c88c7690953da362
+          persist-credentials: false
+      - name: Download exact verified service assets
+        uses: actions/download-artifact@v7
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          merge-multiple: true
           path: release-assets
-      - name: Create or complete the verified draft
+      - name: Preserve prepared assets without publishing or tagging
         env:
           GH_TOKEN: ${{ github.token }}
+          PACKAGE: k2-unlocked-platform-services
+          CHANNEL: ${{ github.ref_name == 'main' && 'stable' || inputs.channel }}
           RELEASE_TAG: ${{ needs.select.outputs.tag }}
           SOURCE_SHA: ${{ needs.select.outputs.source-sha }}
-          CHANNEL: ${{ inputs.channel }}
           ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact-digest }}
-        run: |
-          python3 - <<'PY'
-          import hashlib, json, os, re, subprocess
-          from pathlib import Path
-          from urllib.parse import urlencode
-
-          repo = os.environ['GITHUB_REPOSITORY']
-          tag = os.environ['RELEASE_TAG']
-          source = os.environ['SOURCE_SHA']
-          digest = os.environ['ARTIFACT_DIGEST']
-          prerelease = os.environ['CHANNEL'] != 'stable'
-          if not re.fullmatch(r'[0-9a-f]{64}', digest):
-              raise ValueError('Missing verified Actions artifact digest')
-          assets = Path('release-assets')
-          notes = (assets / 'release-notes.md').read_text()
-          body = notes + '\n' + f'<!-- k2-prepared-artifact sha256:{digest} -->' + '\n'
-          expected = {}
-          for asset in assets.iterdir():
-              with asset.open('rb') as stream:
-                  expected[asset.name] = 'sha256:' + hashlib.file_digest(stream, 'sha256').hexdigest()
-
-          def run(*args):
-              return subprocess.check_output(['gh', *args], text=True)
-
-          def find_release():
-              pages = json.loads(run('api', '--paginate', '--slurp', f'repos/{repo}/releases?per_page=100'))
-              matches = [item for page in pages for item in page if item['tag_name'] == tag]
-              if len(matches) > 1:
-                  raise ValueError('Multiple releases use the selected tag')
-              return matches[0] if matches else None
-
-          def validate(release):
-              if (not release['draft'] or release['prerelease'] != prerelease
-                      or release['target_commitish'] != source or release['body'] != body):
-                  raise ValueError('Existing release differs from the verified candidate')
-              remote = {asset['name']: asset.get('digest') for asset in release['assets']}
-              if any(expected.get(name) != checksum for name, checksum in remote.items()):
-                  raise ValueError('Existing release contains different or unexpected assets')
-              return remote
-
-          release = find_release()
-          if release is None:
-              release = json.loads(run('api', '--method', 'POST', f'repos/{repo}/releases',
-                                       '-f', f'tag_name={tag}', '-f', f'target_commitish={source}',
-                                       '-f', f'name={tag}', '-f', f'body={body}', '-F', 'draft=true',
-                                       '-F', f'prerelease={str(prerelease).lower()}'))
-          release_id = release['id']
-          remote = validate(release)
-          for name in sorted(expected.keys() - remote.keys()):
-              upload = f'https://uploads.github.com/repos/{repo}/releases/{release_id}/assets'
-              run('api', '--method', 'POST', f'{upload}?{urlencode({"name": name})}',
-                  '-H', 'Content-Type: application/octet-stream', '--input', str(assets / name))
-          checked = json.loads(run('api', f'repos/{repo}/releases/{release_id}'))
-          if validate(checked) != expected:
-              raise ValueError('Draft does not contain the complete verified asset set')
-          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-              summary.write(f"Draft release: [{tag}]({checked['html_url']})\n")
-          PY
+        run: python3 scripts/publish_prepared_components.py draft --work release-assets
