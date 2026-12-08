@@ -203,6 +203,7 @@ def package(output, tag, repo, metadata_path=None):
                 payload = temp / entry["asset"]
                 if checksum(payload) != entry["sha256"]:
                     raise ValueError(f"Checksum mismatch for {payload.name}")
+                shutil.copyfile(payload, output / payload.name)
                 print(f"Reusing {service} from {entry['release_tag']}", flush=True)
             else:
                 print(f"Building {service}", flush=True)
