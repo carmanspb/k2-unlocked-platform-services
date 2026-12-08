@@ -230,15 +230,7 @@ func run() error {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		for _, entry := range legacy {
-			for _, owner := range scopes {
-				if strings.HasPrefix(entry.Target, scopePrefix(owner)) {
-					if _, hasManifest := manifests[owner]; !hasManifest {
-						entries = append(entries, entry)
-					}
-				}
-			}
-		}
+		entries = remainingLegacy(legacy, manifests)
 	}
 	storage, err := udisk.Open(*mount, *device)
 	if err != nil {
@@ -256,7 +248,7 @@ func run() error {
 		}
 	} else {
 		if len(entries) > 0 {
-			if err := provision(defaults, target, model, entries); err != nil {
+			if err := provisionVersioned(defaults, target, storage, model, entries); err != nil {
 				return err
 			}
 		}

@@ -73,6 +73,24 @@ func loadScopes(defaults *os.Root, selected string) (map[string][]setting, error
 	return result, nil
 }
 
+// A package-owned manifest supersedes only the legacy mappings for that scope.
+func remainingLegacy(entries []setting, manifests map[string][]setting) []setting {
+	var result []setting
+	for _, entry := range entries {
+		replaced := false
+		for scope := range manifests {
+			if strings.HasPrefix(entry.Target, scopePrefix(scope)) {
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			result = append(result, entry)
+		}
+	}
+	return result
+}
+
 func openScopedState(storage *os.Root) (*os.Root, error) {
 	parent, err := bootfile.OpenDir(storage, ".k2-unlocked/system/platform/private")
 	if err != nil {

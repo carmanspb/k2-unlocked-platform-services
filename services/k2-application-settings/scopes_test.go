@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestScopedSettingsRestoreAndUpdateOnlyChangedDefaults(t *testing.T) {
@@ -128,4 +129,28 @@ func TestScopedMoonrakerUpgradeDoesNotReplacePrinterAndBootPreservesExisting(t *
 	apply(true)
 	expectConfig(t, f.target, "moonraker/moonraker.conf", "default v2")
 	expectConfig(t, f.target, "klipper/printer.cfg", "printer calibration")
+}
+
+func TestMixedManifestsKeepLegacyVersionedPrinterUpdates(t *testing.T) {
+	f := newVersionFixture(t)
+	if err := f.target.MkdirAll("moonraker", 0770); err != nil {
+		t.Fatal(err)
+	}
+	moonraker := setting{Source: "moonraker.conf", Target: "moonraker/moonraker.conf"}
+	legacy := append(append([]setting{}, versionEntries...), moonraker)
+	entries := remainingLegacy(legacy, map[string][]setting{"moonraker": {moonraker}})
+	if len(entries) != len(versionEntries) {
+		t.Fatalf("expected only legacy printer mappings: %+v", entries)
+	}
+	writeConfig(t, f.target, moonraker.Target, "scoped local configuration")
+	if err := updateVersion(f.defaults, f.target, f.storage, f.state, "K2Plus", entries, "1.0.0", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	writeConfig(t, f.defaults, "K2Plus.cfg", "new printer default")
+	if err := updateVersion(f.defaults, f.target, f.storage, f.state, "K2Plus", entries, "1.0.1", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	expectConfig(t, f.target, "klipper/printer.cfg", "new printer default")
+	expectConfig(t, f.target, moonraker.Target, "scoped local configuration")
+	expectConfig(t, f.state, versionFile, "1.0.1\n")
 }

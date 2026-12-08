@@ -51,6 +51,7 @@
     {
       "path": ".k2-unlocked/system/creality-bridge-state",
       "mode": "0700",
+      "application": "creality-bridge",
       "user": "creality-bridge",
       "group": "creality-bridge"
     },
