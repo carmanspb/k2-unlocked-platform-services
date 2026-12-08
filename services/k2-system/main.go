@@ -43,6 +43,10 @@ func handle(conn net.Conn, methods map[string]method) {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		response.Result, response.Error = methods[request.Method](ctx, request.Params)
 		cancel()
+		if response.Error != nil {
+			// Only a registered method and a server-defined error code are logged.
+			log.Printf("API method %s failed: %s", request.Method, response.Error.Code)
+		}
 	}
 	encoded, err := json.Marshal(response)
 	if err != nil || len(encoded) >= control.ResponseLimit {
@@ -157,6 +161,7 @@ func run() error {
 	cache := &identityCache{read: func() (identity, error) { return readFactory(*factory) }}
 	methods := identityMethods(cache, *fallback)
 	platform.register(methods)
+	log.Print("K2 System API ready")
 	return serve(ctx, listener, methods)
 }
 

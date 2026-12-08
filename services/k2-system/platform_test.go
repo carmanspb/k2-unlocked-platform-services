@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/carmanspb/k2-unlocked-platform-services/internal/bootfile"
 	"github.com/carmanspb/k2-unlocked-platform-services/internal/control"
 )
 
@@ -122,5 +125,40 @@ func TestMoonrakerIdle(t *testing.T) {
 	status.Status.PrintStats.State = "printing"
 	if idle(status) {
 		t.Fatal("printing returned idle")
+	}
+}
+
+func TestOperationalLoggingKeepsCredentialsPrivate(t *testing.T) {
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	const secret = "synthetic-secret-should-not-be-logged"
+	methods := map[string]method{
+		"wifi.connect": wifiConnectMessages(func(_ context.Context, _ json.RawMessage) (any, *control.APIError) {
+			return apiResult(nil, operationFailure{"wifi.connect: verify saved private profile", fmt.Errorf("%s: %w", secret, bootfile.ErrPrivateFile)})
+		}),
+	}
+	server, client := net.Pipe()
+	done := make(chan struct{})
+	go func() { defer close(done); handle(server, methods) }()
+	_, err := client.Write([]byte(fmt.Sprintf(`{"version":1,"method":"wifi.connect","params":{"ssid":%q,"password":%q}}`+"\n", secret, secret)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reply control.Response
+	err = json.NewDecoder(client).Decode(&reply)
+	client.Close()
+	<-done
+	if err != nil || reply.Error == nil || reply.Error.Code != "operation_failed" || reply.Error.Message != "Connection failed. Try again." {
+		t.Fatalf("unexpected response: %+v, %v", reply, err)
+	}
+	if strings.Contains(logs.String(), secret) {
+		t.Fatal("credentials leaked into operational log")
+	}
+	for _, expected := range []string{"wifi.connect: verify saved private profile", "private file ownership or permissions rejected", "API method wifi.connect failed: operation_failed"} {
+		if !strings.Contains(logs.String(), expected) {
+			t.Fatalf("missing diagnostic %q in %q", expected, logs.String())
+		}
 	}
 }
