@@ -21,3 +21,12 @@ before importing the tree into a firmware image.
 A printer boot is needed to verify display handoff, radio qualification,
 factory reads on each board, and the OpenRC dependency chain. Test USB
 formatting with a disposable drive.
+
+
+USB mount host tests cover target-path safety, removable-volume selection,
+filesystem policy, safe-eject suppression, event filtering and cancellation,
+and a fresh-image UTC API fixture. They never mount or format physical drives.
+A physical acceptance run must cover startup with a connected drive, insertion,
+ejection without remount, reconnection, touchscreen browsing/import, and explicit
+formatting followed by remounting. Select the matching Platform base and service
+build before claiming this flow works on Alpine.

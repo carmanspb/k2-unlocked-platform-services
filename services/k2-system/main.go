@@ -34,11 +34,11 @@ func handle(conn net.Conn, methods map[string]method) {
 	var request control.Request
 	switch {
 	case err != nil || control.Decode(line, &request) != nil || request.Method == "":
-		response.Error = apiError("invalid_request", "expected a bounded JSON request followed by a newline")
+		response.Error = apiError("invalid_request", "The system could not read this request. Try again.")
 	case request.Version != 1:
-		response.Error = apiError("unsupported_version", "use API version 1")
+		response.Error = apiError("unsupported_version", "The application and system service use incompatible API versions. Update the firmware.")
 	case methods[request.Method] == nil:
-		response.Error = apiError("method_not_found", "unknown method")
+		response.Error = apiError("method_not_found", "This feature is not available in the installed system service. Update the firmware.")
 	default:
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		response.Result, response.Error = methods[request.Method](ctx, request.Params)
@@ -50,7 +50,7 @@ func handle(conn net.Conn, methods map[string]method) {
 	}
 	encoded, err := json.Marshal(response)
 	if err != nil || len(encoded) >= control.ResponseLimit {
-		encoded = []byte(`{"error":{"code":"response_limit","message":"response exceeds the API limit"}}`)
+		encoded = []byte(`{"error":{"code":"response_limit","message":"The system response was too large. Try again."}}`)
 	}
 	if err := conn.SetWriteDeadline(time.Now().Add(time.Second)); err == nil {
 		_, _ = conn.Write(append(encoded, '\n'))
@@ -114,7 +114,7 @@ func identityMethods(cache *identityCache, fallback string) map[string]method {
 	for _, field := range []string{"model", "serial", "hostname"} {
 		methods["factory."+field] = func(_ context.Context, params json.RawMessage) (any, *control.APIError) {
 			if len(params) != 0 && string(params) != "{}" && string(params) != "null" {
-				return nil, apiError("invalid_params", "this method takes no parameters")
+				return nil, apiError("invalid_params", "This request does not accept additional settings.")
 			}
 			value, err := cache.get()
 			if err != nil {
@@ -123,7 +123,7 @@ func identityMethods(cache *identityCache, fallback string) map[string]method {
 						return map[string]string{"hostname": hostname}, nil
 					}
 				}
-				return nil, apiError("identity_unavailable", "factory identity or hostname is unavailable")
+				return nil, apiError("identity_unavailable", "The printer identity could not be read. Restart the printer and try again.")
 			}
 			fields := map[string]string{"model": value.model, "serial": value.serial, "hostname": value.hostname}
 			return map[string]string{field: fields[field]}, nil
@@ -161,6 +161,7 @@ func run() error {
 	cache := &identityCache{read: func() (identity, error) { return readFactory(*factory) }}
 	methods := identityMethods(cache, *fallback)
 	platform.register(methods)
+	go platform.watchUSB(ctx)
 	log.Print("K2 System API ready")
 	return serve(ctx, listener, methods)
 }

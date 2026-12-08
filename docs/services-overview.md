@@ -10,7 +10,7 @@ and boot cleanup services.
 | Stage | K2 service | Depends on | Responsibility | Run policy | Base Linux | Developer Boot | Platform | Assembled Firmware |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 0 | [k2-bootsplash](k2-bootsplash.md) | Display device available | Play the startup animation and release the display when the selected boot mode is ready. | Starts every boot and exits after handoff or final status | — | Yes | — | Included |
-| 1 | [k2-system](k2-system.md) | Runtime socket directory | Serve local requests for identity, status, and supported file operations. Stay running. | Starts every boot and stays running | — | Yes | — | Yes |
+| 1 | [k2-system](k2-system.md) | Runtime socket directory | Serve local requests and manage verified USB mounts at startup and on block-device events. Stay running. | Starts every boot and stays running | — | Yes | — | Yes |
 | 1 | [k2-data-layout](k2-data-layout.md) | UDISK mounted by Alpine | Verify the mount, then create or repair managed directories, permissions, and links. Finish after preparing the layout. | One-shot on every boot | — | Paths required for inspection | — | Paths required by the selected firmware services |
 | 1 | [k2-boot-cleanup](k2-boot-cleanup.md) | Alpine `localmount` | Restore temporary boot settings for a verified consumed K2 Unlocked one-time boot request. | One-shot on every boot when enabled | — | — | — | Included |
 | 2 | [k2-network](k2-network.md) | `k2-system` for the derived hostname. Wait for verified UDISK when the selected network settings require it. | Set the hostname and prepare the network profile. Finish before Alpine starts its interfaces. | One-shot on every boot | — | Yes | — | Yes |

@@ -81,7 +81,7 @@ func (p *platform) drive() (*usbDrive, error) {
 			continue
 		}
 		if drive != nil {
-			return nil, operationError{"ambiguous_drive", "more than one eligible USB drive is present"}
+			return nil, operationError{"ambiguous_drive", "More than one USB drive is connected. Leave one drive connected and try again."}
 		}
 		seq := read("diskseq")
 		sysInfo, err := os.Stat(sys)
@@ -152,7 +152,7 @@ func (p *platform) selectedDrive(id string) (*usbDrive, error) {
 		return nil, err
 	}
 	if drive == nil || drive.ID != id {
-		return nil, operationError{"drive_changed", "select the currently available USB drive again"}
+		return nil, operationError{"drive_changed", "The USB drive changed. Select it again."}
 	}
 	return drive, nil
 }
@@ -166,20 +166,27 @@ func (p *platform) eject(drive *usbDrive) error {
 		return nil
 	}
 	if len(mounts) != 1 || mounts[0].path != p.usbMount {
-		return operationError{"drive_in_use", "USB drive has mounts outside its managed mount point"}
+		return operationError{"drive_in_use", "The USB drive is in use by another application. Stop using its files before trying again."}
 	}
 	mount := mounts[0]
 	info, err := os.Stat(p.usbMount)
 	if err != nil || devID(info.Sys().(*syscall.Stat_t).Dev) != mount.device {
 		return errors.New("USB mount changed during verification")
 	}
-	for _, path := range []string{"printer_data/gcodes", "printer_data/timelapse", ".k2-unlocked/printer_data/logs"} {
-		tree := filepath.Join(p.mount, path)
-		if info, err := os.Stat(tree); err == nil && devID(info.Sys().(*syscall.Stat_t).Dev) == mount.device {
-			return operationError{"drive_in_use", "printer data is using this USB drive"}
-		}
+	if p.usbUsedByPrinter(mount.device) {
+		return operationError{"drive_in_use", "The printer is using files on this USB drive. Stop using them before ejecting or formatting it."}
 	}
 	return syscall.Unmount(p.usbMount, 0)
+}
+
+func (p *platform) usbUsedByPrinter(device string) bool {
+	for _, path := range []string{"printer_data/gcodes", "printer_data/timelapse", ".k2-unlocked/printer_data/logs"} {
+		tree := filepath.Join(p.mount, path)
+		if info, err := os.Stat(tree); err == nil && devID(info.Sys().(*syscall.Stat_t).Dev) == device {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *platform) usbEject(_ context.Context, input struct{ ID string }) (any, error) {
@@ -190,6 +197,8 @@ func (p *platform) usbEject(_ context.Context, input struct{ ID string }) (any, 
 	if err := p.eject(drive); err != nil {
 		return nil, err
 	}
+	p.usbEjectedID = drive.ID
+	p.usbMountedID, p.usbMountedDev = "", ""
 	return map[string]bool{"ejected": true}, nil
 }
 
@@ -198,14 +207,14 @@ func (p *platform) usbFormat(ctx context.Context, input struct {
 	Confirm bool
 }) (any, error) {
 	if !input.Confirm {
-		return nil, operationError{"confirmation_required", "formatting requires explicit confirmation"}
+		return nil, operationError{"confirmation_required", "Confirm that you want to erase the USB drive before formatting it."}
 	}
 	drive, err := p.selectedDrive(input.ID)
 	if err != nil {
 		return nil, err
 	}
 	if drive.Bytes < 256_000_000 || drive.Bytes > 2_000_000_000_000 {
-		return nil, operationError{"unsupported_drive", "FAT32 formatting supports USB drives from 256 MB to 2 TB"}
+		return nil, operationError{"unsupported_drive", "This USB drive cannot be formatted as FAT32. Use a drive from 256 MB to 2 TB."}
 	}
 	if err := p.eject(drive); err != nil {
 		return nil, err
@@ -228,6 +237,14 @@ func (p *platform) usbFormat(ctx context.Context, input struct {
 	if err := format.Run(); err != nil {
 		return nil, err
 	}
+	if err := file.Close(); err != nil {
+		return nil, err
+	}
+	p.usbEjectedID = ""
+	p.usbMountedID, p.usbMountedDev = "", ""
+	if err := p.mountDrive(ctx, drive); err != nil {
+		return nil, operationError{"mount_failed", "The USB drive was formatted, but could not be mounted. Reconnect it and try again. Do not format it again."}
+	}
 	return map[string]bool{"formatted": true}, nil
 }
 
@@ -235,10 +252,10 @@ func (p *platform) exportSource(ctx context.Context, kind, name string) (*http.R
 	switch kind {
 	case "logs", "timelapse":
 	default:
-		return nil, operationError{"invalid_params", "export kind must be logs or timelapse"}
+		return nil, operationError{"invalid_params", "Choose logs or a timelapse to export."}
 	}
 	if !exportName.MatchString(name) {
-		return nil, operationError{"invalid_params", "export file must be a single supported file name"}
+		return nil, operationError{"invalid_params", "Choose a supported file to export."}
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(p.moonraker, "/")+
 		"/server/files/"+kind+"/"+url.PathEscape(name), nil)
@@ -252,7 +269,7 @@ func (p *platform) exportSource(ctx context.Context, kind, name string) (*http.R
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
-		return nil, operationError{"file_unavailable", "Moonraker did not provide the selected file"}
+		return nil, operationError{"file_unavailable", "The selected file is no longer available. Refresh the file list and try again."}
 	}
 	return resp, nil
 }
@@ -263,7 +280,7 @@ func (p *platform) usbExport(ctx context.Context, input struct{ ID, Kind, Name s
 		return nil, err
 	}
 	if !drive.Mounted {
-		return nil, operationError{"drive_unmounted", "mount the selected USB drive before exporting"}
+		return nil, operationError{"drive_unmounted", "Mount the USB drive before exporting files."}
 	}
 	dest, err := os.OpenRoot(p.usbMount)
 	if err != nil {
@@ -304,7 +321,7 @@ func (p *platform) usbExport(ctx context.Context, input struct{ ID, Kind, Name s
 	defer resp.Body.Close()
 	const limit = 512 << 20
 	if resp.ContentLength > limit {
-		return nil, operationError{"file_too_large", "file exceeds the 512 MiB export limit"}
+		return nil, operationError{"file_too_large", "The file is too large to export. The limit is 512 MiB."}
 	}
 	pending := "K2-" + rand.Text() + ".part"
 	file, err := dest.OpenFile(pending, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
@@ -318,7 +335,7 @@ func (p *platform) usbExport(ctx context.Context, input struct{ ID, Kind, Name s
 		n, readErr := resp.Body.Read(buffer)
 		if total+int64(n) > limit {
 			file.Close()
-			return nil, operationError{"file_too_large", "file exceeds the 512 MiB export limit"}
+			return nil, operationError{"file_too_large", "The file is too large to export. The limit is 512 MiB."}
 		}
 		if n > 0 {
 			if _, err := file.Write(buffer[:n]); err != nil {

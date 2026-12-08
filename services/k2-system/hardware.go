@@ -85,15 +85,15 @@ func renderOverlay(source []byte, name string, enabled bool) []byte {
 
 func overlaySource(root *os.Root, name string) ([]byte, bool, error) {
 	if !hardwareNames[name] {
-		return nil, false, operationError{"invalid_params", "unknown hardware option"}
+		return nil, false, operationError{"invalid_params", "Choose a supported hardware option."}
 	}
 	if _, err := bootfile.Read(root, name+".cfg", 1<<20, false); err != nil {
-		return nil, false, operationError{"not_installed", "hardware configuration overlay is unavailable"}
+		return nil, false, operationError{"not_installed", "This hardware option is not installed on the printer."}
 	}
 	if name == "micro-swiss-flowtech" {
 		data, err := bootfile.Read(root, "printer.cfg", 1<<20, false)
 		if err != nil || !bytes.HasPrefix(data, []byte("# K2 Plus F008")) {
-			return nil, false, operationError{"not_installed", "FlowTech requires a supported K2 Plus configuration"}
+			return nil, false, operationError{"not_installed", "FlowTech is not available with this printer configuration."}
 		}
 	}
 	data, err := bootfile.Read(root, overrides, 1<<20, false)
@@ -265,7 +265,7 @@ func (p *platform) hardwareSet(ctx context.Context, input struct {
 	Confirm bool
 }) (any, error) {
 	if !input.Confirm || input.Enabled == nil {
-		return nil, operationError{"confirmation_required", "explicit confirmation and an enabled value are required"}
+		return nil, operationError{"confirmation_required", "Choose whether to enable this hardware option and confirm the change."}
 	}
 	root, err := p.configRoot()
 	if err != nil {
@@ -292,7 +292,7 @@ func (p *platform) hardwareSet(ctx context.Context, input struct {
 	}
 	status, err := p.printer(ctx)
 	if err != nil || !idle(status) {
-		return nil, operationError{"printer_busy", "wait until the printer is ready and idle"}
+		return nil, operationError{"printer_busy", "Wait until the printer is ready and idle."}
 	}
 	updated := renderOverlay(old, input.ID, *input.Enabled)
 	if err := replaceOverride(root, old, updated); err != nil {
@@ -307,10 +307,10 @@ func (p *platform) hardwareSet(ctx context.Context, input struct {
 	recovery, stop := context.WithTimeout(context.Background(), 16*time.Second)
 	defer stop()
 	if err := replaceOverride(root, updated, old); err != nil {
-		return nil, operationError{"rollback_failed", "could not restore the previous printer configuration"}
+		return nil, operationError{"rollback_failed", "The hardware change failed and the previous configuration could not be restored. Restart the printer before trying again."}
 	}
 	if err := p.restartAndVerify(recovery, input.ID, previous); err != nil {
-		return nil, operationError{"rollback_failed", "restored the configuration but could not verify Klipper recovery"}
+		return nil, operationError{"rollback_failed", "The previous configuration was restored, but the printer has not recovered. Restart the printer before trying again."}
 	}
-	return nil, operationError{"rolled_back", "the hardware change failed and was reverted"}
+	return nil, operationError{"rolled_back", "The hardware change failed. The previous configuration was restored."}
 }
