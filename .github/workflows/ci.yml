@@ -16,9 +16,9 @@ on:
         type: boolean
         default: false
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
-    branches: [main]
+    branches: [main, develop, 'feat/**', 'ci/**']
 
 permissions:
   contents: read

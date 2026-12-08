@@ -1,5 +1,33 @@
 # Platform Services release preparation flow
 
+## Prepare candidate assets
+
+Use **Prepare Platform Services release assets** to build the complete service
+collection before distribution approval. Select `develop` for alpha or beta,
+or `main` for stable. Stable preparation verifies the merged develop-to-main
+promotion and builds its identical develop source. During migration, store the
+owner-selected aggregate version in `K2_INITIAL_VERSION` and the per-service
+JSON version map in `K2_INITIAL_SERVICE_VERSIONS` repository variables.
+These persistent defaults apply only until their respective stable baselines
+exist. You can also supply `initial-version` and `initial-versions` explicitly
+for migration. Later runs calculate aggregate and service versions automatically.
+
+The workflow collects dependencies centrally, generates the shared categorized
+notes, verifies service behavior, and builds or reuses payloads. Download its
+`service-release-assets` artifact to inspect the complete service manifest,
+individual archives, aggregate archive, release metadata, notes, and source
+provenance. The workflow summary records the artifact ID and SHA-256 digest.
+Pass that exact artifact identity to central Package Feed preparation. The
+workflow creates no metadata PR or GitHub Release.
+
+The central coordinator reviews the dependency combination before generating
+APKs. It creates release drafts for alpha/beta or publishes stable releases
+after the applicable distribution promotion. Finalization reserves namespaced
+service tags only for changed services and preserves original source identity
+for reused payloads.
+
+## Publish through the existing release workflow
+
 Allow GitHub Actions to create pull requests in the repository workflow
 settings. The preparation workflow uses the built-in `GITHUB_TOKEN`.
 Approve workflow execution on the generated PR when GitHub prompts for it.
@@ -56,6 +84,10 @@ Alpha and beta suffix allocation belongs to the release coordinator.
 
 Regular CI packages `k2-dev-wifi` for Developer Boot. Release metadata and
 release archives omit this development-only service.
+
+The compiler patch version is pinned in `go.mod`, which each compiled service
+includes in its version paths and payload fingerprint. Updating that pin therefore
+bumps affected service versions before rebuilding their payloads.
 
 CI restores the Go compiler cache and a checksum-verified service payload
 cache. Each payload fingerprint includes its Go dependency sources, toolchain,

@@ -41,6 +41,16 @@ class ServiceVersionInputTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'already has a stable baseline'):
                 MATRIX({'k2-network': '2.0.0'})
 
+    def test_persistent_defaults_only_seed_services_without_stable_tags(self):
+        defaults = {'k2-network': '1.2.0', 'k2-system': '1.0.3'}
+        with patch.dict(GLOBALS, PACKAGER=self.packager), \
+                patch('subprocess.check_output', return_value='v1.2.0-k2-network\n'):
+            records = MATRIX({}, defaults)['include']
+            self.assertEqual(records[0]['initial_version'], '')
+            self.assertEqual(records[1]['initial_version'], '1.0.3')
+            records = MATRIX({'k2-system': '2.0.0'}, defaults)['include']
+            self.assertEqual(records[1]['initial_version'], '2.0.0')
+
     def test_aggregate_and_candidate_tags_do_not_seed_service_versions(self):
         with patch.dict(GLOBALS, PACKAGER=self.packager), \
                 patch('subprocess.check_output', return_value='v1.2.0\nv1.2.0-alpha.1-k2-network\n'):

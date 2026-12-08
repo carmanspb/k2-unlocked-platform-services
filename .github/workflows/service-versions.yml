@@ -2,6 +2,14 @@ name: Calculate service versions
 on:
   workflow_call:
     inputs:
+      source-sha:
+        description: Effective source commit, defaults to the workflow commit
+        type: string
+        default: ''
+      channel:
+        description: alpha, beta, or stable
+        type: string
+        default: stable
       initial-versions:
         description: JSON service-to-version map for services without a stable baseline
         type: string
@@ -11,6 +19,14 @@ on:
         value: service-versions
   workflow_dispatch:
     inputs:
+      source-sha:
+        description: Effective source commit, defaults to the workflow commit
+        type: string
+        default: ''
+      channel:
+        description: alpha, beta, or stable
+        type: string
+        default: stable
       initial-versions:
         description: JSON service-to-version map for services without a stable baseline
         type: string
@@ -27,6 +43,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          ref: ${{ inputs.source-sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
@@ -36,12 +53,15 @@ jobs:
         id: services
         env:
           INITIAL_VERSIONS: ${{ inputs.initial-versions }}
+          DEFAULT_INITIAL_VERSIONS: ${{ vars.K2_INITIAL_SERVICE_VERSIONS || '{}' }}
         run: |
-          matrix=$(python3 .github/scripts/service-version-inputs.py --initial-versions "$INITIAL_VERSIONS")
+          matrix=$(python3 .github/scripts/service-version-inputs.py --initial-versions "$INITIAL_VERSIONS" --default-initial-versions "$DEFAULT_INITIAL_VERSIONS")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
   calculate:
     name: Calculate ${{ matrix.service }} version
     needs: inputs
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     strategy:
       matrix: ${{ fromJSON(needs.inputs.outputs.matrix) }}
@@ -49,20 +69,35 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          ref: ${{ inputs.source-sha || github.sha }}
           persist-credentials: false
       - name: Calculate semantic version
         id: version
         if: matrix.initial_version == ''
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@671953cee178a781b19be13ce3d03345972764c8
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@b32461e1b69ba7094df2ff3e8c73ece3e04d1cbc
         with:
           change-path: ${{ matrix.paths }}
+          namespace: ${{ matrix.service }}
+      - name: Select service release channel
+        id: channel
+        if: matrix.initial_version != '' || (steps.version.outputs.changed == 'true' && steps.version.outputs.is-tagged != 'true')
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-channel@81d1114636d34815ac4df31d9a704f96a06ed2d1
+        with:
+          base-version: ${{ steps.version.outputs.version }}
+          previous-version: ${{ steps.version.outputs.previous-version }}
+          initial-version: ${{ matrix.initial_version }}
+          channel: ${{ inputs.channel }}
           namespace: ${{ matrix.service }}
       - name: Record proposed service version
         env:
           SERVICE: ${{ matrix.service }}
-          VERSION: ${{ matrix.initial_version || steps.version.outputs.version }}
+          VERSION: ${{ steps.channel.outputs.version || steps.version.outputs.previous-version }}
           CHANGE: ${{ steps.version.outputs.change }}
           INITIAL_VERSION: ${{ matrix.initial_version }}
+          SOURCE_COMMIT: ${{ inputs.source-sha || github.sha }}
+          BASE_VERSION: ${{ steps.channel.outputs.base-version || steps.version.outputs.previous-version }}
+          VERSION_TAG: ${{ steps.channel.outputs.tag || format('v{0}-{1}', steps.version.outputs.previous-version, matrix.service) }}
+          CHANGED: ${{ matrix.initial_version != '' || (steps.version.outputs.changed == 'true' && steps.version.outputs.is-tagged != 'true') }}
         run: |
           python3 - <<'PY'
           import json, os
@@ -70,7 +105,9 @@ jobs:
           service, version = os.environ['SERVICE'], os.environ['VERSION']
           Path('version.json').write_text(json.dumps({
               'service': service, 'version': version,
-              'stable_tag': f'v{version}-{service}', 'source_commit': os.environ['GITHUB_SHA'],
+              'stable_tag': f"v{os.environ['BASE_VERSION']}-{service}",
+              'tag': os.environ['VERSION_TAG'], 'source_commit': os.environ['SOURCE_COMMIT'],
+              'changed': os.environ['CHANGED'] == 'true',
               'change': os.environ['CHANGE'] or 'initial',
               'initial': bool(os.environ['INITIAL_VERSION']),
           }) + '\n')
