@@ -176,17 +176,24 @@ jobs:
           python3 .github/scripts/package-services.py . --prepare --tag "$RELEASE_TAG" \
             --repo "$GITHUB_REPOSITORY" --metadata release-metadata.json \
             --service-versions .release-plan/service-versions.json --baseline .service-baseline
+      - name: Read the exact metadata release baseline
+        id: notes-baseline
+        run: |
+          python3 - <<'PYCODE'
+          import json, os
+          starting = json.load(open('release-metadata.json'))['starting_tag']
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'starting-tag={starting}\n')
+          PYCODE
       - name: Generate shared categorized release notes
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-notes@296bc030e19919113b84bcf3ad1d2a4da8de47fd
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.select.outputs.tag }}
-          SOURCE_SHA: ${{ needs.select.outputs.source-sha }}
-          HIGHLIGHTS: ${{ inputs.highlights }}
-        run: |
-          starting=$(python3 -c 'import json; print(json.load(open("release-metadata.json"))["starting_tag"])')
-          python3 .release-tools/.github/actions/release-notes/render.py \
-            --repository "$GITHUB_REPOSITORY" --source "$SOURCE_SHA" --version "$RELEASE_TAG" \
-            --starting-tag "$starting" --highlights "$HIGHLIGHTS" > release-notes.md
+        with:
+          source-sha: ${{ needs.select.outputs.source-sha }}
+          version: ${{ needs.select.outputs.tag }}
+          starting-tag: ${{ steps.notes-baseline.outputs.starting-tag }}
+          highlights: ${{ inputs.highlights }}
       - name: Verify host behavior
         run: |
           python3 -B -m unittest discover -s tests
