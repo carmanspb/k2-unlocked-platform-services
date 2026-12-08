@@ -49,12 +49,16 @@ func ensureDirectory(root *os.Root, directory directory, uid, gid int) error {
 	if err != nil {
 		return err
 	}
+	return repairDirectoryMetadata(root, directory, uid, gid)
+}
+
+func repairDirectoryMetadata(root *os.Root, directory directory, uid, gid int) error {
 	handle, err := root.OpenFile(directory.name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
 	if err != nil {
 		return err
 	}
 	defer handle.Close()
-	info, err = handle.Stat()
+	info, err := handle.Stat()
 	if err != nil {
 		return err
 	}

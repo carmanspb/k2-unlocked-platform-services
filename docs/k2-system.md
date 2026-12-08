@@ -30,7 +30,11 @@ parameters. The server sends one line with `result` or
 Requests are capped at 16 KiB and responses at 64 KiB. The daemon accepts
 up to eight simultaneous connections with bounded read, operation, and
 write times. State changes and Wi-Fi scans share a lock. A concurrent operation that
-needs the lock can receive `busy`. It writes no request logs. Boot errors go to OpenRC.
+needs the lock can receive `busy`. OpenRC sends startup and operation failures to
+syslog under the `k2-system` tag. Diagnostics record registered method names,
+error codes, and safe failure categories. Wi-Fi connection errors also record
+the failing stage, such as saved profile validation. Credentials, request
+parameters, backend response contents, and raw backend errors are not logged.
 
 | Method | Parameters | Result or effect | Source and lifetime |
 | --- | --- | --- | --- |
