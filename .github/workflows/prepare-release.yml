@@ -48,7 +48,7 @@ jobs:
           persist-credentials: false
       - name: Resolve verified release source
         id: identity
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-source@b32461e1b69ba7094df2ff3e8c73ece3e04d1cbc
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-source@9bbcabefea9326fc4c770c78fafc8f6c6449937e
         with:
           channel: ${{ inputs.channel }}
       - name: Verify source branch and commit
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: e6910ca544f002a0e063e83c5af481ff31491b07
+          ref: 9bbcabefea9326fc4c770c78fafc8f6c6449937e
           path: .source-tools
           persist-credentials: false
       - name: Collect verified same-channel service history and payloads
@@ -99,7 +99,7 @@ jobs:
           if-no-files-found: error
       - name: Calculate aggregate semantic version
         id: version
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@b32461e1b69ba7094df2ff3e8c73ece3e04d1cbc
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@5ffedccbe11d6d6bcc177b798470d4ae86b24701
         with:
           change-path: services internal openrc go.mod go.sum .github/scripts/package-services.py :(exclude)**/*_test.go :(exclude)**/*.md
       - name: Select aggregate release channel
@@ -176,17 +176,24 @@ jobs:
           python3 .github/scripts/package-services.py . --prepare --tag "$RELEASE_TAG" \
             --repo "$GITHUB_REPOSITORY" --metadata release-metadata.json \
             --service-versions .release-plan/service-versions.json --baseline .service-baseline
+      - name: Read the exact metadata release baseline
+        id: notes-baseline
+        run: |
+          python3 - <<'PYCODE'
+          import json, os
+          starting = json.load(open('release-metadata.json'))['starting_tag']
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'starting-tag={starting}\n')
+          PYCODE
       - name: Generate shared categorized release notes
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-notes@296bc030e19919113b84bcf3ad1d2a4da8de47fd
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.select.outputs.tag }}
-          SOURCE_SHA: ${{ needs.select.outputs.source-sha }}
-          HIGHLIGHTS: ${{ inputs.highlights }}
-        run: |
-          starting=$(python3 -c 'import json; print(json.load(open("release-metadata.json"))["starting_tag"])')
-          python3 .release-tools/.github/actions/release-notes/render.py \
-            --repository "$GITHUB_REPOSITORY" --source "$SOURCE_SHA" --version "$RELEASE_TAG" \
-            --starting-tag "$starting" --highlights "$HIGHLIGHTS" > release-notes.md
+        with:
+          source-sha: ${{ needs.select.outputs.source-sha }}
+          version: ${{ needs.select.outputs.tag }}
+          starting-tag: ${{ steps.notes-baseline.outputs.starting-tag }}
+          highlights: ${{ inputs.highlights }}
       - name: Verify host behavior
         run: |
           python3 -B -m unittest discover -s tests
