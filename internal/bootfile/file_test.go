@@ -35,3 +35,20 @@ func TestPublishWithoutReplacingAndRejectSymlinks(t *testing.T) {
 		t.Fatal("size limit was not enforced")
 	}
 }
+
+func TestReadClassifiesPrivatePermissionFailure(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := root.WriteFile("profile", []byte("synthetic"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Chmod("profile", 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(root, "profile", 64, true); !errors.Is(err, ErrPrivateFile) {
+		t.Fatalf("expected private file error, got %v", err)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -76,7 +77,7 @@ func (p *platform) register(methods map[string]method) {
 	methods["hardware.set"] = p.changeMethod(params(p.hardwareSet))
 	methods["wifi.status"] = noParams(p.wifiStatus)
 	methods["wifi.scan"] = p.changeMethod(noParams(p.wifiScan))
-	methods["wifi.connect"] = p.changeMethod(params(p.wifiConnect))
+	methods["wifi.connect"] = wifiConnectMessages(p.changeMethod(params(p.wifiConnect)))
 	methods["ethernet.status"] = noParams(func(_ context.Context) (any, error) { return networkStatus(p.ethernet) })
 	methods["internet.check"] = noParams(p.internetCheck)
 	methods["web.get"] = noParams(p.webGet)
@@ -94,16 +95,55 @@ type operationError struct{ code, message string }
 
 func (e operationError) Error() string { return e.message }
 
+// operationFailure carries a fixed, developer-defined stage without exposing
+// request data or raw backend error text in logs or the API response.
+type operationFailure struct {
+	stage string
+	cause error
+}
+
+func (e operationFailure) Error() string { return e.stage }
+func (e operationFailure) Unwrap() error { return e.cause }
+
+func diagnosticCategory(err error) string {
+	var opErr operationError
+	switch {
+	case errors.Is(err, bootfile.ErrPrivateFile):
+		return "private file ownership or permissions rejected"
+	case errors.Is(err, os.ErrPermission):
+		return "permission denied"
+	case errors.Is(err, os.ErrNotExist):
+		return "required resource missing"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "operation timed out"
+	case errors.Is(err, context.Canceled):
+		return "operation canceled"
+	case errors.As(err, &opErr):
+		return opErr.code
+	}
+	var networkError net.Error
+	if errors.As(err, &networkError) && networkError.Timeout() {
+		return "network operation timed out"
+	}
+	return "backend operation failed"
+}
+
 func apiResult(value any, err error) (any, *control.APIError) {
 	if err == nil {
 		return value, nil
+	}
+	var failure operationFailure
+	if errors.As(err, &failure) {
+		log.Printf("Operation failed at %s: %s", failure.stage, diagnosticCategory(err))
+	} else {
+		log.Printf("Operation failed: %s", diagnosticCategory(err))
 	}
 	var opErr operationError
 	if errors.As(err, &opErr) {
 		return nil, apiError(opErr.code, opErr.message)
 	}
-	// Keep backend errors, credential-bearing paths and subprocess output off
-	// the wire. OpenRC owns operational logging.
+	// Keep raw backend errors, credential-bearing paths and subprocess output
+	// out of both the response and diagnostic log.
 	return nil, apiError("operation_failed", "the local operation failed")
 }
 
@@ -136,6 +176,27 @@ func (p *platform) changeMethod(run method) method {
 		}
 		defer p.change.Unlock()
 		return run(ctx, data)
+	}
+}
+
+// Keep shared API errors stable while giving Wi-Fi callers actionable text.
+func wifiConnectMessages(run method) method {
+	return func(ctx context.Context, data json.RawMessage) (any, *control.APIError) {
+		value, err := run(ctx, data)
+		if err == nil {
+			return value, nil
+		}
+		switch err.Code {
+		case "busy":
+			return nil, apiError(err.Code, "Another change is in progress. Try again in a few seconds.")
+		case "invalid_params":
+			if err.Message == "request parameters are missing or invalid" {
+				return nil, apiError(err.Code, "Could not start the connection. Try again.")
+			}
+		case "operation_failed":
+			return nil, apiError(err.Code, "Connection failed. Try again.")
+		}
+		return nil, err
 	}
 }
 

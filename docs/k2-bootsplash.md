@@ -2,7 +2,11 @@
 
 Plays the bundled 800 × 480 startup GIF on the Linux framebuffer while
 OpenRC starts the rest of the image. The job exits after handing over the
-display or drawing its final status.
+display or drawing its final status. OpenRC starts the renderer in the
+background so other jobs can continue. After successful handoff or the final
+ready screen, the renderer marks its OpenRC service stopped before exiting.
+An unsuccessful render still exits with an error and remains a failure for
+OpenRC to report.
 
 ## Lifecycle and handoff
 
