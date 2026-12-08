@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -202,6 +200,7 @@ func installSetting(root *os.Root, name string, content []byte, owner *syscall.S
 func run() error {
 	socket := flag.String("socket", control.Socket, "system API socket")
 	defaultPath := flag.String("defaults", "/etc/k2-unlocked/defaults", "bundled defaults directory")
+	scope := flag.String("scope", "", "apply only this package settings scope")
 	mount := flag.String("mount", udisk.Mount, "UDISK mount")
 	device := flag.String("device", udisk.Device, "expected UDISK block device")
 	flag.Parse()
@@ -215,18 +214,23 @@ func run() error {
 		return err
 	}
 	defer defaults.Close()
-	data, err := readRegular(defaults, "settings.json", 64<<10)
+	manifests, err := loadScopes(defaults, *scope)
 	if err != nil {
 		return err
 	}
 	var entries []setting
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&entries); err != nil {
-		return err
-	}
-	if decoder.Decode(new(any)) != io.EOF {
-		return errors.New("unexpected content after settings manifest")
+	if len(manifests) == 0 {
+		entries, err = readEntries(defaults, "settings.json")
+		if err != nil {
+			return err
+		}
+	} else if *scope == "" {
+		// Older packages may not own a manifest yet. Keep their legacy mappings.
+		legacy, err := readEntries(defaults, "settings.json")
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		entries = remainingLegacy(legacy, manifests)
 	}
 	storage, err := udisk.Open(*mount, *device)
 	if err != nil {
@@ -238,8 +242,20 @@ func run() error {
 		return err
 	}
 	defer target.Close()
-	if err := provisionVersioned(defaults, target, storage, model, entries); err != nil {
-		return err
+	if len(manifests) == 0 {
+		if err := provisionVersioned(defaults, target, storage, model, entries); err != nil {
+			return err
+		}
+	} else {
+		if len(entries) > 0 {
+			if err := provisionVersioned(defaults, target, storage, model, entries); err != nil {
+				return err
+			}
+		}
+		if err := provisionScoped(defaults, target, storage, model, *scope, manifests); err != nil {
+			return err
+		}
+		entries = append(entries, manifests["printer"]...)
 	}
 	for _, entry := range entries {
 		if entry.Target == "klipper/cfs.cfg" {

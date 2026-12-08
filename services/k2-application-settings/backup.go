@@ -153,6 +153,10 @@ func verifyBackup(root *os.Root, name string, expected map[string]archiveEntry) 
 }
 
 func backupPrinterConfigs(target, backups *os.Root, previous string, now time.Time) error {
+	return backupConfigTree(target, backups, previous, "printer", now)
+}
+
+func backupConfigTree(target, backups *os.Root, previous, prefix string, now time.Time) error {
 	info, err := backups.Stat(".")
 	if err != nil {
 		return err
@@ -170,7 +174,7 @@ func backupPrinterConfigs(target, backups *os.Root, previous string, now time.Ti
 	compressed := gzip.NewWriter(file)
 	writer := tar.NewWriter(compressed)
 	contents := make(map[string]archiveEntry)
-	files, treeErr := archiveTree(target, "printer", writer, contents)
+	files, treeErr := archiveTree(target, prefix, writer, contents)
 	if err := errors.Join(treeErr, writer.Close(), compressed.Close(), file.Sync(), file.Close()); err != nil {
 		return err
 	}

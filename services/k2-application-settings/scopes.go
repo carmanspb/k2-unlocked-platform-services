@@ -1,0 +1,294 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/carmanspb/k2-unlocked-platform-services/internal/bootfile"
+)
+
+var scopes = []string{"printer", "moonraker", "camera", "touchscreen", "creality-bridge"}
+
+func scopePrefix(scope string) string {
+	if scope == "printer" {
+		return "klipper/"
+	}
+	return scope + "/"
+}
+
+func readEntries(defaults *os.Root, name string) ([]setting, error) {
+	data, err := readRegular(defaults, name, 64<<10)
+	if err != nil {
+		return nil, err
+	}
+	var entries []setting
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&entries); err != nil {
+		return nil, err
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return nil, errors.New("unexpected content after settings manifest")
+	}
+	return entries, nil
+}
+
+func loadScopes(defaults *os.Root, selected string) (map[string][]setting, error) {
+	result := map[string][]setting{}
+	known := false
+	for _, scope := range scopes {
+		if selected != "" && selected != scope {
+			continue
+		}
+		known = true
+		entries, err := readEntries(defaults, "manifests/"+scope+".json")
+		if errors.Is(err, fs.ErrNotExist) && selected == "" {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read %s settings manifest: %w", scope, err)
+		}
+		prefix := scopePrefix(scope)
+		for _, entry := range entries {
+			if !strings.HasPrefix(entry.Source, prefix) || !strings.HasPrefix(entry.Target, prefix) {
+				return nil, fmt.Errorf("settings mapping is outside %s scope", scope)
+			}
+		}
+		result[scope] = entries
+	}
+	if !known {
+		return nil, fmt.Errorf("unknown settings scope %q", selected)
+	}
+	return result, nil
+}
+
+// A package-owned manifest supersedes only the legacy mappings for that scope.
+func remainingLegacy(entries []setting, manifests map[string][]setting) []setting {
+	var result []setting
+	for _, entry := range entries {
+		replaced := false
+		for scope := range manifests {
+			if strings.HasPrefix(entry.Target, scopePrefix(scope)) {
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			result = append(result, entry)
+		}
+	}
+	return result
+}
+
+func openScopedState(storage *os.Root) (*os.Root, error) {
+	parent, err := bootfile.OpenDir(storage, ".k2-unlocked/system/platform/private")
+	if err != nil {
+		return nil, err
+	}
+	defer parent.Close()
+	return privateStateDirectory(parent, "application-settings")
+}
+
+func readScopeState(state *os.Root, name string) (map[string]string, error) {
+	info, err := state.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	stat := info.Sys().(*syscall.Stat_t)
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || stat.Nlink != 1 ||
+		int(stat.Uid) != os.Geteuid() {
+		return nil, errors.New("unsafe scoped settings state file")
+	}
+	data, err := bootfile.Read(state, name, 64<<10, false)
+	if err != nil {
+		return nil, err
+	}
+	var result map[string]string
+	if err := json.Unmarshal(data, &result); err != nil {
+		return nil, err
+	}
+	for target, digest := range result {
+		decoded, err := hex.DecodeString(digest)
+		if !validPath(target) || err != nil || len(decoded) != sha256.Size {
+			return nil, errors.New("invalid scoped settings state")
+		}
+	}
+	return result, nil
+}
+
+func settingsDigest(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+type settingChange struct {
+	entry plannedSetting
+	old   []byte
+}
+
+func changesForScope(target *os.Root, plan []plannedSetting, previous map[string]string, explicit bool) ([]settingChange, map[string]string, error) {
+	var changes []settingChange
+	next := map[string]string{}
+	for _, entry := range plan {
+		digest := settingsDigest(entry.content)
+		next[entry.name] = digest
+		// This template is an installation-owned override, not a replaceable default.
+		preserved := entry.name == "klipper/printer-overrides.cfg"
+		changed := previous != nil && previous[entry.name] != "" && previous[entry.name] != digest
+		if entry.existing != nil && (preserved || (!changed && !(explicit && previous[entry.name] == ""))) {
+			continue
+		}
+		change := settingChange{entry: entry}
+		if entry.existing != nil {
+			old, err := bootfile.Read(target, entry.name, maxDefault, false)
+			info, statErr := target.Lstat(entry.name)
+			if err != nil || statErr != nil || !sameSetting(entry.existing, info) {
+				return nil, nil, fmt.Errorf("active settings changed before update: %s", entry.name)
+			}
+			change.old = old
+			if bytes.Equal(old, entry.content) {
+				continue
+			}
+		}
+		changes = append(changes, change)
+	}
+	return changes, next, nil
+}
+
+func rollbackSettings(target *os.Root, changes []settingChange) error {
+	var result error
+	for i := len(changes) - 1; i >= 0; i-- {
+		change := changes[i]
+		data, err := bootfile.Read(target, change.entry.name, maxDefault, false)
+		if errors.Is(err, fs.ErrNotExist) && change.entry.existing == nil {
+			continue
+		}
+		if err != nil || !bytes.Equal(data, change.entry.content) {
+			// A failed attempt may have left the old file intact. Never overwrite an unrelated edit.
+			if err == nil && change.entry.existing != nil && bytes.Equal(data, change.old) {
+				continue
+			}
+			result = errors.Join(result, fmt.Errorf("cannot safely roll back %s", change.entry.name))
+			continue
+		}
+		if change.entry.existing == nil {
+			result = errors.Join(result, target.Remove(change.entry.name))
+			continue
+		}
+		current, err := target.Lstat(change.entry.name)
+		if err == nil {
+			err = installSetting(target, change.entry.name, change.old, nil, current, true)
+		}
+		result = errors.Join(result, err)
+	}
+	return result
+}
+
+func applyScope(target, state *os.Root, stateName string, changes []settingChange, next map[string]string) error {
+	oldState, err := bootfile.Read(state, stateName, 64<<10, false)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for i, change := range changes {
+		entry := change.entry
+		if err := installSetting(target, entry.name, entry.content, nil, entry.existing, true); err != nil {
+			return errors.Join(err, rollbackSettings(target, changes[:i+1]))
+		}
+	}
+	data, err := json.Marshal(next)
+	if err == nil {
+		err = bootfile.Publish(state, stateName, append(data, '\n'), 0600, true)
+	}
+	if err != nil {
+		// Publication can fail after the atomic rename (for example during directory sync).
+		// Restore the previous state if the new bytes became visible before rolling back files.
+		current, readErr := bootfile.Read(state, stateName, 64<<10, false)
+		var restoreErr error
+		if readErr == nil && bytes.Equal(current, append(data, '\n')) {
+			if oldState == nil {
+				restoreErr = state.Remove(stateName)
+			} else {
+				restoreErr = bootfile.Publish(state, stateName, oldState, 0600, true)
+			}
+		}
+		return errors.Join(err, restoreErr, rollbackSettings(target, changes))
+	}
+	return nil
+}
+
+func updateScope(defaults, target, storage, state *os.Root, model, scope string, entries []setting, explicit bool) error {
+	lock, err := state.OpenFile(".lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	name := scope + ".json"
+	previous, err := readScopeState(state, name)
+	if err != nil {
+		return err
+	}
+	plan, err := planSettings(defaults, target, model, entries)
+	if err != nil {
+		return err
+	}
+	changes, next, err := changesForScope(target, plan, previous, explicit)
+	if err != nil {
+		return err
+	}
+	for _, change := range changes {
+		if change.entry.existing != nil {
+			backups, err := bootfile.OpenDir(storage, backupDir)
+			if err != nil {
+				return err
+			}
+			defer backups.Close()
+			child := strings.TrimSuffix(scopePrefix(scope), "/")
+			tree, err := bootfile.OpenDir(target, child)
+			if err != nil {
+				return err
+			}
+			defer tree.Close()
+			if err := backupConfigTree(tree, backups, scope, "printer/"+child, time.Now()); err != nil {
+				return fmt.Errorf("back up settings before %s update: %w", scope, err)
+			}
+			break
+		}
+	}
+	if len(changes) == 0 && maps.Equal(previous, next) {
+		return nil
+	}
+	return applyScope(target, state, name, changes, next)
+}
+
+func provisionScoped(defaults, target, storage *os.Root, model, selected string, manifests map[string][]setting) error {
+	state, err := openScopedState(storage)
+	if err != nil {
+		return err
+	}
+	defer state.Close()
+	for _, scope := range scopes {
+		if entries, ok := manifests[scope]; ok {
+			if err := updateScope(defaults, target, storage, state, model, scope, entries, selected != ""); err != nil {
+				return fmt.Errorf("apply %s settings: %w", scope, err)
+			}
+		}
+	}
+	return nil
+}
