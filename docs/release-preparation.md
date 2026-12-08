@@ -35,6 +35,25 @@ archive is stored. It can differ from the service version.
 Existing metadata without `service_versions` continues to use the aggregate
 release version for changed services.
 
+## Calculate independent versions
+
+Run **Calculate service versions** from the source branch, or call
+`service-versions.yml` from release preparation. The workflow reads each
+service's shipped inputs, including the Go packages it imports, and calls the
+shared semantic version calculator with that service's namespace.
+
+During migration, supply **initial-versions** as a JSON object containing the
+owner-selected versions, for example `{"k2-network":"1.2.0"}`. Every service
+without an existing stable namespaced tag needs an initial version. The
+workflow creates no tags. After a stable release, its namespaced tags
+(`v1.2.0-k2-network`, for example) provide the next calculation's baseline.
+
+Download the `service-versions` workflow artifact. Pass its
+`service-versions.json` to `package-services.py --prepare --service-versions`.
+The accompanying `service-version-plan.json` records each service, calculated
+version, proposed stable tag, and source commit for central release review.
+Alpha and beta suffix allocation belongs to the release coordinator.
+
 Regular CI packages `k2-dev-wifi` for Developer Boot. Release metadata and
 release archives omit this development-only service.
 

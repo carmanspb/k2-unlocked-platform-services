@@ -1,0 +1,67 @@
+"""Verify explicit service baselines and per-service build path selection."""
+
+import json
+from pathlib import Path
+import runpy
+import unittest
+from unittest.mock import patch
+
+SCRIPT = Path(__file__).resolve().parents[1] / '.github/scripts/service-version-inputs.py'
+MODULE = runpy.run_path(str(SCRIPT))
+MATRIX = MODULE['matrix']
+GLOBALS = MATRIX.__globals__
+
+
+class ServiceVersionInputTests(unittest.TestCase):
+    def setUp(self):
+        self.packager = {
+            'SERVICES': {'k2-network': {}, 'k2-system': {}, 'k2-dev-wifi': {}},
+            'service_files': lambda service: {},
+            'input_paths': lambda service, files: {Path('services') / service / 'main.go'},
+        }
+
+    def test_initial_versions_require_explicit_owner_values(self):
+        with patch.dict(GLOBALS, PACKAGER=self.packager), \
+                patch('subprocess.check_output', return_value=''):
+            with self.assertRaisesRegex(ValueError, 'initial version'):
+                MATRIX({})
+            result = MATRIX({'k2-network': '1.2.0', 'k2-system': '1.0.3'})
+        self.assertEqual(result['include'][0]['service'], 'k2-network')
+        self.assertEqual(result['include'][0]['initial_version'], '1.2.0')
+        self.assertEqual(set(result['include'][0]['paths'].split()),
+                         {'services/k2-network', 'openrc/k2-network',
+                          ':(exclude)**/*_test.go', ':(exclude)**/*.md'})
+        self.assertEqual(len(result['include']), 2)
+
+    def test_existing_namespace_tags_select_calculator(self):
+        with patch.dict(GLOBALS, PACKAGER=self.packager), \
+                patch('subprocess.check_output', return_value='v1.2.0-k2-network\nv1.0.3-k2-system\n'):
+            result = MATRIX({})
+            self.assertTrue(all(row['initial_version'] == '' for row in result['include']))
+            with self.assertRaisesRegex(ValueError, 'already has a stable baseline'):
+                MATRIX({'k2-network': '2.0.0'})
+
+    def test_aggregate_and_candidate_tags_do_not_seed_service_versions(self):
+        with patch.dict(GLOBALS, PACKAGER=self.packager), \
+                patch('subprocess.check_output', return_value='v1.2.0\nv1.2.0-alpha.1-k2-network\n'):
+            with self.assertRaisesRegex(ValueError, 'initial version'):
+                MATRIX({})
+
+    def test_invalid_initial_map_fails(self):
+        with patch.dict(GLOBALS, PACKAGER=self.packager), \
+                patch('subprocess.check_output', return_value=''):
+            for value in ([], {'unknown': '1.0.0'}, {'k2-network': 12},
+                          {'k2-network': 'v1.0.0'}, {'k2-network': '1.0.0-alpha.1'}):
+                with self.subTest(value=json.dumps(value)), self.assertRaises(ValueError):
+                    MATRIX(value)
+
+    def test_paths_cover_removed_service_and_shared_package_files(self):
+        self.packager['input_paths'] = lambda service, files: {
+            Path('services') / service / 'main.go', Path('internal/command/run.go')}
+        with patch.dict(GLOBALS, PACKAGER=self.packager), \
+                patch('subprocess.check_output', return_value='v1.2.0-k2-network\nv1.0.3-k2-system\n'):
+            records = MATRIX({})['include']
+        paths = set(records[0]['paths'].split())
+        self.assertIn('internal/command', paths)
+        self.assertIn('openrc/k2-network', paths)
+        self.assertIn('services/k2-network', paths)
