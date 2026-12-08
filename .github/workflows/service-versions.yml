@@ -1,4 +1,4 @@
-name: Calculate service versions
+name: Internal - Calculate service versions
 on:
   workflow_call:
     inputs:

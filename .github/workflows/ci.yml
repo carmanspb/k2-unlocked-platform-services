@@ -1,4 +1,4 @@
-name: Platform services
+name: CI - Test services
 
 on:
   workflow_call:
@@ -39,6 +39,8 @@ jobs:
         with:
           force: ${{ inputs.force-rebuild || inputs.release-tag != '' }}
           ignored-paths: |
+            .github/workflows/ci.yml
+            .github/workflows/release-branch-checks.yml
             .github/workflows/service-versions.yml
             .github/workflows/prepare-release.yml
             .github/workflows/prepare-release-metadata.yml
@@ -56,7 +58,7 @@ jobs:
           cache-dependency-path: go.mod
       - name: Restore verified service payloads
         if: steps.changes.outputs.build == 'true' && !inputs.force-rebuild
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .service-cache
           key: service-payloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', '.github/scripts/package-services.py') }}-${{ github.sha }}

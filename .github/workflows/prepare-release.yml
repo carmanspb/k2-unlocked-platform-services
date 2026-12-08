@@ -1,4 +1,4 @@
-name: Prepare Platform Services release assets
+name: 01 Prepare release assets
 run-name: Prepare Platform Services ${{ inputs.channel }}
 on:
   workflow_dispatch:
@@ -28,7 +28,7 @@ permissions:
   contents: read
   pull-requests: read
 concurrency:
-  group: prepare-platform-services-${{ inputs.channel }}
+  group: prepare-platform-services
   cancel-in-progress: false
 jobs:
   select:
@@ -126,6 +126,8 @@ jobs:
     name: Collect metadata and prepare verified service assets
     needs: [select, versions]
     runs-on: ubuntu-latest
+    outputs:
+      artifact-digest: ${{ steps.upload.outputs.artifact-digest }}
     permissions:
       contents: read
       pull-requests: read
@@ -155,7 +157,7 @@ jobs:
           cache-dependency-path: go.mod
       - name: Restore verified service payloads
         if: '!inputs.force-rebuild'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .service-cache
           key: service-payloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', '.github/scripts/package-services.py') }}-${{ needs.select.outputs.source-sha }}
@@ -248,3 +250,79 @@ jobs:
           ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
         run: |
           printf 'Service assets artifact `%s`, SHA-256 `%s`\n' "$ARTIFACT_ID" "$ARTIFACT_DIGEST" >> "$GITHUB_STEP_SUMMARY"
+
+  draft:
+    name: Preserve prepared assets in a draft release
+    needs: [select, build]
+    if: needs.select.outputs.release-required == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: service-release-assets
+          path: release-assets
+      - name: Create or complete the verified draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.select.outputs.tag }}
+          SOURCE_SHA: ${{ needs.select.outputs.source-sha }}
+          CHANNEL: ${{ inputs.channel }}
+          ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact-digest }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re, subprocess
+          from pathlib import Path
+
+          repo = os.environ['GITHUB_REPOSITORY']
+          tag = os.environ['RELEASE_TAG']
+          source = os.environ['SOURCE_SHA']
+          digest = os.environ['ARTIFACT_DIGEST']
+          prerelease = os.environ['CHANNEL'] != 'stable'
+          if not re.fullmatch(r'[0-9a-f]{64}', digest):
+              raise ValueError('Missing verified Actions artifact digest')
+          assets = Path('release-assets')
+          notes = (assets / 'release-notes.md').read_text()
+          body = notes + '\n' + f'<!-- k2-prepared-artifact sha256:{digest} -->' + '\n'
+          expected = {}
+          for asset in assets.iterdir():
+              with asset.open('rb') as stream:
+                  expected[asset.name] = 'sha256:' + hashlib.file_digest(stream, 'sha256').hexdigest()
+
+          def run(*args):
+              return subprocess.check_output(['gh', *args], text=True)
+
+          def find_release():
+              pages = json.loads(run('api', '--paginate', '--slurp', f'repos/{repo}/releases?per_page=100'))
+              matches = [item for page in pages for item in page if item['tag_name'] == tag]
+              if len(matches) > 1:
+                  raise ValueError('Multiple releases use the selected tag')
+              return matches[0] if matches else None
+
+          def validate(release):
+              if (not release['draft'] or release['prerelease'] != prerelease
+                      or release['target_commitish'] != source or release['body'] != body):
+                  raise ValueError('Existing release differs from the verified candidate')
+              remote = {asset['name']: asset.get('digest') for asset in release['assets']}
+              if any(expected.get(name) != checksum for name, checksum in remote.items()):
+                  raise ValueError('Existing release contains different or unexpected assets')
+              return remote
+
+          release = find_release()
+          if release is None:
+              Path('publication-notes.md').write_text(body)
+              flags = ['--prerelease'] if prerelease else []
+              run('release', 'create', tag, '--repo', repo, '--draft', '--target', source,
+                  '--title', tag, '--notes-file', 'publication-notes.md', *flags)
+              release = find_release()
+          remote = validate(release)
+          missing = sorted(expected.keys() - remote.keys())
+          if missing:
+              run('release', 'upload', tag, '--repo', repo, *(str(assets / name) for name in missing))
+          checked = find_release()
+          if validate(checked) != expected:
+              raise ValueError('Draft does not contain the complete verified asset set')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write(f"Draft release: [{tag}]({checked['html_url']})\n")
+          PY
