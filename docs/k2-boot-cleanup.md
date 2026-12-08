@@ -12,8 +12,9 @@ and then removes the saved intent. The persistent default slot stays selected.
 
 The service first reads the stock-compatible RTC `flag` attribute. If that
 attribute is absent on K2 Plus or K2 Pro, the service validates the board,
-RTC device, and register region and reads the RTC NVMEM bank. This fallback checks word 6
-(byte offset 24) of the 32-byte general-purpose register bank, as specified by
+RTC device, and register region, then discovers the unique NVMEM provider
+under that device. It does not assume a fixed provider index. This fallback
+checks word 6 (byte offset 24) of the 32-byte general-purpose register bank, as specified by
 `gpr_cur_pos = <6>` in the stock K2 Plus and K2 Pro device trees. The
 [official K2/K2 Pro V1.1.7.0 OTA image](https://file2-cdn.creality.com/file/d3d412e4979dfdcebe776a03cdd4e50d/CR0CN200400C10_R_202609111634_ota_img_V1.1.7.0.img) confirms the K2 Pro mapping.
 The [Allwinner RTC developer guide](https://docs.100ask.net/linux-manual/sdk-develop/bsp-driver/rtc/)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -92,6 +93,8 @@ func testReconcile(t *testing.T, slot, flag string, recovered, badIdentity, fore
 	}
 }
 
+const rtcNVMEM = rtcDevice + "/nvmem3/nvmem"
+
 func fixtureRTC(board string) map[string][]byte {
 	registers := make([]byte, 8)
 	binary.BigEndian.PutUint32(registers, 0x07090000)
@@ -132,6 +135,10 @@ func TestRTCReadMapping(t *testing.T) {
 		for _, board := range []string{"creality,k2plus", "creality,k2pro"} {
 			t.Run(test.name+"/"+board, func(t *testing.T) {
 				f := fixtureRTC(board)
+				dir := t.TempDir()
+				if err := os.Mkdir(filepath.Join(dir, "nvmem3"), 0755); err != nil {
+					t.Fatal(err)
+				}
 				if test.mutate != nil {
 					test.mutate(f)
 				}
@@ -141,6 +148,11 @@ func TestRTCReadMapping(t *testing.T) {
 						return nil, os.ErrNotExist
 					}
 					return raw, nil
+				}, func(path string) ([]os.DirEntry, error) {
+					if path != rtcDevice {
+						t.Fatalf("unexpected provider parent %q", path)
+					}
+					return os.ReadDir(dir)
 				})
 				if got != test.want || (err != nil) != test.fail {
 					t.Fatalf("flag=%q err=%v", got, err)
@@ -165,10 +177,60 @@ func TestRTCLegacyTakesPrecedence(t *testing.T) {
 					t.Fatalf("unexpected NVMEM fallback to %q", path)
 				}
 				return []byte(test.flag + "\n"), test.err
+			}, func(string) ([]os.DirEntry, error) {
+				t.Fatal("unexpected NVMEM provider discovery with legacy attribute")
+				return nil, nil
 			})
 			if got != test.flag || !errors.Is(err, test.err) {
 				t.Fatalf("flag=%q err=%v", got, err)
 			}
 		})
+	}
+}
+
+func TestDiscoverRTCNVMEM(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		dirs []string
+		link bool
+		want string
+		fail bool
+	}{
+		{name: "index zero", dirs: []string{"nvmem0"}, want: rtcDevice + "/nvmem0/nvmem"},
+		{name: "nonzero index", dirs: []string{"nvmem12", "of_node", "rtc", "nvmem-invalid"}, want: rtcDevice + "/nvmem12/nvmem"},
+		{name: "missing", dirs: []string{"of_node", "rtc"}, fail: true},
+		{name: "ambiguous", dirs: []string{"nvmem0", "nvmem1"}, fail: true},
+		{name: "symlink", dirs: []string{"other"}, link: true, fail: true},
+		{name: "directory and symlink", dirs: []string{"nvmem3", "other"}, link: true, fail: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, name := range test.dirs {
+				if err := os.Mkdir(filepath.Join(dir, name), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if test.link {
+				if err := os.Symlink("other", filepath.Join(dir, "nvmem2")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := discoverRTCNVMEM(func(path string) ([]os.DirEntry, error) {
+				if path != rtcDevice {
+					t.Fatalf("unexpected provider parent %q", path)
+				}
+				return os.ReadDir(dir)
+			})
+			if got != test.want || (err != nil) != test.fail {
+				t.Fatalf("provider=%q error=%v", got, err)
+			}
+		})
+	}
+}
+
+func TestDiscoverRTCNVMEMReadError(t *testing.T) {
+	got, err := discoverRTCNVMEM(func(string) ([]os.DirEntry, error) { return nil, os.ErrPermission })
+	if got != "" || !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("provider=%q error=%v", got, err)
 	}
 }
