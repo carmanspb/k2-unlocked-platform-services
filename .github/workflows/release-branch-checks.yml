@@ -1,0 +1,12 @@
+name: Check release branches
+
+on:
+  pull_request:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    uses: carmanspb/k2-unlocked-package-feed/.github/workflows/release-branch-checks.yml@0a1eb36897ee627e9a58e5099eea87f470fbd9c6
