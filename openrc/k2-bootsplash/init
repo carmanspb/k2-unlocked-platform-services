@@ -23,5 +23,5 @@ start_pre() {
     if [ -S /run/k2-unlocked/display.sock ]; then
         rm -f /run/k2-unlocked/display.sock
     fi
-    command_args="-mode ${splash_mode:-assembled} -socket-gid ${display_gid:-0} -jobs ${developer_jobs:-k2-network,k2-dev-wifi}"
+    command_args="-openrc-completion -mode ${splash_mode:-assembled} -socket-gid ${display_gid:-0} -jobs ${developer_jobs:-k2-network,k2-dev-wifi}"
 }

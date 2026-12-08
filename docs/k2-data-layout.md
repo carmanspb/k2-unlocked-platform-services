@@ -13,7 +13,8 @@ List every parent directory. The service orders parents before children.
 | Field | What to declare | What the service verifies |
 | --- | --- | --- |
 | `directories` | Managed directories under `.k2-unlocked`, including the root itself. Each entry takes `path` and a four-digit octal `mode`. Use optional `uid` and `gid` fields for numeric ownership and `application` to let `layout_applications` select the entry. Entries without ownership fields use the OpenRC layout defaults. | Creates missing directories and corrects mode and ownership. Setgid modes such as `2770` are supported. |
-| `shared_directories` | Paths outside `.k2-unlocked` that remain on the same mount. | Creates missing directories with mode `0755`, subject to the process umask. Leaves the permissions, ownership, and contents of existing shared directories in place. Stops if a shared path is a file or symlink. |
+| `shared_directories` | Paths outside `.k2-unlocked` that remain on the same mount. | Creates missing directories with mode `0755`, subject to the process umask. Leaves the permissions and ownership of existing shared directories in place unless explicitly listed in `shared_directory_permissions`. Never changes their contents. Stops if a shared path is a file or symlink. |
+| `shared_directory_permissions` | Optional entries with a declared shared `path`, four-digit octal `mode`, named `user`, and named `group`. | Repairs ownership and mode on the named directory only. Existing files and subdirectories retain their ownership and permissions. |
 | `links` | A managed `path` and a `target` listed in `shared_directories`. | Creates or corrects the symlink to the absolute path under the verified mount. |
 
 For example, the following layout prepares a shared G-code directory and
@@ -32,6 +33,8 @@ this minimal layout.
   ]
 }
 ```
+
+The assembled layout opts in to directory-only permission repair for the shared timelapse folder so Moonraker can write recordings.
 
 That link resolves to `/mnt/UDISK/printer_data/gcodes` on a default mount.
 For an image that runs [application settings](k2-application-settings.md),
