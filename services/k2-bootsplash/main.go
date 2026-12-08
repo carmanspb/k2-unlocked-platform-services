@@ -247,7 +247,7 @@ func show(ctx context.Context, animation *gif.GIF, paint func(*image.RGBA), read
 
 var serviceName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
-func run() error {
+func run() (result error) {
 	mode := flag.String("mode", "assembled", "assembled or developer")
 	asset := flag.String("asset", "/usr/share/k2-unlocked/boot-splash.gif", "startup animation")
 	device := flag.String("framebuffer", "/dev/fb0", "Linux framebuffer device")
@@ -256,10 +256,18 @@ func run() error {
 	socket := flag.String("socket", "/run/k2-unlocked/display.sock", "display handoff socket")
 	jobs := flag.String("jobs", "k2-network,k2-dev-wifi", "required developer preparation jobs")
 	rcState := flag.String("openrc-state", "/run/openrc", "OpenRC service state directory")
+	openrcCompletion := flag.Bool("openrc-completion", false, "record successful completion when launched by OpenRC")
 	timeout := flag.Duration("timeout", 120*time.Second, "startup deadline")
 	flag.Parse()
 	if (*mode != "developer" && *mode != "assembled") || *timeout <= 0 || *timeout > 10*time.Minute {
 		return errors.New("invalid splash mode or timeout")
+	}
+	if *openrcCompletion {
+		defer func() {
+			if result == nil {
+				result = completeOpenRC()
+			}
+		}()
 	}
 	var ready func() (bool, error)
 	if *mode == "developer" {

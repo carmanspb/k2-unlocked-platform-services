@@ -13,6 +13,9 @@ import (
 	"syscall"
 )
 
+// ErrPrivateFile identifies files that fail the private root-ownership check.
+var ErrPrivateFile = errors.New("must be private and root owned")
+
 func Read(root *os.Root, name string, max int64, private bool) ([]byte, error) {
 	file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
@@ -28,7 +31,7 @@ func Read(root *os.Root, name string, max int64, private bool) ([]byte, error) {
 	}
 	stat := info.Sys().(*syscall.Stat_t)
 	if private && (info.Mode().Perm() != 0600 || stat.Uid != 0 || stat.Nlink != 1) {
-		return nil, fmt.Errorf("%s must be private and root owned", name)
+		return nil, fmt.Errorf("%s %w", name, ErrPrivateFile)
 	}
 	data, err := io.ReadAll(io.LimitReader(file, max+1))
 	if int64(len(data)) > max {

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,11 +26,19 @@ import (
 )
 
 const (
-	config     = "/etc/k2-unlocked/fw_env.config"
-	configData = "/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n"
-	rtc        = "/sys/class/rtc/rtc0/device/flag"
-	state      = ".k2-unlocked-minimal-trial"
-	journal    = state + "/boot-intent.json"
+	config          = "/etc/k2-unlocked/fw_env.config"
+	configData      = "/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n"
+	rtcDevice       = "/sys/class/rtc/rtc0/device"
+	rtc             = rtcDevice + "/flag"
+	boardCompatible = "/proc/device-tree/compatible"
+	rtcCompatible   = rtcDevice + "/of_node/compatible"
+	rtcRegisters    = rtcDevice + "/of_node/reg"
+	// Both stock K2 Plus and K2 Pro device trees set gpr_cur_pos to 6.
+	// The sun6i RTC NVMEM exports eight 32-bit general-purpose data registers.
+	rtcBankSize   = 32
+	rtcFlagOffset = 6 * 4
+	state         = ".k2-unlocked-minimal-trial"
+	journal       = state + "/boot-intent.json"
 )
 
 var routeKeys = []string{"boot_fastboot", "k2_compat_load", "k2_compat_boot"}
@@ -214,10 +223,45 @@ func validIntent(r intent, device string) bool {
 			return false
 		}
 	}
-	return maps.Equal(r.Armed, developerRoute(r.Slot))
+	return true
 }
 
 func developerRoute(slot string) map[string]string {
+	fallback, partition := "B", "6"
+	if slot == "B" {
+		fallback, partition = "A", "7"
+	}
+	return map[string]string{
+		"boot_fastboot": "run k2_compat_load k2_compat_boot",
+		"k2_compat_load": "setenv boot_partition boot" + slot +
+			" && setenv root_partition rootfs" + slot + " && setenv mmc_root /dev/mmcblk0p" +
+			partition + " && run setargs_mmc",
+		"k2_compat_boot": "setenv bootargs ${bootargs} k2_dev_origin=" + fallback + " && run boot_normal",
+	}
+}
+
+func recognizedDeveloperRoute(r intent, original map[string]string) bool {
+	if maps.Equal(r.Armed, developerRoute(r.Slot)) || maps.Equal(r.Armed, legacyDeveloperRoute(r.Slot)) {
+		return true
+	}
+	// The short-lived direct-root form embedded the original NAND template.
+	template := original["setargs_nand"]
+	if !strings.HasPrefix(template, "setenv bootargs ") {
+		return false
+	}
+	arguments := []string{}
+	for _, word := range strings.Fields(template) {
+		if word != "rdinit=${rdinit}" {
+			arguments = append(arguments, word)
+		}
+	}
+	legacy := legacyDeveloperRoute(r.Slot)
+	legacy["k2_compat_boot"] = strings.Replace(legacy["k2_compat_boot"],
+		"setenv rdinit /init; run setargs_nand", strings.Join(arguments, " "), 1)
+	return maps.Equal(r.Armed, legacy)
+}
+
+func legacyDeveloperRoute(slot string) map[string]string {
 	fallback, partition := "B", "6"
 	if slot == "B" {
 		fallback, partition = "A", "7"
@@ -248,7 +292,8 @@ func expectedEnvironment(r intent, observed map[string]string) (map[string]strin
 	}
 	armed := maps.Clone(original)
 	maps.Copy(armed, r.Armed)
-	if digest(original) != r.Baseline || (!maps.Equal(observed, original) && !maps.Equal(observed, armed)) {
+	if !recognizedDeveloperRoute(r, original) || digest(original) != r.Baseline ||
+		(!maps.Equal(observed, original) && !maps.Equal(observed, armed)) {
 		return nil, errors.New("boot environment differs from saved intent")
 	}
 	return original, nil
@@ -292,8 +337,90 @@ func reconcile(r intent, device string, flag func() (string, error), read func()
 }
 
 func readRTC() (string, error) {
-	raw, err := os.ReadFile(rtc)
-	return strings.TrimSpace(string(raw)), err
+	return readRTCFrom(os.ReadFile, os.ReadDir)
+}
+
+func readRTCFrom(read func(string) ([]byte, error), readDir func(string) ([]os.DirEntry, error)) (string, error) {
+	raw, err := read(rtc)
+	if err == nil {
+		return strings.TrimSpace(string(raw)), nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if err := verifyRTCMapping(read); err != nil {
+		return "", err
+	}
+	path, err := discoverRTCNVMEM(readDir)
+	if err != nil {
+		return "", err
+	}
+	raw, err = read(path)
+	if err != nil {
+		return "", err
+	}
+	if len(raw) != rtcBankSize {
+		return "", errors.New("unexpected RTC NVMEM bank size")
+	}
+	// Read the verified flag word only. Other GP registers are not the
+	// one-time boot request and may hold unrelated firmware state.
+	value := binary.LittleEndian.Uint32(raw[rtcFlagOffset : rtcFlagOffset+4])
+	return fmt.Sprintf("0x%x", value), nil
+}
+
+// NVMEM provider IDs are allocated globally, not per RTC device. Discover
+// the unique provider only under the RTC parent whose mapping was verified.
+func discoverRTCNVMEM(readDir func(string) ([]os.DirEntry, error)) (string, error) {
+	entries, err := readDir(rtcDevice)
+	if err != nil {
+		return "", err
+	}
+	var provider string
+	for _, entry := range entries {
+		id, ok := strings.CutPrefix(entry.Name(), "nvmem")
+		if !ok || id == "" || strings.Trim(id, "0123456789") != "" {
+			continue
+		}
+		if !entry.IsDir() || provider != "" {
+			return "", errors.New("ambiguous or invalid RTC NVMEM provider")
+		}
+		provider = entry.Name()
+	}
+	if provider == "" {
+		return "", errors.New("RTC NVMEM provider is missing")
+	}
+	return filepath.Join(rtcDevice, provider, "nvmem"), nil
+}
+
+func compatibleWith(data []byte, value string) bool {
+	return slices.Contains(strings.Split(string(data), "\x00"), value)
+}
+
+func verifyRTCMapping(read func(string) ([]byte, error)) error {
+	board, err := read(boardCompatible)
+	if err != nil {
+		return err
+	}
+	plus := compatibleWith(board, "creality,k2plus")
+	pro := compatibleWith(board, "creality,k2pro")
+	if plus == pro || !compatibleWith(board, "allwinner,sun8i-t113s") {
+		return errors.New("RTC NVMEM boot flag mapping is not qualified for this board")
+	}
+	device, err := read(rtcCompatible)
+	if err != nil {
+		return err
+	}
+	if !compatibleWith(device, "allwinner,sun20i-d1-rtc") || !compatibleWith(device, "allwinner,sun50i-r329-rtc") {
+		return errors.New("RTC NVMEM boot flag mapping is not qualified for this RTC")
+	}
+	registers, err := read(rtcRegisters)
+	if err != nil {
+		return err
+	}
+	if len(registers) != 8 || binary.BigEndian.Uint32(registers[:4]) != 0x07090000 || binary.BigEndian.Uint32(registers[4:]) < 0x120 {
+		return errors.New("RTC NVMEM boot flag mapping is not qualified for this register region")
+	}
+	return nil
 }
 
 func bootTool(tool string, args ...string) ([]byte, error) {
