@@ -1,6 +1,7 @@
 """Verify independent service version selection."""
 
 import importlib.util
+import json
 from pathlib import Path
 import tarfile
 import tempfile
@@ -14,6 +15,38 @@ SPEC.loader.exec_module(PACKAGER)
 
 
 class ServiceVersionTests(unittest.TestCase):
+    def test_release_includes_unchanged_service_archive_and_identity(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            original = root / "original.tar.gz"
+            original.write_bytes(b"verified service archive")
+            prior = {"k2-network": {
+                "version": "0.1.0", "release_tag": "v0.1.0",
+                "asset": "k2-network-v0.1.0-linux-armv7.tar.gz",
+                "input_sha256": "unchanged", "source_commit": "a" * 40,
+                "sha256": PACKAGER.checksum(original),
+            }}
+            metadata = root / "metadata.json"
+            metadata.write_text(json.dumps({"starting_tag": "v0.1.0"}))
+
+            def download(repo, tag, asset, destination):
+                self.assertEqual(tag, "v0.1.0")
+                (destination / asset).write_bytes(original.read_bytes())
+
+            output = root / "release"
+            with patch.object(PACKAGER, "previous_manifest", return_value=prior), \
+                    patch.object(PACKAGER, "reviewed_metadata", return_value=({}, prior)), \
+                    patch.object(PACKAGER, "download", side_effect=download), \
+                    patch.object(PACKAGER, "add_to_combined"), \
+                    patch.object(PACKAGER, "run", return_value="b" * 40), \
+                    patch.object(PACKAGER, "archive", side_effect=lambda _, path: path.write_bytes(b"bundle")), \
+                    patch.object(PACKAGER, "build") as build:
+                PACKAGER.package(output, "v0.2.0", "owner/repo", metadata)
+            build.assert_not_called()
+            self.assertEqual((output / prior["k2-network"]["asset"]).read_bytes(), original.read_bytes())
+            manifest = json.loads((output / "services-manifest.json").read_text())
+            self.assertEqual(manifest["services"], prior)
+
     def test_only_changed_service_receives_new_version(self):
         prior = {
             service: {
