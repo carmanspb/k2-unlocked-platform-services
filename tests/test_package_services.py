@@ -15,6 +15,36 @@ SPEC.loader.exec_module(PACKAGER)
 
 
 class ServiceVersionTests(unittest.TestCase):
+    def test_matching_payload_is_reused_and_corrupt_cache_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cache = root / "cache"
+            entry = {"input_sha256": "a" * 64}
+            first = root / "first.tar.gz"
+            second = root / "second.tar.gz"
+            with patch.object(PACKAGER, "build") as build, \
+                    patch.object(PACKAGER, "archive", side_effect=lambda _, path: path.write_bytes(b"payload")), \
+                    patch.object(PACKAGER, "run", return_value="b" * 40):
+                built = PACKAGER.build_payload("k2-network", {}, entry, first, root, cache)
+                reused = PACKAGER.build_payload("k2-network", {}, entry, second, root, cache)
+                self.assertEqual(build.call_count, 1)
+                self.assertEqual(built, reused)
+                self.assertEqual(first.read_bytes(), second.read_bytes())
+                (cache / "k2-network" / entry["input_sha256"] / "payload.tar.gz").write_bytes(b"bad")
+                with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                    PACKAGER.build_payload("k2-network", {}, entry, second, root, cache)
+
+    def test_changed_fingerprint_builds_service_again(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.object(PACKAGER, "build") as build, \
+                    patch.object(PACKAGER, "archive", side_effect=lambda _, path: path.write_bytes(b"payload")), \
+                    patch.object(PACKAGER, "run", return_value="b" * 40):
+                for digest in ("a" * 64, "c" * 64):
+                    PACKAGER.build_payload("k2-network", {}, {"input_sha256": digest},
+                                           root / f"{digest}.tar.gz", root, root / "cache")
+                self.assertEqual(build.call_count, 2)
+
     def test_release_includes_unchanged_service_archive_and_identity(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
