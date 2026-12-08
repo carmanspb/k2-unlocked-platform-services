@@ -138,7 +138,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: 7b96bb976d7ed94a1681c455edb783b50dc4fd5e
+          ref: 6493e1632a137b1b35cb248c7c654c5878b93bad
           path: .release-tools
           persist-credentials: false
       - uses: actions/download-artifact@v7
@@ -166,10 +166,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.select.outputs.tag }}
           SOURCE_SHA: ${{ needs.select.outputs.source-sha }}
+          RELEASE_REQUIRED: ${{ needs.select.outputs.release-required }}
         run: |
+          metadata_args=()
+          if [[ "$RELEASE_REQUIRED" == false ]]; then metadata_args+=(--allow-existing-version); fi
           python3 .release-tools/scripts/collect_release_requirements.py \
             --repository "$GITHUB_REPOSITORY" --commit "$SOURCE_SHA" --checkout . \
-            --release-tag "$RELEASE_TAG" --output release-metadata.json
+            --release-tag "$RELEASE_TAG" --output release-metadata.json "${metadata_args[@]}"
           python3 .github/scripts/package-services.py . --prepare --tag "$RELEASE_TAG" \
             --repo "$GITHUB_REPOSITORY" --metadata release-metadata.json \
             --service-versions .release-plan/service-versions.json --baseline .service-baseline
