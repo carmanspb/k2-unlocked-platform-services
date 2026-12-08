@@ -274,6 +274,7 @@ jobs:
           python3 - <<'PY'
           import hashlib, json, os, re, subprocess
           from pathlib import Path
+          from urllib.parse import urlencode
 
           repo = os.environ['GITHUB_REPOSITORY']
           tag = os.environ['RELEASE_TAG']
@@ -311,16 +312,17 @@ jobs:
 
           release = find_release()
           if release is None:
-              Path('publication-notes.md').write_text(body)
-              flags = ['--prerelease'] if prerelease else []
-              run('release', 'create', tag, '--repo', repo, '--draft', '--target', source,
-                  '--title', tag, '--notes-file', 'publication-notes.md', *flags)
-              release = find_release()
+              release = json.loads(run('api', '--method', 'POST', f'repos/{repo}/releases',
+                                       '-f', f'tag_name={tag}', '-f', f'target_commitish={source}',
+                                       '-f', f'name={tag}', '-f', f'body={body}', '-F', 'draft=true',
+                                       '-F', f'prerelease={str(prerelease).lower()}'))
+          release_id = release['id']
           remote = validate(release)
-          missing = sorted(expected.keys() - remote.keys())
-          if missing:
-              run('release', 'upload', tag, '--repo', repo, *(str(assets / name) for name in missing))
-          checked = find_release()
+          for name in sorted(expected.keys() - remote.keys()):
+              upload = f'https://uploads.github.com/repos/{repo}/releases/{release_id}/assets'
+              run('api', '--method', 'POST', f'{upload}?{urlencode({"name": name})}',
+                  '-H', 'Content-Type: application/octet-stream', '--input', str(assets / name))
+          checked = json.loads(run('api', f'repos/{repo}/releases/{release_id}'))
           if validate(checked) != expected:
               raise ValueError('Draft does not contain the complete verified asset set')
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
