@@ -6,6 +6,10 @@ on:
         description: Effective source commit, defaults to the workflow commit
         type: string
         default: ''
+      baseline-artifact:
+        description: Optional verified service baseline artifact in this workflow run
+        type: string
+        default: ''
       channel:
         description: alpha, beta, or stable
         type: string
@@ -21,6 +25,10 @@ on:
     inputs:
       source-sha:
         description: Effective source commit, defaults to the workflow commit
+        type: string
+        default: ''
+      baseline-artifact:
+        description: Optional verified service baseline artifact in this workflow run
         type: string
         default: ''
       channel:
@@ -49,19 +57,27 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.mod
+      - uses: actions/download-artifact@v7
+        if: inputs.baseline-artifact != ''
+        with:
+          name: ${{ inputs.baseline-artifact }}
+          path: .service-baseline
       - name: Identify service paths and initial versions
         id: services
         env:
           INITIAL_VERSIONS: ${{ inputs.initial-versions }}
+          BASELINE_ARTIFACT: ${{ inputs.baseline-artifact }}
           DEFAULT_INITIAL_VERSIONS: ${{ vars.K2_INITIAL_SERVICE_VERSIONS || '{}' }}
         run: |
-          matrix=$(python3 .github/scripts/service-version-inputs.py --initial-versions "$INITIAL_VERSIONS" --default-initial-versions "$DEFAULT_INITIAL_VERSIONS")
+          args=()
+          if [[ -n "$BASELINE_ARTIFACT" ]]; then args+=(--baseline .service-baseline); fi
+          matrix=$(python3 .github/scripts/service-version-inputs.py --initial-versions "$INITIAL_VERSIONS" --default-initial-versions "$DEFAULT_INITIAL_VERSIONS" "${args[@]}")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
   calculate:
     name: Calculate ${{ matrix.service }} version
     needs: inputs
     permissions:
-      contents: write
+      contents: read
     runs-on: ubuntu-latest
     strategy:
       matrix: ${{ fromJSON(needs.inputs.outputs.matrix) }}
@@ -73,31 +89,51 @@ jobs:
           persist-credentials: false
       - name: Calculate semantic version
         id: version
-        if: matrix.initial_version == ''
+        if: matrix.initial_version == '' && matrix.reuse_version == ''
         uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@b32461e1b69ba7094df2ff3e8c73ece3e04d1cbc
         with:
           change-path: ${{ matrix.paths }}
           namespace: ${{ matrix.service }}
-      - name: Select service release channel
-        id: channel
-        if: matrix.initial_version != '' || (steps.version.outputs.changed == 'true' && steps.version.outputs.is-tagged != 'true')
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-channel@81d1114636d34815ac4df31d9a704f96a06ed2d1
+      - uses: actions/checkout@v5
+        if: matrix.reuse_version == ''
         with:
-          base-version: ${{ steps.version.outputs.version }}
-          previous-version: ${{ steps.version.outputs.previous-version }}
-          initial-version: ${{ matrix.initial_version }}
-          channel: ${{ inputs.channel }}
-          namespace: ${{ matrix.service }}
+          repository: carmanspb/k2-unlocked-package-feed
+          ref: 81d1114636d34815ac4df31d9a704f96a06ed2d1
+          path: .channel-tools
+          persist-credentials: false
+      - name: Select service release channel from verified release history
+        id: channel
+        if: matrix.reuse_version == '' && (matrix.initial_version != '' || (steps.version.outputs.changed == 'true' && steps.version.outputs.is-tagged != 'true'))
+        env:
+          BASE_VERSION: ${{ steps.version.outputs.version }}
+          PREVIOUS_VERSION: ${{ steps.version.outputs.previous-version }}
+          INITIAL_VERSION: ${{ matrix.initial_version }}
+          RELEASE_CHANNEL: ${{ inputs.channel }}
+          SERVICE: ${{ matrix.service }}
+          HISTORY_NAMES: ${{ toJSON(matrix.history_names) }}
+        run: |
+          python3 - <<'PY'
+          import json, os, runpy, subprocess
+          select = runpy.run_path('.channel-tools/.github/actions/release-channel/select.py')['select']
+          tags = subprocess.check_output(['git', 'tag', '--list'], text=True).splitlines()
+          tags.extend(json.loads(os.environ['HISTORY_NAMES']))
+          result = select(os.environ['BASE_VERSION'], os.environ['RELEASE_CHANNEL'], tags, [],
+                          namespace=os.environ['SERVICE'], previous=os.environ['PREVIOUS_VERSION'],
+                          initial=os.environ['INITIAL_VERSION'])
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              for key, value in result.items():
+                  output.write(f'{key}={json.dumps(value) if isinstance(value, bool) else value}\n')
+          PY
       - name: Record proposed service version
         env:
           SERVICE: ${{ matrix.service }}
-          VERSION: ${{ steps.channel.outputs.version || steps.version.outputs.previous-version }}
+          VERSION: ${{ matrix.reuse_version || steps.channel.outputs.version || steps.version.outputs.previous-version }}
           CHANGE: ${{ steps.version.outputs.change }}
           INITIAL_VERSION: ${{ matrix.initial_version }}
           SOURCE_COMMIT: ${{ inputs.source-sha || github.sha }}
           BASE_VERSION: ${{ steps.channel.outputs.base-version || steps.version.outputs.previous-version }}
           VERSION_TAG: ${{ steps.channel.outputs.tag || format('v{0}-{1}', steps.version.outputs.previous-version, matrix.service) }}
-          CHANGED: ${{ matrix.initial_version != '' || (steps.version.outputs.changed == 'true' && steps.version.outputs.is-tagged != 'true') }}
+          CHANGED: ${{ matrix.reuse_version == '' && (matrix.initial_version != '' || (steps.version.outputs.changed == 'true' && steps.version.outputs.is-tagged != 'true')) }}
         run: |
           python3 - <<'PY'
           import json, os
@@ -105,11 +141,11 @@ jobs:
           service, version = os.environ['SERVICE'], os.environ['VERSION']
           Path('version.json').write_text(json.dumps({
               'service': service, 'version': version,
-              'stable_tag': f"v{os.environ['BASE_VERSION']}-{service}",
-              'tag': os.environ['VERSION_TAG'], 'source_commit': os.environ['SOURCE_COMMIT'],
+              'stable_tag': f"v{version.split('-')[0]}-{service}",
+              'tag': f'v{version}-{service}', 'source_commit': os.environ['SOURCE_COMMIT'],
               'changed': os.environ['CHANGED'] == 'true',
-              'change': os.environ['CHANGE'] or 'initial',
-              'initial': bool(os.environ['INITIAL_VERSION']),
+              'change': (os.environ['CHANGE'] or 'initial') if os.environ['CHANGED'] == 'true' else 'none',
+              'initial': bool(os.environ['INITIAL_VERSION']) and os.environ['CHANGED'] == 'true',
           }) + '\n')
           PY
       - uses: actions/upload-artifact@v6

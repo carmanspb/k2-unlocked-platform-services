@@ -18,21 +18,23 @@ def validate_versions(versions, services):
         raise ValueError("Invalid initial version")
 
 
-def matrix(initial, defaults=None):
+def matrix(initial, defaults=None, baseline=None, history=None):
     services = set(PACKAGER["SERVICES"]) - {"k2-dev-wifi"}
     defaults = {} if defaults is None else defaults
     validate_versions(initial, services)
     validate_versions(defaults, services)
+    baseline, history = baseline or {}, history or {}
     tags = subprocess.check_output(["git", "tag", "--list"], text=True).splitlines()
     records = []
     for service in sorted(services):
-        baseline = any(re.fullmatch(rf"v{VERSION}-{service}", tag) for tag in tags)
+        stable_baseline = any(re.fullmatch(rf"v{VERSION}-{service}", tag) for tag in tags)
+        prior = baseline.get(service, {})
         supplied = initial.get(service, "")
-        if baseline and supplied:
+        if stable_baseline and supplied:
             raise ValueError(f"Service already has a stable baseline: {service}")
-        if not baseline and not supplied:
-            supplied = defaults.get(service, "")
-        if not baseline and not supplied:
+        if not stable_baseline and not supplied:
+            supplied = defaults.get(service, "") or prior.get('version', '').split('-')[0]
+        if not stable_baseline and not supplied:
             raise ValueError(f"Supply the initial version for {service}")
         paths = PACKAGER["input_paths"](service, PACKAGER["service_files"](service))
         paths = {path.resolve().relative_to(Path.cwd()) for path in paths}
@@ -40,7 +42,11 @@ def matrix(initial, defaults=None):
         paths.update({Path('services') / service, Path('openrc') / service})
         paths = sorted(str(path) for path in paths)
         paths.extend([':(exclude)**/*_test.go', ':(exclude)**/*.md'])
-        records.append({"service": service, "paths": " ".join(paths), "initial_version": supplied})
+        same = bool(prior and prior['input_sha256'] == PACKAGER['fingerprint'](
+            service, PACKAGER['service_files'](service), PACKAGER['run']('go', 'version')))
+        records.append({"service": service, "paths": " ".join(paths), "initial_version": supplied,
+                        "reuse_version": prior['version'] if same else '',
+                        "history_names": [f"v{entry['version']}-{service}" for entry in history.get(service, [])]})
     return {"include": records}
 
 
@@ -48,5 +54,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--initial-versions", default="{}")
     parser.add_argument("--default-initial-versions", default="{}")
+    parser.add_argument("--baseline", type=Path)
     args = parser.parse_args()
-    print(json.dumps(matrix(json.loads(args.initial_versions), json.loads(args.default_initial_versions))))
+    baseline = json.loads((args.baseline / 'services-manifest.json').read_text())['services'] if args.baseline else {}
+    history = json.loads((args.baseline / 'history.json').read_text()) if args.baseline else {}
+    print(json.dumps(matrix(json.loads(args.initial_versions), json.loads(args.default_initial_versions), baseline, history)))

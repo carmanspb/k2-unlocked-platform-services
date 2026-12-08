@@ -225,7 +225,33 @@ def build_payload(service, files, entry, payload, work, cache):
     return record
 
 
-def package(output, tag, repo, metadata_path=None, cache=None):
+def selected_previous(repo, metadata, temp, baseline=None):
+    if baseline is None:
+        return previous_manifest(repo, metadata["starting_tag"], temp)
+    manifest = json.loads((baseline / "services-manifest.json").read_text())
+    if manifest["schema_version"] != 1 or set(manifest["services"]) - SERVICES.keys():
+        raise ValueError("Invalid local service baseline")
+    for entry in manifest["services"].values():
+        if Path(entry["asset"]).name != entry["asset"] or not re.fullmatch(r'[0-9a-f]{64}', entry["sha256"]):
+            raise ValueError("Unsafe local service baseline asset")
+    return manifest["services"]
+
+
+def reuse_payload(service, files, entry, repo, temp, output, baseline, force):
+    payload = temp / entry["asset"]
+    if force:
+        build_payload(service, files, entry, payload, temp, None)
+    elif baseline is None:
+        download(repo, entry["release_tag"], entry["asset"], temp)
+    else:
+        shutil.copyfile(baseline / entry["asset"], payload)
+    if checksum(payload) != entry["sha256"]:
+        raise ValueError(f"Unchanged payload checksum differs for {service}")
+    shutil.copyfile(payload, output / payload.name)
+    return payload
+
+
+def package(output, tag, repo, metadata_path=None, cache=None, baseline=None, force_rebuild=False):
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     manifest = {}
@@ -233,7 +259,7 @@ def package(output, tag, repo, metadata_path=None, cache=None):
         temp = Path(work)
         if tag:
             metadata = json.loads(metadata_path.read_text())
-            previous = previous_manifest(repo, metadata["starting_tag"], temp)
+            previous = selected_previous(repo, metadata, temp, baseline)
             _, proposed = reviewed_metadata(metadata_path, tag, repo, previous)
         else:
             previous = {}
@@ -245,15 +271,11 @@ def package(output, tag, repo, metadata_path=None, cache=None):
             entry = proposed[service].copy()
             prior = previous.get(service, {})
             if prior and entry == prior:
-                download(repo, entry["release_tag"], entry["asset"], temp)
-                payload = temp / entry["asset"]
-                if checksum(payload) != entry["sha256"]:
-                    raise ValueError(f"Checksum mismatch for {payload.name}")
-                shutil.copyfile(payload, output / payload.name)
+                payload = reuse_payload(service, files, entry, repo, temp, output, baseline, force_rebuild)
                 print(f"Reusing {service} from {entry['release_tag']}", flush=True)
             else:
                 payload = (output if tag else temp) / entry["asset"]
-                entry.update(build_payload(service, files, entry, payload, temp, cache))
+                entry.update(build_payload(service, files, entry, payload, temp, None if force_rebuild else cache))
             manifest[service] = entry
             add_to_combined(service, files, payload, combined)
         payload = output / "k2-platform-services-linux-armv7.tar.gz"
@@ -278,16 +300,18 @@ if __name__ == "__main__":
     parser.add_argument("--service-versions", type=Path,
                         help="JSON map of independent service versions used during preparation")
     parser.add_argument("--cache", type=Path, help="Directory for checksum-verified service payload reuse")
+    parser.add_argument("--baseline", type=Path, help="Verified local service baseline and payloads")
+    parser.add_argument("--force-rebuild", action="store_true", help="Rebuild and verify unchanged payloads too")
     args = parser.parse_args()
     if args.prepare:
         metadata = json.loads(args.metadata.read_text())
         versions = json.loads(args.service_versions.read_text()) if args.service_versions else None
         with tempfile.TemporaryDirectory() as work:
-            previous = previous_manifest(args.repo, metadata["starting_tag"], Path(work))
+            previous = selected_previous(args.repo, metadata, Path(work), args.baseline)
             metadata, proposed = reviewed_metadata(args.metadata, args.tag, args.repo,
                                                    previous, validate_source=False,
                                                    service_versions=versions)
         metadata["services"] = proposed
         args.metadata.write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n")
     else:
-        package(args.output, args.tag, args.repo, args.metadata, args.cache)
+        package(args.output, args.tag, args.repo, args.metadata, args.cache, args.baseline, args.force_rebuild)

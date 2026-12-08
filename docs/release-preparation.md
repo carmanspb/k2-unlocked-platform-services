@@ -17,6 +17,10 @@ notes, verifies service behavior, and builds or reuses payloads. Download its
 `service-release-assets` artifact to inspect the complete service manifest,
 individual archives, aggregate archive, release metadata, notes, and source
 provenance. The workflow summary records the artifact ID and SHA-256 digest.
+The `candidate-build.json` record includes `release_required`. When verified
+same-channel service fingerprints match, this flag is false and all aggregate
+and individual versions remain unchanged. Dependency metadata still reaches
+Package Feed so runtime requirement changes can produce an APK revision.
 Pass that exact artifact identity to central Package Feed preparation. The
 workflow creates no metadata PR or GitHub Release.
 
@@ -80,7 +84,12 @@ Download the `service-versions` workflow artifact. Pass its
 `service-versions.json` to `package-services.py --prepare --service-versions`.
 The accompanying `service-version-plan.json` records each service, calculated
 version, proposed stable tag, and source commit for central release review.
-Alpha and beta suffix allocation belongs to the release coordinator.
+The producer reads independently numbered alpha and beta versions from service
+entries in verified aggregate release manifests, including drafts. It preserves
+unchanged service versions and advances only affected service counters. Draft
+inspection and payload retrieval run in an isolated job with `contents: write`;
+version calculation and packaging consume its verified local artifact with read
+permissions. No per-service draft releases are created.
 
 Regular CI packages `k2-dev-wifi` for Developer Boot. Release metadata and
 release archives omit this development-only service.
@@ -94,7 +103,9 @@ cache. Each payload fingerprint includes its Go dependency sources, toolchain,
 OpenRC files, packaged assets, and packaging script. Matching payloads retain
 their original build source commit. Changed inputs rebuild only the affected
 payloads. To rebuild every payload, run **Platform services** manually and
-select **force-rebuild**. For local builds, pass `--cache CACHE_DIRECTORY` to
+select **force-rebuild**. Candidate preparation also rebuilds unchanged payloads
+when this option is selected and requires their bytes to match the original
+checksums. For local builds, pass `--cache CACHE_DIRECTORY` to
 `package-services.py` to reuse payloads, or omit it to rebuild them.
 Documentation-only changes keep the required CI job successful while skipping
 service tests, Docker validation, and packaging. Explicit release builds run

@@ -77,6 +77,52 @@ class ServiceVersionTests(unittest.TestCase):
             manifest = json.loads((output / "services-manifest.json").read_text())
             self.assertEqual(manifest["services"], prior)
 
+    def test_verified_local_candidate_payload_is_reused_without_release_access(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            baseline = root / 'baseline'
+            baseline.mkdir()
+            asset = 'k2-network-v0.1.0-alpha.2-linux-armv7.tar.gz'
+            original = baseline / asset
+            original.write_bytes(b'verified prior draft payload')
+            prior = {'k2-network': {'version': '0.1.0-alpha.2', 'release_tag': 'v0.1.0-alpha.2',
+                                    'asset': asset, 'input_sha256': 'a' * 64, 'source_commit': 'b' * 40,
+                                    'sha256': PACKAGER.checksum(original)}}
+            (baseline / 'services-manifest.json').write_text(json.dumps({'schema_version': 1, 'services': prior}))
+            metadata = root / 'metadata.json'
+            metadata.write_text(json.dumps({'starting_tag': ''}))
+            with patch.object(PACKAGER, 'reviewed_metadata', return_value=({}, prior)), \
+                    patch.object(PACKAGER, 'download') as download, patch.object(PACKAGER, 'add_to_combined'), \
+                    patch.object(PACKAGER, 'run', return_value='c' * 40), patch.object(PACKAGER, 'build') as build, \
+                    patch.object(PACKAGER, 'archive', side_effect=lambda _, path: path.write_bytes(b'bundle')):
+                PACKAGER.package(root / 'output', 'v0.1.0-alpha.2', 'owner/services', metadata, baseline=baseline)
+                download.assert_not_called()
+                build.assert_not_called()
+            self.assertEqual((root / 'output' / asset).read_bytes(), original.read_bytes())
+            manifest = json.loads((root / 'output/services-manifest.json').read_text())
+            self.assertEqual(manifest['services'], prior)
+
+    def test_forced_rebuild_of_unchanged_payload_must_reproduce_original_bytes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            output = root / 'output'
+            output.mkdir()
+            original = root / 'original'
+            original.write_bytes(b'original payload')
+            entry = {'asset': 'payload.tar.gz', 'sha256': PACKAGER.checksum(original)}
+            def build(service, files, entry, payload, work, cache):
+                self.assertIsNone(cache)
+                payload.write_bytes(b'original payload')
+            with patch.object(PACKAGER, 'build_payload', side_effect=build) as rebuild, \
+                    patch.object(PACKAGER, 'download') as download:
+                result = PACKAGER.reuse_payload('k2-network', {}, entry, 'owner/services', root, output, None, True)
+                self.assertEqual(result.read_bytes(), original.read_bytes())
+                rebuild.assert_called_once()
+                download.assert_not_called()
+            with patch.object(PACKAGER, 'build_payload', side_effect=lambda *args: args[3].write_bytes(b'changed')), \
+                    self.assertRaisesRegex(ValueError, 'Unchanged payload checksum'):
+                PACKAGER.reuse_payload('k2-network', {}, entry, 'owner/services', root, output, None, True)
+
     def test_only_changed_service_receives_new_version(self):
         prior = {
             service: {

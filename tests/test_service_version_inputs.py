@@ -57,6 +57,21 @@ class ServiceVersionInputTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'initial version'):
                 MATRIX({})
 
+    def test_verified_candidate_preserves_unchanged_versions_and_independent_counters(self):
+        self.packager.update(fingerprint=lambda *args: 'a' * 64, run=lambda *args: 'pinned compiler')
+        baseline = {service: {'version': '0.1.0-alpha.2', 'input_sha256': 'a' * 64}
+                    for service in ('k2-network', 'k2-system')}
+        history = {'k2-network': [{'version': '0.1.0-alpha.1'}, {'version': '0.1.0-alpha.2'}]}
+        with patch.dict(GLOBALS, PACKAGER=self.packager), patch('subprocess.check_output', return_value=''):
+            records = MATRIX({}, baseline=baseline, history=history)['include']
+            self.assertEqual(records[0]['reuse_version'], '0.1.0-alpha.2')
+            self.assertEqual(records[0]['initial_version'], '0.1.0')
+            self.assertEqual(records[0]['history_names'], ['v0.1.0-alpha.1-k2-network', 'v0.1.0-alpha.2-k2-network'])
+            self.packager['fingerprint'] = lambda *args: 'b' * 64
+            records = MATRIX({}, baseline=baseline, history=history)['include']
+            self.assertEqual(records[0]['reuse_version'], '')
+            self.assertEqual(records[0]['history_names'][-1], 'v0.1.0-alpha.2-k2-network')
+
     def test_invalid_initial_map_fails(self):
         with patch.dict(GLOBALS, PACKAGER=self.packager), \
                 patch('subprocess.check_output', return_value=''):
