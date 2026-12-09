@@ -279,7 +279,7 @@ func (p *platform) hardwareSet(ctx context.Context, input struct {
 	Enabled *bool
 	Confirm bool
 }) (any, error) {
-	if p.hardwareDraft != nil {
+	if p.activeHardwareDraft() != nil {
 		return nil, operationError{"busy", "finish or discard the pending hardware change first"}
 	}
 	if !input.Confirm || input.Enabled == nil {

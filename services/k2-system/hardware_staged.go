@@ -26,6 +26,13 @@ type hardwareDraft struct {
 	edited   map[string][]byte
 }
 
+func (p *platform) activeHardwareDraft() *hardwareDraft {
+	if p.hardwareDraft != nil && !time.Now().Before(p.hardwareDraft.expires) {
+		p.hardwareDraft = nil
+	}
+	return p.hardwareDraft
+}
+
 func configValue(source []byte, section, key string) (string, error) {
 	active, found, value := false, 0, ""
 	for _, line := range strings.SplitAfter(string(source), "\n") {
@@ -109,6 +116,30 @@ func configPair(source []byte, section, key string) ([]float64, error) {
 
 func isFinite(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value, 0) }
 
+func patchEnabled(raw json.RawMessage) (bool, error) {
+	var value *bool
+	if err := json.Unmarshal(raw, &value); err != nil || value == nil {
+		return false, operationError{"invalid_params", "enabled must be a boolean"}
+	}
+	return *value, nil
+}
+
+func patchNumber(raw json.RawMessage) (float64, error) {
+	var value *float64
+	if err := json.Unmarshal(raw, &value); err != nil || value == nil || !isFinite(*value) {
+		return 0, operationError{"invalid_params", "offset must be a finite number"}
+	}
+	return *value, nil
+}
+
+func patchPair(raw json.RawMessage) ([]float64, error) {
+	var value []*float64
+	if err := json.Unmarshal(raw, &value); err != nil || len(value) != 2 || value[0] == nil || value[1] == nil || !isFinite(*value[0]) || !isFinite(*value[1]) {
+		return nil, operationError{"invalid_params", "mesh bounds must contain two finite numbers"}
+	}
+	return []float64{*value[0], *value[1]}, nil
+}
+
 func cartographerValues(source []byte) (map[string]any, error) {
 	result := make(map[string]any)
 	for _, key := range []string{"x_offset", "y_offset"} {
@@ -177,11 +208,7 @@ func (p *platform) hardwarePatch(ctx context.Context, input struct {
 	if err := p.activeHardwareConfig(ctx); err != nil {
 		return nil, err
 	}
-	draft := p.hardwareDraft
-	if draft != nil && time.Now().After(draft.expires) {
-		p.hardwareDraft = nil
-		draft = nil
-	}
+	draft := p.activeHardwareDraft()
 	if draft != nil && input.Transaction != draft.token {
 		return nil, operationError{"busy", "another hardware change is pending"}
 	}
@@ -209,9 +236,9 @@ func (p *platform) hardwarePatch(ctx context.Context, input struct {
 	}
 	file, updated := overrides, []byte(nil)
 	if input.Key == "enabled" {
-		var enabled bool
-		if err := json.Unmarshal(input.Value, &enabled); err != nil {
-			return nil, operationError{"invalid_params", "enabled must be a boolean"}
+		enabled, err := patchEnabled(input.Value)
+		if err != nil {
+			return nil, err
 		}
 		if _, err := overlayState(draft.edited[overrides], input.ID); err != nil {
 			return nil, err
@@ -225,15 +252,15 @@ func (p *platform) hardwarePatch(ctx context.Context, input struct {
 		}
 		value := ""
 		if section == "cartographer" {
-			var number float64
-			if err := json.Unmarshal(input.Value, &number); err != nil || !isFinite(number) {
-				return nil, operationError{"invalid_params", "offset must be a finite number"}
+			number, err := patchNumber(input.Value)
+			if err != nil {
+				return nil, err
 			}
 			value = strconv.FormatFloat(number, 'f', -1, 64)
 		} else {
-			var pair []float64
-			if err := json.Unmarshal(input.Value, &pair); err != nil || len(pair) != 2 || !isFinite(pair[0]) || !isFinite(pair[1]) {
-				return nil, operationError{"invalid_params", "mesh bounds must contain two finite numbers"}
+			pair, err := patchPair(input.Value)
+			if err != nil {
+				return nil, err
 			}
 			value = fmt.Sprintf("%g, %g", pair[0], pair[1])
 		}
@@ -250,7 +277,7 @@ func (p *platform) hardwarePatch(ctx context.Context, input struct {
 }
 
 func (p *platform) hardwareDiscard(_ context.Context, input struct{ Transaction string }) (any, error) {
-	if p.hardwareDraft != nil && input.Transaction == p.hardwareDraft.token {
+	if p.activeHardwareDraft() != nil && input.Transaction == p.hardwareDraft.token {
 		p.hardwareDraft = nil
 		return map[string]bool{"discarded": true}, nil
 	}
@@ -258,8 +285,8 @@ func (p *platform) hardwareDiscard(_ context.Context, input struct{ Transaction 
 }
 
 func (p *platform) restartStagedHardware(ctx context.Context, transaction string) (any, error) {
-	draft := p.hardwareDraft
-	if draft == nil || transaction != draft.token || time.Now().After(draft.expires) {
+	draft := p.activeHardwareDraft()
+	if draft == nil || transaction != draft.token {
 		return nil, operationError{"invalid_params", "hardware transaction is unavailable"}
 	}
 	if err := p.activeHardwareConfig(ctx); err != nil {

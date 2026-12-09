@@ -1,12 +1,45 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestExpiredHardwareDraftReleasesService(t *testing.T) {
+	p := &platform{hardwareDraft: &hardwareDraft{token: "expired", expires: time.Now().Add(-time.Second)}}
+	if p.activeHardwareDraft() != nil || p.hardwareDraft != nil {
+		t.Fatal("expired draft was not cleared")
+	}
+}
+
+func TestHardwarePatchRejectsNullValues(t *testing.T) {
+	for _, raw := range []string{"null", "", `"true"`} {
+		if _, err := patchEnabled(json.RawMessage(raw)); err == nil {
+			t.Errorf("enabled accepted %q", raw)
+		}
+	}
+	for _, raw := range []string{"null", "", `"1"`} {
+		if _, err := patchNumber(json.RawMessage(raw)); err == nil {
+			t.Errorf("offset accepted %q", raw)
+		}
+	}
+	for _, raw := range []string{"null", "[1, null]", "[null, 2]", "[1]"} {
+		if _, err := patchPair(json.RawMessage(raw)); err == nil {
+			t.Errorf("mesh bounds accepted %q", raw)
+		}
+	}
+	if value, err := patchEnabled(json.RawMessage("false")); err != nil || value {
+		t.Fatalf("false rejected: %v", err)
+	}
+	if value, err := patchNumber(json.RawMessage("-21")); err != nil || value != -21 {
+		t.Fatalf("negative offset rejected: %v", err)
+	}
+}
 
 const sampleCartographer = `[cartographer]
 x_offset: 0

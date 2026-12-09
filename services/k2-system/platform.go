@@ -326,7 +326,7 @@ func (p *platform) serviceSet(ctx context.Context, input struct{ ID, Action, Tra
 		}
 		return p.restartStagedHardware(ctx, input.Transaction)
 	}
-	if p.hardwareDraft != nil && input.ID == "k2-klipper" {
+	if p.activeHardwareDraft() != nil && input.ID == "k2-klipper" {
 		return nil, operationError{"busy", "finish or discard the pending hardware change first"}
 	}
 	var err error
