@@ -146,8 +146,8 @@ func changesForScope(target *os.Root, plan []plannedSetting, previous map[string
 	for _, entry := range plan {
 		digest := settingsDigest(entry.content)
 		next[entry.name] = digest
-		// This template is an installation-owned override, not a replaceable default.
-		preserved := entry.name == "klipper/printer-overrides.cfg"
+		// These printer-local files contain user calibration and are not replaceable defaults.
+		preserved := entry.name == "klipper/printer-overrides.cfg" || entry.name == "klipper/cartographer.cfg"
 		changed := previous != nil && previous[entry.name] != "" && previous[entry.name] != digest
 		if entry.existing != nil && (preserved || (!changed && !(explicit && previous[entry.name] == ""))) {
 			continue
