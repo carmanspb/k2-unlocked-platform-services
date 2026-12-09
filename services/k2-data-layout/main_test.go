@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/user"
@@ -232,5 +233,41 @@ func TestSharedPermissionsRejectConflict(t *testing.T) {
 	}
 	if _, err := root.Readlink("printer_data/timelapse"); err != nil {
 		t.Fatal("shared symlink was changed", err)
+	}
+}
+
+func TestAssembledBridgeDirectoriesAreOptional(t *testing.T) {
+	data, err := os.ReadFile("layout-assembled.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var source manifest
+	if err := json.Unmarshal(data, &source); err != nil {
+		t.Fatal(err)
+	}
+	var isolated manifest
+	bridgeCount := 0
+	for _, dir := range source.Directories {
+		if dir.Path == managedRoot {
+			isolated.Directories = append(isolated.Directories, dir)
+		}
+		if dir.User == "creality-bridge" || dir.Group == "creality-bridge" {
+			bridgeCount++
+			if dir.Application != "creality-bridge" {
+				t.Fatalf("untagged Bridge directory: %s", dir.Path)
+			}
+			isolated.Directories = append(isolated.Directories, dir)
+		}
+	}
+	if bridgeCount != 2 {
+		t.Fatalf("expected both Bridge config and state directories, got %d", bridgeCount)
+	}
+	encoded, err := json.Marshal(isolated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := parseLayout(encoded, []string{})
+	if err != nil || len(plan.dirs) != 1 {
+		t.Fatalf("excluded Bridge must not resolve its account: %+v, %v", plan, err)
 	}
 }

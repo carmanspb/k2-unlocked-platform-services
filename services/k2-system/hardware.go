@@ -90,12 +90,6 @@ func overlaySource(root *os.Root, name string) ([]byte, bool, error) {
 	if _, err := bootfile.Read(root, name+".cfg", 1<<20, false); err != nil {
 		return nil, false, operationError{"not_installed", "This hardware option is not installed on the printer."}
 	}
-	if name == "micro-swiss-flowtech" {
-		data, err := bootfile.Read(root, "printer.cfg", 1<<20, false)
-		if err != nil || !bytes.HasPrefix(data, []byte("# K2 Plus F008")) {
-			return nil, false, operationError{"not_installed", "FlowTech is not available with this printer configuration."}
-		}
-	}
 	data, err := bootfile.Read(root, overrides, 1<<20, false)
 	if err != nil {
 		return nil, false, err
@@ -120,7 +114,24 @@ func (p *platform) hardwareGet(_ context.Context, input struct{ ID string }) (an
 	}
 	defer root.Close()
 	_, enabled, err := overlaySource(root, input.ID)
-	return map[string]bool{"enabled": enabled}, err
+	if err != nil {
+		return nil, err
+	}
+	result := map[string]any{"enabled": enabled}
+	if input.ID == "cartographer" {
+		config, err := bootfile.Read(root, cartographerConfig, 1<<20, false)
+		if err != nil {
+			return nil, err
+		}
+		values, err := cartographerValues(config)
+		if err != nil {
+			return nil, err
+		}
+		for key, value := range values {
+			result[key] = value
+		}
+	}
+	return result, nil
 }
 
 func (p *platform) moon(ctx context.Context, method, path string, result any) error {
@@ -230,12 +241,12 @@ func (p *platform) restartAndVerify(ctx context.Context, name string, enabled bo
 	}
 }
 
-func replaceOverride(root *os.Root, old, data []byte) error {
-	current, err := bootfile.Read(root, overrides, 1<<20, false)
+func replaceManagedConfig(root *os.Root, file string, old, data []byte) error {
+	current, err := bootfile.Read(root, file, 1<<20, false)
 	if err != nil || !bytes.Equal(current, old) {
 		return errors.New("managed config changed during the operation")
 	}
-	info, err := root.Lstat(overrides)
+	info, err := root.Lstat(file)
 	if err != nil {
 		return err
 	}
@@ -252,11 +263,15 @@ func replaceOverride(root *os.Root, old, data []byte) error {
 	if err := errors.Join(ownership, mode, write, temp.Sync(), temp.Close()); err != nil {
 		return err
 	}
-	current, err = bootfile.Read(root, overrides, 1<<20, false)
+	current, err = bootfile.Read(root, file, 1<<20, false)
 	if err != nil || !bytes.Equal(current, old) {
 		return errors.New("managed config changed during the operation")
 	}
-	return root.Rename(name, overrides)
+	return root.Rename(name, file)
+}
+
+func replaceOverride(root *os.Root, old, data []byte) error {
+	return replaceManagedConfig(root, overrides, old, data)
 }
 
 func (p *platform) hardwareSet(ctx context.Context, input struct {
@@ -264,6 +279,9 @@ func (p *platform) hardwareSet(ctx context.Context, input struct {
 	Enabled *bool
 	Confirm bool
 }) (any, error) {
+	if p.activeHardwareDraft() != nil {
+		return nil, operationError{"busy", "finish or discard the pending hardware change first"}
+	}
 	if !input.Confirm || input.Enabled == nil {
 		return nil, operationError{"confirmation_required", "Choose whether to enable this hardware option and confirm the change."}
 	}

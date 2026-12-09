@@ -36,6 +36,7 @@ type platform struct {
 	usbMountedID, usbMountedDev, usbEjectedID string
 	approvedServices                          []string
 	change                                    sync.Mutex
+	hardwareDraft                             *hardwareDraft
 }
 
 type connectionStatus struct {
@@ -77,6 +78,8 @@ func (p *platform) register(methods map[string]method) {
 	methods["usb.export"] = p.changeMethod(params(p.usbExport))
 	methods["hardware.get"] = params(p.hardwareGet)
 	methods["hardware.set"] = p.changeMethod(params(p.hardwareSet))
+	methods["hardware.patch"] = p.changeMethod(params(p.hardwarePatch))
+	methods["hardware.discard"] = p.changeMethod(params(p.hardwareDiscard))
 	methods["wifi.status"] = noParams(p.wifiStatus)
 	methods["wifi.scan"] = p.changeMethod(noParams(p.wifiScan))
 	methods["wifi.connect"] = wifiConnectMessages(p.changeMethod(params(p.wifiConnect)))
@@ -315,9 +318,18 @@ func (p *platform) serviceGet(_ context.Context, input struct{ ID string }) (any
 	return states, nil
 }
 
-func (p *platform) serviceSet(ctx context.Context, input struct{ ID, Action string }) (any, error) {
+func (p *platform) serviceSet(ctx context.Context, input struct{ ID, Action, Transaction string }) (any, error) {
 	if _, err := p.serviceGet(ctx, struct{ ID string }{input.ID}); err != nil {
 		return nil, err
+	}
+	if input.Transaction != "" {
+		if input.ID != "k2-klipper" || input.Action != "restart" {
+			return nil, operationError{"invalid_params", "hardware transaction requires a Klipper restart"}
+		}
+		return p.restartStagedHardware(ctx, input.Transaction)
+	}
+	if p.activeHardwareDraft() != nil && input.ID == "k2-klipper" {
+		return nil, operationError{"busy", "finish or discard the pending hardware change first"}
 	}
 	var err error
 	switch input.Action {

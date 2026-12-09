@@ -47,6 +47,10 @@ The model changes only the source.
 5. It verifies the archive, then atomically replaces the mapped files. The
    existing model-specific source selection still applies. Unmapped files
    remain untouched.
+   Existing `klipper/cartographer.cfg` and `klipper/printer-overrides.cfg`
+   are preserved because they contain printer-local hardware settings and
+   calibration. A missing Cartographer file is installed from the current
+   model's bundled profile.
 6. It records the applied version on rootfs after every mapped file is installed.
 7. If the mapping includes `klipper/cfs.cfg`, the service checks whether Klipper
    needs its initial CFS slot profiles.
