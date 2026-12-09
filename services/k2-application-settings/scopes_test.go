@@ -45,12 +45,15 @@ func TestScopedSettingsRestoreAndUpdateOnlyChangedDefaults(t *testing.T) {
 	expectConfig(t, f.target, "klipper/cartographer-macros.cfg", "macro v1")
 	writeConfig(t, f.target, "klipper/printer.cfg", "user printer")
 	writeConfig(t, f.target, "klipper/printer-overrides.cfg", "printer calibration")
+	writeConfig(t, f.target, "klipper/cartographer.cfg", "user coil offsets and serial")
 	writeConfig(t, f.defaults, "klipper/cartographer-macros.cfg", "macro v2")
+	writeConfig(t, f.defaults, "klipper/cartographer-K2Plus.cfg", "new plus probe")
 	writeConfig(t, f.defaults, "klipper/printer-overrides.cfg", "new template")
 	apply()
 	expectConfig(t, f.target, "klipper/printer.cfg", "user printer")
 	expectConfig(t, f.target, "klipper/cartographer-macros.cfg", "macro v2")
 	expectConfig(t, f.target, "klipper/printer-overrides.cfg", "printer calibration")
+	expectConfig(t, f.target, "klipper/cartographer.cfg", "user coil offsets and serial")
 	expectConfig(t, f.target, "moonraker/moonraker.conf", "user moonraker")
 	backupEntries, err := fs.ReadDir(f.backups.FS(), ".")
 	if err != nil || len(backupEntries) != 1 {
@@ -63,7 +66,7 @@ func TestScopedSettingsRestoreAndUpdateOnlyChangedDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	apply()
-	expectConfig(t, f.target, "klipper/cartographer.cfg", "plus probe")
+	expectConfig(t, f.target, "klipper/cartographer.cfg", "new plus probe")
 }
 
 func TestScopedUpdateRollsBackEarlierChangesWhenLaterFileFails(t *testing.T) {
