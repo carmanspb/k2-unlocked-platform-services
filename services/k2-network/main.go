@@ -88,23 +88,8 @@ func run() error {
 		}
 		defer storage.Close()
 	}
-	var src *os.Root
-	if *persistent {
-		src, err = bootfile.OpenDir(storage, ".k2-unlocked/system/platform/network")
-	} else {
-		src, err = os.OpenRoot(*profile)
-	}
-	if err != nil {
-		return err
-	}
-	defer src.Close()
-	if err := prepareInterfaces(src, dst, *persistent); err != nil {
-		return fmt.Errorf("prepare interfaces: %w", err)
-	}
-	if *wifi {
-		if err := prepareWiFi(storage, dst, *runtime); err != nil {
-			log.Printf("Wi-Fi preparation unavailable: %v", err)
-		}
+	if err := prepareConfiguredProfile(storage, dst, *profile, *runtime, *persistent, *wifi); err != nil {
+		return fmt.Errorf("prepare network profile: %w", err)
 	}
 	if *ssh {
 		return prepareStoredSSH(storage, dst, *passwordHash, *runtime, false)

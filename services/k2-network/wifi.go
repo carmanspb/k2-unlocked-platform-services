@@ -85,7 +85,7 @@ func activateRadio(installed *os.Root, runtime, country, mac string) error {
 	defer sys.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	return radio.Prepare(ctx, sys, temp, country, mac, expected, radio.RunCommand)
+	return radio.Ensure(ctx, sys, temp, country, mac, expected, radio.RunCommand)
 }
 
 func prepareWiFi(storage, dst *os.Root, runtime string) error {
