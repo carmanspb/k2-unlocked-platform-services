@@ -1,0 +1,112 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestMigrateLegacyConfigPreservesLocalSettings(t *testing.T) {
+	storage, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer storage.Close()
+	if err := storage.MkdirAll(backupDir, 0750); err != nil {
+		t.Fatal(err)
+	}
+	configPath := ".k2-unlocked/printer_data/config"
+	for _, component := range []string{"klipper", "moonraker", "touchscreen", "camera", "creality-bridge"} {
+		if err := storage.MkdirAll(filepath.Join(configPath, "printer", component), 0770); err != nil {
+			t.Fatal(err)
+		}
+		if component != "klipper" && component != "moonraker" {
+			if err := storage.MkdirAll(filepath.Join(configPath, component), 0770); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	config, err := os.OpenRoot(filepath.Join(storage.Name(), configPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer config.Close()
+	if err := config.Mkdir("backups", 0750); err != nil {
+		t.Fatal(err)
+	}
+	writeConfig(t, config, "backups/old.tar.gz", "older backup")
+	for name, value := range map[string]string{
+		"printer/klipper/printer.cfg":                  "#*# saved calibration",
+		"printer/klipper/custom.cfg":                   "local macro",
+		"printer/moonraker/moonraker.conf":             "local API settings",
+		"printer/touchscreen/native-screen.cfg":        "screen setting",
+		"printer/camera/camera.json":                   "camera setting",
+		"printer/creality-bridge/creality-bridge.json": "bridge setting",
+	} {
+		writeConfig(t, config, name, value)
+	}
+	if err := migrateLegacyConfig(config, storage); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"printer.cfg":                          "#*# saved calibration",
+		"custom.cfg":                           "local macro",
+		"moonraker.conf":                       "local API settings",
+		"touchscreen/native-screen.cfg":        "screen setting",
+		"camera/camera.json":                   "camera setting",
+		"creality-bridge/creality-bridge.json": "bridge setting",
+	} {
+		expectConfig(t, config, name, want)
+	}
+	if _, err := config.Lstat("printer"); !os.IsNotExist(err) {
+		t.Fatalf("legacy tree remains: %v", err)
+	}
+	if _, err := config.Lstat("backups"); !os.IsNotExist(err) {
+		t.Fatalf("legacy backups remain: %v", err)
+	}
+	expectConfig(t, storage, backupDir+"/old.tar.gz", "older backup")
+	if err := migrateLegacyConfig(config, storage); err != nil {
+		t.Fatalf("repeat migration: %v", err)
+	}
+	backups, err := os.OpenRoot(filepath.Join(storage.Name(), backupDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backups.Close()
+	archive, err := backups.Open(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := archive.ReadDir(-1)
+	archive.Close()
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("migration backup = %v, %v", entries, err)
+	}
+}
+
+func TestMigrateLegacyConfigRejectsCollisionWithoutMovingFiles(t *testing.T) {
+	storage, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer storage.Close()
+	configPath := ".k2-unlocked/printer_data/config"
+	if err := storage.MkdirAll(configPath+"/printer/klipper", 0770); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.MkdirAll(backupDir, 0750); err != nil {
+		t.Fatal(err)
+	}
+	config, err := os.OpenRoot(filepath.Join(storage.Name(), configPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer config.Close()
+	writeConfig(t, config, "printer/klipper/printer.cfg", "saved calibration")
+	writeConfig(t, config, "printer.cfg", "different local settings")
+	if err := migrateLegacyConfig(config, storage); err == nil {
+		t.Fatal("expected collision to stop migration")
+	}
+	expectConfig(t, config, "printer/klipper/printer.cfg", "saved calibration")
+	expectConfig(t, config, "printer.cfg", "different local settings")
+}

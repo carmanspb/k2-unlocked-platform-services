@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,10 +20,10 @@ func TestScopedSettingsRestoreAndUpdateOnlyChangedDefaults(t *testing.T) {
 		}
 	}
 	entries := []setting{
-		{Source: "klipper/{model}.cfg", Target: "klipper/printer.cfg"},
-		{Source: "klipper/cartographer-{model}.cfg", Target: "klipper/cartographer.cfg"},
-		{Source: "klipper/cartographer-macros.cfg", Target: "klipper/cartographer-macros.cfg"},
-		{Source: "klipper/printer-overrides.cfg", Target: "klipper/printer-overrides.cfg"},
+		{Source: "klipper/{model}.cfg", Target: "printer.cfg"},
+		{Source: "klipper/cartographer-{model}.cfg", Target: "cartographer.cfg"},
+		{Source: "klipper/cartographer-macros.cfg", Target: "cartographer-macros.cfg"},
+		{Source: "klipper/printer-overrides.cfg", Target: "printer-overrides.cfg"},
 	}
 	for filename, data := range map[string]string{
 		"klipper/K2Plus.cfg": "plus", "klipper/K2Pro.cfg": "pro",
@@ -32,7 +33,7 @@ func TestScopedSettingsRestoreAndUpdateOnlyChangedDefaults(t *testing.T) {
 	} {
 		writeConfig(t, f.defaults, filename, data)
 	}
-	writeConfig(t, f.target, "moonraker/moonraker.conf", "user moonraker")
+	writeConfig(t, f.target, "moonraker.conf", "user moonraker")
 	apply := func() {
 		t.Helper()
 		if err := updateScope(f.defaults, f.target, f.storage, f.state, "K2Plus", "printer", entries, true); err != nil {
@@ -40,21 +41,25 @@ func TestScopedSettingsRestoreAndUpdateOnlyChangedDefaults(t *testing.T) {
 		}
 	}
 	apply()
-	expectConfig(t, f.target, "klipper/printer.cfg", "plus")
-	expectConfig(t, f.target, "klipper/cartographer.cfg", "plus probe")
-	expectConfig(t, f.target, "klipper/cartographer-macros.cfg", "macro v1")
-	writeConfig(t, f.target, "klipper/printer.cfg", "user printer")
-	writeConfig(t, f.target, "klipper/printer-overrides.cfg", "printer calibration")
-	writeConfig(t, f.target, "klipper/cartographer.cfg", "user coil offsets and serial")
+	expectConfig(t, f.target, "printer.cfg", "plus")
+	expectConfig(t, f.target, "cartographer.cfg", "plus probe")
+	expectConfig(t, f.target, "cartographer-macros.cfg", "macro v1")
+	writeConfig(t, f.target, "printer.cfg", "user printer")
+	if err := f.target.MkdirAll("creality-bridge", 0770); err != nil {
+		t.Fatal(err)
+	}
+	writeConfig(t, f.target, "creality-bridge/creality-bridge.json", "private registration")
+	writeConfig(t, f.target, "printer-overrides.cfg", "printer calibration")
+	writeConfig(t, f.target, "cartographer.cfg", "user coil offsets and serial")
 	writeConfig(t, f.defaults, "klipper/cartographer-macros.cfg", "macro v2")
 	writeConfig(t, f.defaults, "klipper/cartographer-K2Plus.cfg", "new plus probe")
 	writeConfig(t, f.defaults, "klipper/printer-overrides.cfg", "new template")
 	apply()
-	expectConfig(t, f.target, "klipper/printer.cfg", "user printer")
-	expectConfig(t, f.target, "klipper/cartographer-macros.cfg", "macro v2")
-	expectConfig(t, f.target, "klipper/printer-overrides.cfg", "printer calibration")
-	expectConfig(t, f.target, "klipper/cartographer.cfg", "user coil offsets and serial")
-	expectConfig(t, f.target, "moonraker/moonraker.conf", "user moonraker")
+	expectConfig(t, f.target, "printer.cfg", "user printer")
+	expectConfig(t, f.target, "cartographer-macros.cfg", "macro v2")
+	expectConfig(t, f.target, "printer-overrides.cfg", "printer calibration")
+	expectConfig(t, f.target, "cartographer.cfg", "user coil offsets and serial")
+	expectConfig(t, f.target, "moonraker.conf", "user moonraker")
 	backupEntries, err := fs.ReadDir(f.backups.FS(), ".")
 	if err != nil || len(backupEntries) != 1 {
 		t.Fatalf("expected one backup before changed defaults, got %v (%v)", backupEntries, err)
@@ -62,16 +67,20 @@ func TestScopedSettingsRestoreAndUpdateOnlyChangedDefaults(t *testing.T) {
 	if !strings.Contains(backupEntries[0].Name(), "config-vprinter-") {
 		t.Fatalf("backup was not scoped to printer settings: %s", backupEntries[0].Name())
 	}
-	if err := f.target.Remove("klipper/cartographer.cfg"); err != nil {
+	archive := readArchive(t, filepath.Join(f.backups.Name(), backupEntries[0].Name()))
+	if _, included := archive["config/creality-bridge/creality-bridge.json"]; included {
+		t.Fatal("printer backup included Bridge registration")
+	}
+	if err := f.target.Remove("cartographer.cfg"); err != nil {
 		t.Fatal(err)
 	}
 	apply()
-	expectConfig(t, f.target, "klipper/cartographer.cfg", "new plus probe")
+	expectConfig(t, f.target, "cartographer.cfg", "new plus probe")
 }
 
 func TestScopedUpdateRollsBackEarlierChangesWhenLaterFileFails(t *testing.T) {
 	f := newVersionFixture(t)
-	writeConfig(t, f.target, "klipper/printer.cfg", "old")
+	writeConfig(t, f.target, "printer.cfg", "old")
 	plan, err := planSettings(f.defaults, f.target, "K2Plus", versionEntries)
 	if err != nil {
 		t.Fatal(err)
@@ -81,12 +90,12 @@ func TestScopedUpdateRollsBackEarlierChangesWhenLaterFileFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Simulate a concurrent edit to the second file after the complete plan was prepared.
-	writeConfig(t, f.target, "klipper/common.cfg", "concurrent user edit")
+	writeConfig(t, f.target, "common.cfg", "concurrent user edit")
 	if err := applyScope(f.target, f.state, "printer.json", changes, next); err == nil {
 		t.Fatal("expected second file installation to fail")
 	}
-	expectConfig(t, f.target, "klipper/printer.cfg", "old")
-	expectConfig(t, f.target, "klipper/common.cfg", "concurrent user edit")
+	expectConfig(t, f.target, "printer.cfg", "old")
+	expectConfig(t, f.target, "common.cfg", "concurrent user edit")
 	if _, err := f.state.Stat("printer.json"); !os.IsNotExist(err) {
 		t.Fatalf("failed update recorded new state: %v", err)
 	}
@@ -97,7 +106,7 @@ func TestScopedManifestCannotAddressOtherApplications(t *testing.T) {
 	if err := f.defaults.Mkdir("manifests", 0700); err != nil {
 		t.Fatal(err)
 	}
-	data, err := json.Marshal([]setting{{Source: "camera/camera.json", Target: "moonraker/moonraker.conf"}})
+	data, err := json.Marshal([]setting{{Source: "camera/camera.json", Target: "moonraker.conf"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,10 +123,10 @@ func TestScopedMoonrakerUpgradeDoesNotReplacePrinterAndBootPreservesExisting(t *
 			t.Fatal(err)
 		}
 	}
-	writeConfig(t, f.target, "klipper/printer.cfg", "printer calibration")
-	writeConfig(t, f.target, "moonraker/moonraker.conf", "local configuration")
+	writeConfig(t, f.target, "printer.cfg", "printer calibration")
+	writeConfig(t, f.target, "moonraker.conf", "local configuration")
 	writeConfig(t, f.defaults, "moonraker/moonraker.conf", "default v1")
-	entries := []setting{{Source: "moonraker/moonraker.conf", Target: "moonraker/moonraker.conf"}}
+	entries := []setting{{Source: "moonraker/moonraker.conf", Target: "moonraker.conf"}}
 	apply := func(explicit bool) {
 		t.Helper()
 		if err := updateScope(f.defaults, f.target, f.storage, f.state, "K2Pro", "moonraker", entries, explicit); err != nil {
@@ -125,13 +134,13 @@ func TestScopedMoonrakerUpgradeDoesNotReplacePrinterAndBootPreservesExisting(t *
 		}
 	}
 	apply(false)
-	expectConfig(t, f.target, "moonraker/moonraker.conf", "local configuration")
+	expectConfig(t, f.target, "moonraker.conf", "local configuration")
 	apply(true)
-	expectConfig(t, f.target, "moonraker/moonraker.conf", "local configuration")
+	expectConfig(t, f.target, "moonraker.conf", "local configuration")
 	writeConfig(t, f.defaults, "moonraker/moonraker.conf", "default v2")
 	apply(true)
-	expectConfig(t, f.target, "moonraker/moonraker.conf", "default v2")
-	expectConfig(t, f.target, "klipper/printer.cfg", "printer calibration")
+	expectConfig(t, f.target, "moonraker.conf", "default v2")
+	expectConfig(t, f.target, "printer.cfg", "printer calibration")
 }
 
 func TestMixedManifestsKeepLegacyVersionedPrinterUpdates(t *testing.T) {
@@ -139,7 +148,7 @@ func TestMixedManifestsKeepLegacyVersionedPrinterUpdates(t *testing.T) {
 	if err := f.target.MkdirAll("moonraker", 0770); err != nil {
 		t.Fatal(err)
 	}
-	moonraker := setting{Source: "moonraker.conf", Target: "moonraker/moonraker.conf"}
+	moonraker := setting{Source: "moonraker.conf", Target: "moonraker.conf"}
 	legacy := append(append([]setting{}, versionEntries...), moonraker)
 	entries := remainingLegacy(legacy, map[string][]setting{"moonraker": {moonraker}})
 	if len(entries) != len(versionEntries) {
@@ -153,7 +162,7 @@ func TestMixedManifestsKeepLegacyVersionedPrinterUpdates(t *testing.T) {
 	if err := updateVersion(f.defaults, f.target, f.storage, f.state, "K2Plus", entries, "1.0.1", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	expectConfig(t, f.target, "klipper/printer.cfg", "new printer default")
+	expectConfig(t, f.target, "printer.cfg", "new printer default")
 	expectConfig(t, f.target, moonraker.Target, "scoped local configuration")
 	expectConfig(t, f.state, versionFile, "1.0.1\n")
 }

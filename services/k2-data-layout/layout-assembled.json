@@ -19,12 +19,6 @@
       "group": "k2-config"
     },
     {
-      "path": ".k2-unlocked/printer_data/config/printer",
-      "mode": "2770",
-      "user": "moonraker",
-      "group": "k2-config"
-    },
-    {
       "path": ".k2-unlocked/printer_data/database",
       "mode": "0700",
       "user": "moonraker",
@@ -72,35 +66,21 @@
       "mode": "0700"
     },
     {
-      "path": ".k2-unlocked/printer_data/config/printer/klipper",
-      "mode": "2770",
-      "application": "klipper",
-      "user": "klipper",
-      "group": "k2-config"
-    },
-    {
-      "path": ".k2-unlocked/printer_data/config/printer/moonraker",
-      "mode": "2770",
-      "application": "moonraker",
-      "user": "moonraker",
-      "group": "k2-config"
-    },
-    {
-      "path": ".k2-unlocked/printer_data/config/printer/touchscreen",
+      "path": ".k2-unlocked/printer_data/config/touchscreen",
       "mode": "2770",
       "application": "touchscreen",
       "user": "touchscreen",
       "group": "k2-config"
     },
     {
-      "path": ".k2-unlocked/printer_data/config/printer/camera",
+      "path": ".k2-unlocked/printer_data/config/camera",
       "mode": "2770",
       "application": "camera",
       "user": "camera",
       "group": "k2-config"
     },
     {
-      "path": ".k2-unlocked/printer_data/config/printer/creality-bridge",
+      "path": ".k2-unlocked/printer_data/config/creality-bridge",
       "mode": "2770",
       "application": "creality-bridge",
       "user": "creality-bridge",
@@ -119,9 +99,15 @@
       "group": "moonraker"
     },
     {
-      "path": ".k2-unlocked/printer_data/config/backups",
+      "path": ".k2-unlocked/printer_data/backups",
       "mode": "0750",
       "user": "root",
+      "group": "k2-config"
+    },
+    {
+      "path": ".k2-unlocked/printer_data/upload-tmp",
+      "mode": "2770",
+      "user": "moonraker",
       "group": "k2-config"
     },
     {

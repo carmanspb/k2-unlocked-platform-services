@@ -15,7 +15,7 @@ import (
 
 const (
 	versionFile = "config-version"
-	backupDir   = ".k2-unlocked/printer_data/config/backups"
+	backupDir   = ".k2-unlocked/printer_data/backups"
 )
 
 var configVersionPattern = regexp.MustCompile(`^[0-9][0-9A-Za-z._+-]{0,127}$`)

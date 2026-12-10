@@ -20,7 +20,7 @@ import (
 	"github.com/carmanspb/k2-unlocked-platform-services/internal/udisk"
 )
 
-const klipperDirectory = ".k2-unlocked/printer_data/config/printer/klipper"
+const klipperDirectory = ".k2-unlocked/printer_data/config"
 const overrides = "printer-overrides.cfg"
 const disabledScanner = "# k2-touchscreen-disabled: "
 
