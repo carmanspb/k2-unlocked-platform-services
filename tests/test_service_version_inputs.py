@@ -38,7 +38,7 @@ class ServiceVersionInputTests(unittest.TestCase):
                 patch('subprocess.check_output', return_value='v1.2.0-k2-network\nv1.0.3-k2-system\n'):
             result = MATRIX({})
             self.assertTrue(all(row['initial_version'] == '' for row in result['include']))
-            with self.assertRaisesRegex(ValueError, 'already has a stable baseline'):
+            with self.assertRaisesRegex(ValueError, 'already has a stable or prerelease baseline'):
                 MATRIX({'k2-network': '2.0.0'})
 
     def test_persistent_defaults_only_seed_services_without_stable_tags(self):
@@ -61,11 +61,13 @@ class ServiceVersionInputTests(unittest.TestCase):
         self.packager.update(fingerprint=lambda *args: 'a' * 64, run=lambda *args: 'pinned compiler')
         baseline = {service: {'version': '0.1.0-alpha.2', 'input_sha256': 'a' * 64}
                     for service in ('k2-network', 'k2-system')}
-        history = {'k2-network': [{'version': '0.1.0-alpha.1'}, {'version': '0.1.0-alpha.2'}]}
+        history = {'k2-network': [{'version': '0.1.0-alpha.1', 'source_commit': 'a' * 40}, {'version': '0.1.0-alpha.2', 'source_commit': 'b' * 40}]}
         with patch.dict(GLOBALS, PACKAGER=self.packager), patch('subprocess.check_output', return_value=''):
             records = MATRIX({}, baseline=baseline, history=history)['include']
             self.assertEqual(records[0]['reuse_version'], '0.1.0-alpha.2')
-            self.assertEqual(records[0]['initial_version'], '0.1.0')
+            self.assertEqual(records[0]['initial_version'], '')
+            self.assertEqual(records[0]['bootstrap_version'], '0.1.0')
+            self.assertEqual(records[0]['bootstrap_source'], 'a' * 40)
             self.assertEqual(records[0]['history_names'], ['v0.1.0-alpha.1-k2-network', 'v0.1.0-alpha.2-k2-network'])
             self.packager['fingerprint'] = lambda *args: 'b' * 64
             records = MATRIX({}, baseline=baseline, history=history)['include']

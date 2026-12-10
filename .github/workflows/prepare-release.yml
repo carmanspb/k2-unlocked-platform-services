@@ -99,7 +99,7 @@ jobs:
           if-no-files-found: error
       - name: Calculate aggregate semantic version
         id: version
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@5ffedccbe11d6d6bcc177b798470d4ae86b24701
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@6f9e2e3cd5e15febaf55da0c0c103ed3adf9b854
         with:
           change-path: services internal openrc go.mod go.sum .github/scripts/package-services.py :(exclude)**/*_test.go :(exclude)**/*.md
       - name: Select aggregate release channel
@@ -108,8 +108,8 @@ jobs:
         uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-channel@81d1114636d34815ac4df31d9a704f96a06ed2d1
         with:
           base-version: ${{ steps.version.outputs.version }}
-          previous-version: ${{ steps.source.outputs.has-baseline == 'true' && steps.version.outputs.previous-version || '' }}
-          initial-version: ${{ inputs.initial-version || (steps.source.outputs.has-baseline != 'true' && vars.K2_INITIAL_VERSION) || '' }}
+          previous-version: ${{ steps.version.outputs.previous-version }}
+          initial-version: ${{ steps.version.outputs.previous-version == '' && (inputs.initial-version || vars.K2_INITIAL_VERSION) || '' }}
           channel: ${{ github.ref_name == 'main' && 'stable' || inputs.channel }}
   versions:
     name: Calculate independent service versions
