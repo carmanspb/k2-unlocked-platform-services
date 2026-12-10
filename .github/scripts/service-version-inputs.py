@@ -24,17 +24,25 @@ def matrix(initial, defaults=None, baseline=None, history=None):
     validate_versions(initial, services)
     validate_versions(defaults, services)
     baseline, history = baseline or {}, history or {}
-    tags = subprocess.check_output(["git", "tag", "--list"], text=True).splitlines()
+    tags = subprocess.check_output(["git", "tag", "--merged", "HEAD"], text=True).splitlines()
     records = []
     for service in sorted(services):
         stable_baseline = any(re.fullmatch(rf"v{VERSION}-{service}", tag) for tag in tags)
         prior = baseline.get(service, {})
         supplied = initial.get(service, "")
-        if stable_baseline and supplied:
-            raise ValueError(f"Service already has a stable baseline: {service}")
-        if not stable_baseline and not supplied:
+        entries = history.get(service, [])
+        prereleases = [entry for entry in entries if '-' in entry['version']]
+        first = min(prereleases, key=lambda entry: tuple(map(int, entry['version'].split('-')[0].split('.'))), default={})
+        if not stable_baseline and first:
+            bootstrap_version = first['version'].split('-')[0]
+            bootstrap_source = first['source_commit']
+        else:
+            bootstrap_version = bootstrap_source = ''
+        if (stable_baseline or bootstrap_version) and supplied:
+            raise ValueError(f"Service already has a stable or prerelease baseline: {service}")
+        if not stable_baseline and not bootstrap_version and not supplied:
             supplied = defaults.get(service, "") or prior.get('version', '').split('-')[0]
-        if not stable_baseline and not supplied:
+        if not stable_baseline and not bootstrap_version and not supplied:
             raise ValueError(f"Supply the initial version for {service}")
         paths = PACKAGER["input_paths"](service, PACKAGER["service_files"](service))
         paths = {path.resolve().relative_to(Path.cwd()) for path in paths}
@@ -45,6 +53,7 @@ def matrix(initial, defaults=None, baseline=None, history=None):
         same = bool(prior and prior['input_sha256'] == PACKAGER['fingerprint'](
             service, PACKAGER['service_files'](service), PACKAGER['run']('go', 'version')))
         records.append({"service": service, "paths": " ".join(paths), "initial_version": supplied,
+                        "bootstrap_version": bootstrap_version, "bootstrap_source": bootstrap_source,
                         "reuse_version": prior['version'] if same else '',
                         "history_names": [f"v{entry['version']}-{service}" for entry in history.get(service, [])]})
     return {"include": records}

@@ -84,9 +84,9 @@ def collect(repository, source, channel, destination, packager, ancestry):
     history, candidates = {}, []
     destination.mkdir()
     with tempfile.TemporaryDirectory() as work:
-        for release in releases(repository):
+        for release in sorted(releases(repository), key=lambda record: record['id']):
             key = release_key(release, channel)
-            if key is None:
+            if not VERSION.fullmatch(release['tag_name']):
                 continue
             folder = Path(work) / str(release['id'])
             folder.mkdir()
@@ -94,7 +94,8 @@ def collect(repository, source, channel, destination, packager, ancestry):
             if manifest is None:
                 continue
             validate_entries(manifest, services, repository, source, ancestry)
-            candidates.append((key, release, manifest, folder))
+            if key is not None:
+                candidates.append((key, release, manifest, folder))
             for service, entry in manifest['services'].items():
                 history.setdefault(service, []).append(entry)
         previous = {'schema_version': 1, 'release_tag': '', 'source_commit': source, 'services': {}}
