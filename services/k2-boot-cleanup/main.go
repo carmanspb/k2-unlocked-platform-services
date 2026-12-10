@@ -232,6 +232,21 @@ func developerRoute(slot string) map[string]string {
 		fallback, partition = "A", "7"
 	}
 	return map[string]string{
+		"boot_fastboot": "run k2_compat_load k2_compat_boot boot_normal",
+		"k2_compat_load": "setenv boot_partition boot" + slot +
+			"; setenv root_partition rootfs" + slot + "; setenv mmc_root /dev/mmcblk0p" +
+			partition + "; run setargs_mmc",
+		"k2_compat_boot": "setenv bootargs ${bootargs} k2_dev_origin=" + fallback,
+	}
+}
+
+// Recognize earlier installer records so consumed requests remain recoverable.
+func shellOperatorDeveloperRoute(slot string) map[string]string {
+	fallback, partition := "B", "6"
+	if slot == "B" {
+		fallback, partition = "A", "7"
+	}
+	return map[string]string{
 		"boot_fastboot": "run k2_compat_load k2_compat_boot",
 		"k2_compat_load": "setenv boot_partition boot" + slot +
 			" && setenv root_partition rootfs" + slot + " && setenv mmc_root /dev/mmcblk0p" +
@@ -241,7 +256,8 @@ func developerRoute(slot string) map[string]string {
 }
 
 func recognizedDeveloperRoute(r intent, original map[string]string) bool {
-	if maps.Equal(r.Armed, developerRoute(r.Slot)) || maps.Equal(r.Armed, legacyDeveloperRoute(r.Slot)) {
+	if maps.Equal(r.Armed, developerRoute(r.Slot)) || maps.Equal(r.Armed, shellOperatorDeveloperRoute(r.Slot)) ||
+		maps.Equal(r.Armed, legacyDeveloperRoute(r.Slot)) {
 		return true
 	}
 	// The short-lived direct-root form embedded the original NAND template.

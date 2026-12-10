@@ -106,7 +106,7 @@ func TestRecognizedDeveloperRoutes(t *testing.T) {
 		direct := legacyDeveloperRoute(slot)
 		direct["k2_compat_boot"] = strings.Replace(direct["k2_compat_boot"],
 			"setenv rdinit /init; run setargs_nand", "setenv bootargs root=${nand_root} init=${init}", 1)
-		for _, route := range []map[string]string{developerRoute(slot), legacyDeveloperRoute(slot), direct} {
+		for _, route := range []map[string]string{developerRoute(slot), shellOperatorDeveloperRoute(slot), legacyDeveloperRoute(slot), direct} {
 			request := intent{Slot: slot, Mode: "developer", StockRun: true, Device: "device", Baseline: digest(original),
 				Armed: route, Restore: map[string]*string{"boot_fastboot": &fastboot, "k2_compat_load": nil, "k2_compat_boot": nil}}
 			observed := maps.Clone(original)
@@ -264,5 +264,43 @@ func TestDiscoverRTCNVMEMReadError(t *testing.T) {
 	got, err := discoverRTCNVMEM(func(string) ([]os.DirEntry, error) { return nil, os.ErrPermission })
 	if got != "" || !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("provider=%q error=%v", got, err)
+	}
+}
+
+// These literals match the Platform installer's emitted handlers, independently
+// of the cleanup service's route constructors.
+func TestCurrentInstallerHandlerContract(t *testing.T) {
+	fixtures := map[string]map[string]string{
+		"A": {
+			"boot_fastboot":  "run k2_compat_load k2_compat_boot boot_normal",
+			"k2_compat_load": "setenv boot_partition bootA; setenv root_partition rootfsA; setenv mmc_root /dev/mmcblk0p6; run setargs_mmc",
+			"k2_compat_boot": "setenv bootargs ${bootargs} k2_dev_origin=B",
+		},
+		"B": {
+			"boot_fastboot":  "run k2_compat_load k2_compat_boot boot_normal",
+			"k2_compat_load": "setenv boot_partition bootB; setenv root_partition rootfsB; setenv mmc_root /dev/mmcblk0p7; run setargs_mmc",
+			"k2_compat_boot": "setenv bootargs ${bootargs} k2_dev_origin=A",
+		},
+	}
+	for slot, route := range fixtures {
+		t.Run(slot, func(t *testing.T) {
+			fallback := map[string]string{"A": "B", "B": "A"}[slot]
+			fastboot := "fastboot"
+			original := map[string]string{
+				"bootcmd":        "run setargs_nand boot_normal",
+				"boot_normal":    "sunxi_flash read 43000000 ${boot_partition};bootm 43000000",
+				"boot_partition": "boot" + fallback, "root_partition": "rootfs" + fallback,
+				"boot_fastboot": fastboot,
+			}
+			request := intent{Slot: slot, Mode: "developer", StockRun: true, Device: "device",
+				Baseline: digest(original), Armed: route,
+				Restore: map[string]*string{"boot_fastboot": &fastboot, "k2_compat_load": nil, "k2_compat_boot": nil}}
+			observed := maps.Clone(original)
+			maps.Copy(observed, route)
+			got, err := expectedEnvironment(request, observed)
+			if err != nil || !maps.Equal(got, original) {
+				t.Fatalf("current installer cleanup rejected: %v", err)
+			}
+		})
 	}
 }

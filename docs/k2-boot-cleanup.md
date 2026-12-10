@@ -9,9 +9,25 @@ The executable uses the installer's device-bound record and the bootloader
 state to identify a consumed request, including one left by an earlier boot.
 It restores only the temporary handler fields, checks the environment readback,
 and then removes the saved intent. The persistent default slot stays selected. The service recognizes the normal
-MMC boot handler and the two earlier developer handler forms. It checks the
+MMC boot handler and the earlier developer handler forms. It checks the
 exact route against the saved environment; a journal alone does not authorize
 restoring an arbitrary handler.
+
+The current installer uses semicolons in the selector helper and sets
+`boot_fastboot=run k2_compat_load k2_compat_boot boot_normal`. The cleanup
+service must recognize that exact route. Older `&&` records remain recognized
+for cleanup even though the stock bootloader cannot execute them as command
+chains.
+
+To inspect the saved default and temporary handler without changing them, use
+the image's environment configuration explicitly:
+
+```sh
+fw_printenv -c /etc/k2-unlocked/fw_env.config boot_partition root_partition boot_fastboot
+```
+
+The default `/etc/fw_env.config` path is not supplied by this image. A failure
+without `-c` does not establish that the boot environment is unreadable.
 
 The service first reads the stock-compatible RTC `flag` attribute. If that
 attribute is absent on K2 Plus or K2 Pro, the service validates the board,
