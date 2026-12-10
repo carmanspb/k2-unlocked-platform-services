@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -443,6 +444,31 @@ func (p *platform) sleepSet(_ context.Context, input struct{ Seconds *int }) (an
 	return map[string]int{"seconds": *input.Seconds}, nil
 }
 
+// Sysfs reports a page-sized stat size even when the value is only a few bytes.
+// Bound the content read without applying bootfile.Read's stat-size check.
+func readBacklightValue(device *os.Root, name string) (int, error) {
+	file, err := device.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return 0, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return 0, errors.New("backlight value is not a regular file")
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, 33))
+	if err != nil {
+		return 0, err
+	}
+	if len(raw) > 32 {
+		return 0, errors.New("backlight value is too long")
+	}
+	return strconv.Atoi(strings.TrimSpace(string(raw)))
+}
+
 func (p *platform) backlightSet(_ context.Context, input struct {
 	Percent *int
 	On      *bool
@@ -463,11 +489,7 @@ func (p *platform) backlightSet(_ context.Context, input struct {
 		return nil, err
 	}
 	defer device.Close()
-	raw, err := bootfile.Read(device, "max_brightness", 32, false)
-	if err != nil {
-		return nil, err
-	}
-	maximum, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	maximum, err := readBacklightValue(device, "max_brightness")
 	if err != nil || maximum < 1 || maximum > 1<<20 {
 		return nil, errors.New("invalid maximum brightness")
 	}
@@ -482,11 +504,7 @@ func (p *platform) backlightSet(_ context.Context, input struct {
 			brightness = maximum
 		}
 	default:
-		prior, err := bootfile.Read(device, "brightness", 32, false)
-		if err != nil {
-			return nil, err
-		}
-		current, err := strconv.Atoi(strings.TrimSpace(string(prior)))
+		current, err := readBacklightValue(device, "brightness")
 		if err != nil || current < 0 || current > maximum {
 			return nil, errors.New("invalid current backlight brightness")
 		}
