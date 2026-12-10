@@ -99,8 +99,9 @@ jobs:
           if-no-files-found: error
       - name: Calculate aggregate semantic version
         id: version
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@6f9e2e3cd5e15febaf55da0c0c103ed3adf9b854
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@486696ffef81419c6288ca9058a8d704ba4056c1
         with:
+          include-drafts: 'true'
           change-path: services internal openrc go.mod go.sum .github/scripts/package-services.py :(exclude)**/*_test.go :(exclude)**/*.md
       - name: Select aggregate release channel
         if: steps.baseline.outputs.release-required == 'true'

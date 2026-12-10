@@ -90,7 +90,7 @@ jobs:
       - name: Calculate semantic version
         id: version
         if: matrix.initial_version == '' && matrix.reuse_version == ''
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@6f9e2e3cd5e15febaf55da0c0c103ed3adf9b854
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@486696ffef81419c6288ca9058a8d704ba4056c1
         with:
           change-path: ${{ matrix.paths }}
           namespace: ${{ matrix.service }}
