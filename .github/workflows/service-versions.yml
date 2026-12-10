@@ -90,10 +90,12 @@ jobs:
       - name: Calculate semantic version
         id: version
         if: matrix.initial_version == '' && matrix.reuse_version == ''
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@5ffedccbe11d6d6bcc177b798470d4ae86b24701
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@17e3ffeb848b8d771da87409afa08d4b258e0188
         with:
           change-path: ${{ matrix.paths }}
           namespace: ${{ matrix.service }}
+          bootstrap-version: ${{ matrix.bootstrap_version }}
+          bootstrap-source: ${{ matrix.bootstrap_source }}
       - uses: actions/checkout@v5
         if: matrix.reuse_version == ''
         with:
@@ -103,7 +105,7 @@ jobs:
           persist-credentials: false
       - name: Select service release channel from verified release history
         id: channel
-        if: matrix.reuse_version == '' && (matrix.initial_version != '' || (steps.version.outputs.changed == 'true' && steps.version.outputs.is-tagged != 'true'))
+        if: matrix.reuse_version == '' && (matrix.initial_version != '' || steps.version.outputs.baseline-kind == 'prerelease' || (steps.version.outputs.changed == 'true' && steps.version.outputs.is-tagged != 'true'))
         env:
           BASE_VERSION: ${{ steps.version.outputs.version }}
           PREVIOUS_VERSION: ${{ steps.version.outputs.previous-version }}
@@ -133,7 +135,7 @@ jobs:
           SOURCE_COMMIT: ${{ inputs.source-sha || github.sha }}
           BASE_VERSION: ${{ steps.channel.outputs.base-version || steps.version.outputs.previous-version }}
           VERSION_TAG: ${{ steps.channel.outputs.tag || format('v{0}-{1}', steps.version.outputs.previous-version, matrix.service) }}
-          CHANGED: ${{ matrix.reuse_version == '' && (matrix.initial_version != '' || (steps.version.outputs.changed == 'true' && steps.version.outputs.is-tagged != 'true')) }}
+          CHANGED: ${{ matrix.reuse_version == '' && (matrix.initial_version != '' || steps.version.outputs.baseline-kind == 'prerelease' || (steps.version.outputs.changed == 'true' && steps.version.outputs.is-tagged != 'true')) }}
         run: |
           python3 - <<'PY'
           import json, os
