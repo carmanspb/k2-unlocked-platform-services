@@ -11,9 +11,12 @@ An installed Wi-Fi profile or a persistent network profile requires
 `k2-data-layout` and live verification of UDISK. The job connects to
 `/run/k2-unlocked/system.sock` and calls `factory.hostname` before it publishes `/run/k2-unlocked/interfaces`. Alpine's
 networking service consumes this file with
-`cfgfile=/run/k2-unlocked/interfaces` in `/etc/conf.d/networking`. Set
-`rc_need=k2-network` there, or `rc_need=k2-dev-wifi` for Developer Boot. Link, DHCP, and internet
-availability are independent of this job's result.
+`cfgfile=/run/k2-unlocked/interfaces` in `/etc/conf.d/networking`. Firmware assembly uses startup ordering there rather than `rc_need`, and
+runs the Platform network-readiness guard before configuring interfaces. Both
+preparation and networking are enabled at boot. Older firmware that still sets
+`rc_need=k2-network` retains that runtime restart dependency until its startup
+configuration is updated. Link, DHCP, and internet availability are independent
+of this job's result.
 
 ## Repeated preparation
 
