@@ -113,7 +113,7 @@ func TestMoonrakerIdle(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		_, _ = w.Write([]byte(`{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{"state":"standby"},"idle_timeout":{"state":"Ready"},"configfile":{"settings":{"box":{"retract_length":40}}}}}}`))
+		_, _ = w.Write([]byte(`{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{"state":"standby"},"idle_timeout":{"state":"Ready"},"k2_motor_bus":{},"motor_control":{"motor_ready":false},"configfile":{"settings":{"box":{"retract_length":40}}}}}}`))
 	}))
 	server.Start()
 	defer server.Close()
@@ -125,6 +125,23 @@ func TestMoonrakerIdle(t *testing.T) {
 	status.Status.PrintStats.State = "printing"
 	if idle(status) {
 		t.Fatal("printing returned idle")
+	}
+}
+
+func TestHardwareReadinessDoesNotDependOnMotorInitialization(t *testing.T) {
+	var status printerStatus
+	status.Status.Webhooks.State = "ready"
+	status.Status.PrintStats.State = "standby"
+	status.Status.Idle.State = "Ready"
+	status.Status.Config.Settings = map[string]map[string]json.RawMessage{
+		"box": {"retract_length": json.RawMessage("40")},
+	}
+	if !idle(status) || !verifyOverlay(status, "dxc2", true) {
+		t.Fatal("idle hardware change was blocked without a motor signal")
+	}
+	status.Status.Webhooks.State = "shutdown"
+	if idle(status) || verifyOverlay(status, "dxc2", true) {
+		t.Fatal("hardware change was allowed before Klipper was ready")
 	}
 }
 
