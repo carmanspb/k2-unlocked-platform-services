@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/carmanspb/k2-unlocked-platform-services/internal/bootfile"
@@ -33,77 +35,30 @@ func migrateLegacyConfig(config, storage *os.Root) error {
 		return err
 	}
 	defer legacy.Close()
-	components := []string{"klipper", "moonraker", "touchscreen", "camera", "creality-bridge"}
-	type move struct{ from, to string }
-	var moves []move
-	for _, component := range components {
-		childInfo, err := legacy.Lstat(component)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if !childInfo.IsDir() {
-			return fmt.Errorf("legacy %s config is not a directory", component)
-		}
-		child, err := bootfile.OpenDir(legacy, component)
-		if err != nil {
-			return err
-		}
-		file, err := child.Open(".")
-		if err != nil {
-			child.Close()
-			return err
-		}
-		entries, err := file.ReadDir(-1)
-		file.Close()
-		child.Close()
-		if err != nil {
-			return err
-		}
-		for _, entry := range entries {
-			if !entry.Type().IsRegular() {
-				return fmt.Errorf("unsupported legacy config entry %s/%s", component, entry.Name())
-			}
-			destination := entry.Name()
-			if component != "klipper" && component != "moonraker" {
-				destination = path.Join(component, destination)
-			}
-			moves = append(moves, move{path.Join("printer", component, entry.Name()), destination})
-		}
-	}
-	rootFile, err := legacy.Open(".")
+	plan := legacyMovePlan{config: config}
+	entries, err := readDirectory(config, "printer")
 	if err != nil {
 		return err
 	}
-	rootEntries, err := rootFile.ReadDir(-1)
-	rootFile.Close()
-	if err != nil {
-		return err
-	}
-	for _, entry := range rootEntries {
-		known := false
-		for _, component := range components {
-			known = known || entry.Name() == component
+	for _, entry := range entries {
+		name := entry.Name()
+		destination := name
+		if name == "klipper" || name == "moonraker" {
+			destination = "."
 		}
-		if !known {
-			return fmt.Errorf("unexpected legacy printer config entry %s", entry.Name())
-		}
-	}
-	seen := map[string]bool{}
-	for _, item := range moves {
-		if seen[item.to] {
-			return fmt.Errorf("duplicate destination %s", item.to)
-		}
-		seen[item.to] = true
-		if _, err := config.Lstat(item.to); err == nil {
-			return fmt.Errorf("new config path %s already exists", item.to)
-		} else if !errors.Is(err, fs.ErrNotExist) {
+		if err := plan.entry(path.Join("printer", name), destination); err != nil {
 			return err
 		}
 	}
-	if len(moves) != 0 {
+	for i, item := range plan.moves {
+		for _, earlier := range plan.moves[:i] {
+			if item.to == earlier.to || strings.HasPrefix(item.to, earlier.to+"/") ||
+				strings.HasPrefix(earlier.to, item.to+"/") {
+				return fmt.Errorf("conflicting config destination %s", item.to)
+			}
+		}
+	}
+	if len(plan.moves) != 0 {
 		backups, err := bootfile.OpenDir(storage, backupDir)
 		if err != nil {
 			return err
@@ -113,21 +68,76 @@ func migrateLegacyConfig(config, storage *os.Root) error {
 			return fmt.Errorf("back up legacy settings: %w", err)
 		}
 	}
-	for _, item := range moves {
+	for _, item := range plan.moves {
 		if err := config.Rename(item.from, item.to); err != nil {
 			return err
 		}
 	}
-	for _, component := range components {
-		if _, err := legacy.Lstat(component); err == nil {
-			if err := legacy.Remove(component); err != nil {
-				return err
-			}
-		} else if !errors.Is(err, fs.ErrNotExist) {
+	sort.Slice(plan.cleanup, func(i, j int) bool { return len(plan.cleanup[i]) > len(plan.cleanup[j]) })
+	for _, directory := range plan.cleanup {
+		if err := config.Remove(directory); err != nil {
 			return err
 		}
 	}
 	return config.Remove("printer")
+}
+
+type legacyMove struct{ from, to string }
+
+type legacyMovePlan struct {
+	config  *os.Root
+	moves   []legacyMove
+	cleanup []string
+}
+
+func readDirectory(root *os.Root, name string) ([]os.DirEntry, error) {
+	dir, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return dir.ReadDir(-1)
+}
+
+func (plan *legacyMovePlan) entry(from, to string) error {
+	info, err := plan.config.Lstat(from)
+	if err != nil {
+		return err
+	}
+	destination, err := plan.config.Lstat(to)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if info.Mode().IsRegular() {
+		if err == nil {
+			return fmt.Errorf("new config path %s already exists", to)
+		}
+		plan.moves = append(plan.moves, legacyMove{from, to})
+		return nil
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("unsupported legacy config entry %s", from)
+	}
+	if err == nil && !destination.IsDir() {
+		return fmt.Errorf("new config path %s is not a directory", to)
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		// Moving the whole directory preserves its ownership, mode and any
+		// nested user files. The verified backup rejects unsupported entries.
+		plan.moves = append(plan.moves, legacyMove{from, to})
+		return nil
+	}
+	entries, err := readDirectory(plan.config, from)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := plan.entry(path.Join(from, entry.Name()), path.Join(to, entry.Name())); err != nil {
+			return err
+		}
+	}
+	plan.cleanup = append(plan.cleanup, from)
+	return nil
 }
 
 func migrateLegacyBackups(config, storage *os.Root) error {

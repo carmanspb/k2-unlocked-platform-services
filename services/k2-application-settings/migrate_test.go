@@ -34,10 +34,14 @@ func TestMigrateLegacyConfigPreservesLocalSettings(t *testing.T) {
 	if err := config.Mkdir("backups", 0750); err != nil {
 		t.Fatal(err)
 	}
+	if err := config.MkdirAll("printer/klipper/macros", 0770); err != nil {
+		t.Fatal(err)
+	}
 	writeConfig(t, config, "backups/old.tar.gz", "older backup")
 	for name, value := range map[string]string{
 		"printer/klipper/printer.cfg":                  "#*# saved calibration",
 		"printer/klipper/custom.cfg":                   "local macro",
+		"printer/klipper/macros/user.cfg":              "nested user macro",
 		"printer/moonraker/moonraker.conf":             "local API settings",
 		"printer/touchscreen/native-screen.cfg":        "screen setting",
 		"printer/camera/camera.json":                   "camera setting",
@@ -51,6 +55,7 @@ func TestMigrateLegacyConfigPreservesLocalSettings(t *testing.T) {
 	for name, want := range map[string]string{
 		"printer.cfg":                          "#*# saved calibration",
 		"custom.cfg":                           "local macro",
+		"macros/user.cfg":                      "nested user macro",
 		"moonraker.conf":                       "local API settings",
 		"touchscreen/native-screen.cfg":        "screen setting",
 		"camera/camera.json":                   "camera setting",

@@ -138,7 +138,34 @@ func readScopeState(state *os.Root, name string) (map[string]string, error) {
 			return nil, errors.New("invalid scoped settings state")
 		}
 	}
-	return result, nil
+	normalized := make(map[string]string, len(result))
+	changed := false
+	for target, digest := range result {
+		flat := target
+		if name == "printer.json" && strings.HasPrefix(target, "klipper/") {
+			flat = strings.TrimPrefix(target, "klipper/")
+		} else if name == "moonraker.json" && target == "moonraker/moonraker.conf" {
+			flat = "moonraker.conf"
+		}
+		if !validPath(flat) {
+			return nil, errors.New("invalid migrated scoped settings state")
+		}
+		if existing, ok := normalized[flat]; ok && existing != digest {
+			return nil, fmt.Errorf("conflicting scoped settings state for %s", flat)
+		}
+		normalized[flat] = digest
+		changed = changed || flat != target
+	}
+	if changed {
+		encoded, err := json.Marshal(normalized)
+		if err != nil {
+			return nil, err
+		}
+		if err := bootfile.Publish(state, name, append(encoded, '\n'), 0600, true); err != nil {
+			return nil, fmt.Errorf("migrate scoped settings state: %w", err)
+		}
+	}
+	return normalized, nil
 }
 
 func settingsDigest(data []byte) string {

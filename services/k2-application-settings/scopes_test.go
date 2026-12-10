@@ -78,6 +78,33 @@ func TestScopedSettingsRestoreAndUpdateOnlyChangedDefaults(t *testing.T) {
 	expectConfig(t, f.target, "cartographer.cfg", "new plus probe")
 }
 
+func TestReadScopeStateMigratesLegacyDigestKeys(t *testing.T) {
+	state, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.Close()
+	for _, test := range []struct{ name, old, target string }{
+		{"printer.json", "klipper/printer.cfg", "printer.cfg"},
+		{"moonraker.json", "moonraker/moonraker.conf", "moonraker.conf"},
+	} {
+		oldDigest := settingsDigest([]byte("original default"))
+		encoded, err := json.Marshal(map[string]string{test.old: oldDigest})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeConfig(t, state, test.name, string(encoded))
+		result, err := readScopeState(state, test.name)
+		if err != nil || result[test.target] != oldDigest || len(result) != 1 {
+			t.Fatalf("%s migrated state = %v, %v", test.name, result, err)
+		}
+		persisted, err := state.ReadFile(test.name)
+		if err != nil || !strings.Contains(string(persisted), test.target) || strings.Contains(string(persisted), test.old) {
+			t.Fatalf("%s persisted state = %q, %v", test.name, persisted, err)
+		}
+	}
+}
+
 func TestScopedUpdateRollsBackEarlierChangesWhenLaterFileFails(t *testing.T) {
 	f := newVersionFixture(t)
 	writeConfig(t, f.target, "printer.cfg", "old")
