@@ -36,17 +36,17 @@ func TestRepairPreservesData(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	if err := root.MkdirAll(managedRoot+"/printer_data/config/printer", 0755); err != nil {
+	if err := root.MkdirAll(managedRoot+"/printer_data/config", 0755); err != nil {
 		t.Fatal(err)
 	}
-	cfg := managedRoot + "/printer_data/config/printer/printer.cfg"
+	cfg := managedRoot + "/printer_data/config/printer.cfg"
 	conflict := managedRoot + "/printer_data/logs"
 	for path, content := range map[string]string{cfg: "calibrated", conflict: "old logs"} {
 		if err := root.WriteFile(path, []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	plan, err := loadLayout("layout.json", []string{"klipper"})
+	plan, err := loadLayout("layout.json", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,8 +67,8 @@ func TestRepairPreservesData(t *testing.T) {
 	if err != nil || string(content) != "old logs" {
 		t.Fatalf("preserved file = %q, %v", content, err)
 	}
-	if _, err := root.Lstat(managedRoot + "/printer_data/config/printer/camera"); !os.IsNotExist(err) {
-		t.Fatalf("created directory for unselected camera: %v", err)
+	if _, err := root.Lstat(managedRoot + "/printer_data/config/camera"); err != nil {
+		t.Fatalf("missing camera config directory: %v", err)
 	}
 	link, err := root.Readlink(managedRoot + "/printer_data/gcodes")
 	if err != nil || link != filepath.Join(mount, "printer_data/gcodes") {

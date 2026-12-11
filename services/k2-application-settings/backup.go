@@ -20,7 +20,7 @@ type archiveEntry struct {
 	digest   [sha256.Size]byte
 }
 
-func archiveTree(root *os.Root, prefix string, writer *tar.Writer, contents map[string]archiveEntry) (int, error) {
+func archiveTree(root *os.Root, prefix string, writer *tar.Writer, contents map[string]archiveEntry, include func(string) bool) (int, error) {
 	directory, err := root.Open(".")
 	if err != nil {
 		return 0, err
@@ -31,6 +31,12 @@ func archiveTree(root *os.Root, prefix string, writer *tar.Writer, contents map[
 	}
 	files := 0
 	for _, entry := range entries {
+		if prefix == "config" && entry.Name() == "backups" {
+			continue
+		}
+		if include != nil && !include(entry.Name()) {
+			continue
+		}
 		name := prefix + "/" + entry.Name()
 		info, err := root.Lstat(entry.Name())
 		if err != nil {
@@ -76,7 +82,7 @@ func archiveDirectory(root *os.Root, child, name string, writer *tar.Writer, con
 		return 0, err
 	}
 	contents[header.Name] = archiveEntry{typeflag: tar.TypeDir}
-	return archiveTree(dir, name, writer, contents)
+	return archiveTree(dir, name, writer, contents, nil)
 }
 
 func archiveFile(root *os.Root, child, name string, writer *tar.Writer, expected os.FileInfo) ([sha256.Size]byte, error) {
@@ -153,10 +159,14 @@ func verifyBackup(root *os.Root, name string, expected map[string]archiveEntry) 
 }
 
 func backupPrinterConfigs(target, backups *os.Root, previous string, now time.Time) error {
-	return backupConfigTree(target, backups, previous, "printer", now)
+	return backupConfigTree(target, backups, previous, "config", now)
 }
 
 func backupConfigTree(target, backups *os.Root, previous, prefix string, now time.Time) error {
+	return backupConfigTreeSelected(target, backups, previous, prefix, now, nil)
+}
+
+func backupConfigTreeSelected(target, backups *os.Root, previous, prefix string, now time.Time, include func(string) bool) error {
 	info, err := backups.Stat(".")
 	if err != nil {
 		return err
@@ -174,7 +184,7 @@ func backupConfigTree(target, backups *os.Root, previous, prefix string, now tim
 	compressed := gzip.NewWriter(file)
 	writer := tar.NewWriter(compressed)
 	contents := make(map[string]archiveEntry)
-	files, treeErr := archiveTree(target, prefix, writer, contents)
+	files, treeErr := archiveTree(target, prefix, writer, contents, include)
 	if err := errors.Join(treeErr, writer.Close(), compressed.Close(), file.Sync(), file.Close()); err != nil {
 		return err
 	}

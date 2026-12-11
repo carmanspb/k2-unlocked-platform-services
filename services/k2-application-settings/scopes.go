@@ -27,6 +27,17 @@ func scopePrefix(scope string) string {
 	return scope + "/"
 }
 
+func targetInScope(scope, target string) bool {
+	switch scope {
+	case "printer":
+		return validPath(target) && !strings.Contains(target, "/") && strings.HasSuffix(target, ".cfg") && target != "moonraker.conf"
+	case "moonraker":
+		return target == "moonraker.conf"
+	default:
+		return strings.HasPrefix(target, scopePrefix(scope))
+	}
+}
+
 func readEntries(defaults *os.Root, name string) ([]setting, error) {
 	data, err := readRegular(defaults, name, 64<<10)
 	if err != nil {
@@ -61,7 +72,7 @@ func loadScopes(defaults *os.Root, selected string) (map[string][]setting, error
 		}
 		prefix := scopePrefix(scope)
 		for _, entry := range entries {
-			if !strings.HasPrefix(entry.Source, prefix) || !strings.HasPrefix(entry.Target, prefix) {
+			if !strings.HasPrefix(entry.Source, prefix) || !targetInScope(scope, entry.Target) {
 				return nil, fmt.Errorf("settings mapping is outside %s scope", scope)
 			}
 		}
@@ -79,7 +90,7 @@ func remainingLegacy(entries []setting, manifests map[string][]setting) []settin
 	for _, entry := range entries {
 		replaced := false
 		for scope := range manifests {
-			if strings.HasPrefix(entry.Target, scopePrefix(scope)) {
+			if strings.HasPrefix(entry.Source, scopePrefix(scope)) || targetInScope(scope, entry.Target) {
 				replaced = true
 				break
 			}
@@ -127,7 +138,34 @@ func readScopeState(state *os.Root, name string) (map[string]string, error) {
 			return nil, errors.New("invalid scoped settings state")
 		}
 	}
-	return result, nil
+	normalized := make(map[string]string, len(result))
+	changed := false
+	for target, digest := range result {
+		flat := target
+		if name == "printer.json" && strings.HasPrefix(target, "klipper/") {
+			flat = strings.TrimPrefix(target, "klipper/")
+		} else if name == "moonraker.json" && target == "moonraker/moonraker.conf" {
+			flat = "moonraker.conf"
+		}
+		if !validPath(flat) {
+			return nil, errors.New("invalid migrated scoped settings state")
+		}
+		if existing, ok := normalized[flat]; ok && existing != digest {
+			return nil, fmt.Errorf("conflicting scoped settings state for %s", flat)
+		}
+		normalized[flat] = digest
+		changed = changed || flat != target
+	}
+	if changed {
+		encoded, err := json.Marshal(normalized)
+		if err != nil {
+			return nil, err
+		}
+		if err := bootfile.Publish(state, name, append(encoded, '\n'), 0600, true); err != nil {
+			return nil, fmt.Errorf("migrate scoped settings state: %w", err)
+		}
+	}
+	return normalized, nil
 }
 
 func settingsDigest(data []byte) string {
@@ -147,7 +185,7 @@ func changesForScope(target *os.Root, plan []plannedSetting, previous map[string
 		digest := settingsDigest(entry.content)
 		next[entry.name] = digest
 		// These printer-local files contain user calibration and are not replaceable defaults.
-		preserved := entry.name == "klipper/printer-overrides.cfg" || entry.name == "klipper/cartographer.cfg"
+		preserved := entry.name == "printer-overrides.cfg" || entry.name == "cartographer.cfg"
 		changed := previous != nil && previous[entry.name] != "" && previous[entry.name] != digest
 		if entry.existing != nil && (preserved || (!changed && !(explicit && previous[entry.name] == ""))) {
 			continue
@@ -259,13 +297,24 @@ func updateScope(defaults, target, storage, state *os.Root, model, scope string,
 				return err
 			}
 			defer backups.Close()
-			child := strings.TrimSuffix(scopePrefix(scope), "/")
-			tree, err := bootfile.OpenDir(target, child)
-			if err != nil {
-				return err
+			tree := target
+			prefix := "config"
+			if scope != "printer" && scope != "moonraker" {
+				child := strings.TrimSuffix(scopePrefix(scope), "/")
+				tree, err = bootfile.OpenDir(target, child)
+				if err != nil {
+					return err
+				}
+				defer tree.Close()
+				prefix = "config/" + child
 			}
-			defer tree.Close()
-			if err := backupConfigTree(tree, backups, scope, "printer/"+child, time.Now()); err != nil {
+			var include func(string) bool
+			if scope == "printer" {
+				include = func(name string) bool { return strings.HasSuffix(name, ".cfg") }
+			} else if scope == "moonraker" {
+				include = func(name string) bool { return name == "moonraker.conf" }
+			}
+			if err := backupConfigTreeSelected(tree, backups, scope, prefix, time.Now(), include); err != nil {
 				return fmt.Errorf("back up settings before %s update: %w", scope, err)
 			}
 			break

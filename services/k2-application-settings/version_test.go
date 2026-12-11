@@ -33,8 +33,8 @@ func newVersionFixture(t *testing.T) versionFixture {
 	if err := storage.MkdirAll(backupDir, 0750); err != nil {
 		t.Fatal(err)
 	}
-	targetDir := ".k2-unlocked/printer_data/config/printer"
-	if err := storage.MkdirAll(targetDir+"/klipper", 0770); err != nil {
+	targetDir := ".k2-unlocked/printer_data/config"
+	if err := storage.MkdirAll(targetDir, 0770); err != nil {
 		t.Fatal(err)
 	}
 	storagePath := storage.Name()
@@ -52,8 +52,8 @@ func newVersionFixture(t *testing.T) versionFixture {
 }
 
 var versionEntries = []setting{
-	{Source: "{model}.cfg", Target: "klipper/printer.cfg"},
-	{Source: "common.cfg", Target: "klipper/common.cfg"},
+	{Source: "{model}.cfg", Target: "printer.cfg"},
+	{Source: "common.cfg", Target: "common.cfg"},
 }
 
 func writeConfig(t *testing.T, root *os.Root, name, contents string) {
@@ -126,21 +126,21 @@ func TestVersionedConfigLifecycle(t *testing.T) {
 			if err := f.update(t, model, "1.0.0"); err != nil {
 				t.Fatal(err)
 			}
-			expectConfig(t, f.target, "klipper/printer.cfg", payload)
+			expectConfig(t, f.target, "printer.cfg", payload)
 			expectConfig(t, f.state, versionFile, "1.0.0\n")
 			if len(f.archives(t)) != 0 {
 				t.Fatal("backed up empty fresh install")
 			}
-			writeConfig(t, f.target, "klipper/printer.cfg", "user calibration")
-			writeConfig(t, f.target, "klipper/custom.cfg", "user macros")
-			if err := f.target.Remove("klipper/common.cfg"); err != nil {
+			writeConfig(t, f.target, "printer.cfg", "user calibration")
+			writeConfig(t, f.target, "custom.cfg", "user macros")
+			if err := f.target.Remove("common.cfg"); err != nil {
 				t.Fatal(err)
 			}
 			if err := f.update(t, model, "1.0.0"); err != nil {
 				t.Fatal(err)
 			}
-			expectConfig(t, f.target, "klipper/printer.cfg", "user calibration")
-			expectConfig(t, f.target, "klipper/common.cfg", "shared")
+			expectConfig(t, f.target, "printer.cfg", "user calibration")
+			expectConfig(t, f.target, "common.cfg", "shared")
 			if len(f.archives(t)) != 0 {
 				t.Fatal("same-version startup created backup")
 			}
@@ -149,9 +149,9 @@ func TestVersionedConfigLifecycle(t *testing.T) {
 			if err := f.update(t, model, "1.1.0_alpha1"); err != nil {
 				t.Fatal(err)
 			}
-			expectConfig(t, f.target, "klipper/printer.cfg", "new "+payload)
-			expectConfig(t, f.target, "klipper/common.cfg", "new shared")
-			expectConfig(t, f.target, "klipper/custom.cfg", "user macros")
+			expectConfig(t, f.target, "printer.cfg", "new "+payload)
+			expectConfig(t, f.target, "common.cfg", "new shared")
+			expectConfig(t, f.target, "custom.cfg", "user macros")
 			expectConfig(t, f.state, versionFile, "1.1.0_alpha1\n")
 			archives := f.archives(t)
 			if len(archives) != 1 || !strings.Contains(archives[0], "config-v1.0.0-20260102-030405-") {
@@ -162,16 +162,16 @@ func TestVersionedConfigLifecycle(t *testing.T) {
 				t.Fatalf("backup mode = %v, %v", info, err)
 			}
 			contents := readArchive(t, archives[0])
-			if len(contents) != 3 || contents["printer/klipper/printer.cfg"] != "user calibration" ||
-				contents["printer/klipper/custom.cfg"] != "user macros" ||
-				contents["printer/klipper/common.cfg"] != "shared" {
+			if len(contents) != 3 || contents["config/printer.cfg"] != "user calibration" ||
+				contents["config/custom.cfg"] != "user macros" ||
+				contents["config/common.cfg"] != "shared" {
 				t.Fatalf("incomplete old configuration snapshot: %v", contents)
 			}
-			writeConfig(t, f.target, "klipper/printer.cfg", "user changed after upgrade")
+			writeConfig(t, f.target, "printer.cfg", "user changed after upgrade")
 			if err := f.update(t, model, "1.1.0_alpha1"); err != nil {
 				t.Fatal(err)
 			}
-			expectConfig(t, f.target, "klipper/printer.cfg", "user changed after upgrade")
+			expectConfig(t, f.target, "printer.cfg", "user changed after upgrade")
 			if err := f.update(t, model, "1.2.0"); err != nil {
 				t.Fatal(err)
 			}
@@ -184,7 +184,7 @@ func TestVersionedConfigLifecycle(t *testing.T) {
 
 func TestUnrecordedConfigUpgradeBacksUpExistingFiles(t *testing.T) {
 	f := newVersionFixture(t)
-	writeConfig(t, f.target, "klipper/printer.cfg", "existing calibration")
+	writeConfig(t, f.target, "printer.cfg", "existing calibration")
 	if err := f.update(t, "K2Pro", "1.0.0"); err != nil {
 		t.Fatal(err)
 	}
@@ -192,36 +192,36 @@ func TestUnrecordedConfigUpgradeBacksUpExistingFiles(t *testing.T) {
 	if len(archives) != 1 || !strings.Contains(archives[0], "config-vunrecorded-") {
 		t.Fatalf("unrecorded backup = %v", archives)
 	}
-	if readArchive(t, archives[0])["printer/klipper/printer.cfg"] != "existing calibration" {
+	if readArchive(t, archives[0])["config/printer.cfg"] != "existing calibration" {
 		t.Fatal("unrecorded settings were not backed up")
 	}
-	expectConfig(t, f.target, "klipper/printer.cfg", "pro")
+	expectConfig(t, f.target, "printer.cfg", "pro")
 }
 
 func TestConfigBackupFailureLeavesExistingFilesAndVersionUntouched(t *testing.T) {
 	f := newVersionFixture(t)
-	writeConfig(t, f.target, "klipper/printer.cfg", "old calibration")
+	writeConfig(t, f.target, "printer.cfg", "old calibration")
 	writeConfig(t, f.state, versionFile, "1.0.0\n")
 	// Never dereference a symbolic link when archiving untrusted config contents.
-	if err := f.target.Symlink("printer.cfg", "klipper/custom-link"); err != nil {
+	if err := f.target.Symlink("printer.cfg", "custom-link"); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.update(t, "K2Plus", "1.1.0"); err == nil {
 		t.Fatal("expected unsupported backup entry to fail")
 	}
-	expectConfig(t, f.target, "klipper/printer.cfg", "old calibration")
+	expectConfig(t, f.target, "printer.cfg", "old calibration")
 	expectConfig(t, f.state, versionFile, "1.0.0\n")
 	if len(f.archives(t)) != 0 {
 		t.Fatal("published incomplete archive")
 	}
-	if _, err := f.target.Lstat("klipper/common.cfg"); !os.IsNotExist(err) {
+	if _, err := f.target.Lstat("common.cfg"); !os.IsNotExist(err) {
 		t.Fatal("wrote missing file before backup success")
 	}
 }
 
 func TestConfigPreflightRejectsMissingSourceAndConflictingTarget(t *testing.T) {
 	f := newVersionFixture(t)
-	writeConfig(t, f.target, "klipper/printer.cfg", "old calibration")
+	writeConfig(t, f.target, "printer.cfg", "old calibration")
 	writeConfig(t, f.state, versionFile, "1.0.0\n")
 	if err := f.defaults.Remove("common.cfg"); err != nil {
 		t.Fatal(err)
@@ -230,7 +230,7 @@ func TestConfigPreflightRejectsMissingSourceAndConflictingTarget(t *testing.T) {
 		t.Fatal("expected incomplete input to fail")
 	}
 	writeConfig(t, f.defaults, "common.cfg", "common")
-	if err := f.target.Mkdir("klipper/common.cfg", 0770); err != nil {
+	if err := f.target.Mkdir("common.cfg", 0770); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.update(t, "K2Plus", "1.1.0"); err == nil {
@@ -239,18 +239,18 @@ func TestConfigPreflightRejectsMissingSourceAndConflictingTarget(t *testing.T) {
 	if len(f.archives(t)) != 0 {
 		t.Fatal("created backup for invalid update")
 	}
-	expectConfig(t, f.target, "klipper/printer.cfg", "old calibration")
+	expectConfig(t, f.target, "printer.cfg", "old calibration")
 	expectConfig(t, f.state, versionFile, "1.0.0\n")
 }
 
 func TestMissingBundledVersionKeepsLegacyProvisioning(t *testing.T) {
 	f := newVersionFixture(t)
-	writeConfig(t, f.target, "klipper/printer.cfg", "old configuration")
+	writeConfig(t, f.target, "printer.cfg", "old configuration")
 	if err := provisionVersioned(f.defaults, f.target, f.storage, "K2Pro", versionEntries); err != nil {
 		t.Fatal(err)
 	}
-	expectConfig(t, f.target, "klipper/printer.cfg", "old configuration")
-	expectConfig(t, f.target, "klipper/common.cfg", "shared")
+	expectConfig(t, f.target, "printer.cfg", "old configuration")
+	expectConfig(t, f.target, "common.cfg", "shared")
 	if len(f.archives(t)) != 0 {
 		t.Fatal("legacy provision created backup")
 	}
@@ -278,7 +278,7 @@ func TestConfigVersionValidation(t *testing.T) {
 
 func TestConfigChangedAfterPreflightIsNotReplaced(t *testing.T) {
 	f := newVersionFixture(t)
-	writeConfig(t, f.target, "klipper/printer.cfg", "old")
+	writeConfig(t, f.target, "printer.cfg", "old")
 	plan, err := planSettings(f.defaults, f.target, "K2Plus", versionEntries)
 	if err != nil {
 		t.Fatal(err)
@@ -286,11 +286,11 @@ func TestConfigChangedAfterPreflightIsNotReplaced(t *testing.T) {
 	if err := backupPrinterConfigs(f.target, f.backups, "1.0.0", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	writeConfig(t, f.target, "klipper/printer.cfg", "new edits during update")
+	writeConfig(t, f.target, "printer.cfg", "new edits during update")
 	if err := applySettings(f.target, plan, true); err == nil {
 		t.Fatal("accepted changed file after snapshot")
 	}
-	expectConfig(t, f.target, "klipper/printer.cfg", "new edits during update")
+	expectConfig(t, f.target, "printer.cfg", "new edits during update")
 	if len(f.archives(t)) != 1 {
 		t.Fatal("verified backup lost after replacement failure")
 	}
@@ -329,7 +329,7 @@ func TestAppliedVersionDirectoryLivesOnRootfs(t *testing.T) {
 
 func TestWritableBackupDirectoryRejectsConfigUpgrade(t *testing.T) {
 	f := newVersionFixture(t)
-	writeConfig(t, f.target, "klipper/printer.cfg", "old calibration")
+	writeConfig(t, f.target, "printer.cfg", "old calibration")
 	writeConfig(t, f.state, versionFile, "1.0.0\n")
 	if err := f.backups.Chmod(".", 0770); err != nil {
 		t.Fatal(err)
@@ -337,7 +337,7 @@ func TestWritableBackupDirectoryRejectsConfigUpgrade(t *testing.T) {
 	if err := f.update(t, "K2Plus", "1.1.0"); err == nil {
 		t.Fatal("accepted a backup directory writable by users")
 	}
-	expectConfig(t, f.target, "klipper/printer.cfg", "old calibration")
+	expectConfig(t, f.target, "printer.cfg", "old calibration")
 	expectConfig(t, f.state, versionFile, "1.0.0\n")
 	if len(f.archives(t)) != 0 {
 		t.Fatal("published backup in unsafe directory")
