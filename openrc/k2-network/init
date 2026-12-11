@@ -3,7 +3,7 @@
 description="Prepare hostname, network profiles, and optional SSH"
 
 depend() {
-    need k2-system
+    after k2-system
     if [ "${persistent_profile:-false}" = true ] ||
        [ "${wifi_enabled:-false}" = true ] || [ "${ssh_enabled:-false}" = true ]; then
         need k2-data-layout

@@ -1,11 +1,9 @@
 package radio
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -109,19 +107,12 @@ func Prepare(ctx context.Context, sys *os.Root, bundlePath, country, mac string,
 	}); err != nil {
 		return err
 	}
-	modal, err := sys.ReadFile("class/net/wlan0/device/modalias")
-	driver, driverErr := sys.Readlink("class/net/wlan0/device/driver")
-	if err != nil || driverErr != nil || filepath.Base(driver) != "brcmfmac" ||
-		strings.TrimSpace(string(modal)) != "sdio:c00v02D0dA9BF" {
-		return errors.New("unsupported developer Wi-Fi radio")
-	}
-	ignoreExpected := "N"
-	if ignore == "1" {
-		ignoreExpected = "Y"
-	}
-	ignored, err := sys.ReadFile("module/brcmfmac/parameters/ignore_country_ie")
-	if err != nil || strings.TrimSpace(string(ignored)) != ignoreExpected {
-		return errors.New("radio country policy failed verification")
+	return configureRadio(ctx, sys, bundlePath, country, mac, expected, run)
+}
+
+func configureRadio(ctx context.Context, sys *os.Root, bundlePath, country, mac string, expected []byte, run radioCommand) error {
+	if err := verifyHardware(sys, country); err != nil {
+		return err
 	}
 	for _, args := range [][]string{
 		{"ip", "link", "set", "dev", "wlan0", "down"},
@@ -132,31 +123,9 @@ func Prepare(ctx context.Context, sys *os.Root, bundlePath, country, mac string,
 			return err
 		}
 	}
-	address, err := sys.ReadFile("class/net/wlan0/address")
-	if err != nil || strings.TrimSpace(string(address)) != mac {
-		return errors.New("radio interface address failed verification")
-	}
 	link, err := run(ctx, "iw", "dev", "wlan0", "link")
 	if err != nil || strings.TrimSpace(string(link)) != "Not connected." {
 		return errors.New("radio must be disconnected during preparation")
 	}
-	capabilities, err := run(ctx, "iw", "list")
-	if err != nil || !bytes.Contains(capabilities, []byte("Wiphy phy")) ||
-		bytes.Contains(capabilities, []byte("4WAY_HANDSHAKE_STA_PSK")) {
-		return errors.New("unsupported radio firmware capabilities")
-	}
-	if err := waitFor(ctx, func() bool {
-		output, err := run(ctx, "iw", "reg", "get")
-		return err == nil && RegulatoryMatch(string(output), country)
-	}); err != nil {
-		return err
-	}
-	output, err := run(ctx, "iw", "dev", "wlan0", "vendor", "recvbin", "0x001018", "0x1", filepath.Join(bundlePath, "radio-country.get"))
-	if err != nil {
-		return err
-	}
-	if !bytes.Equal(output, expected) {
-		return errors.New("radio-country readback disagrees with staged profile")
-	}
-	return nil
+	return Verify(ctx, sys, bundlePath, country, mac, expected, run)
 }
