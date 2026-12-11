@@ -20,7 +20,7 @@ import (
 	"github.com/carmanspb/k2-unlocked-platform-services/internal/udisk"
 )
 
-const klipperDirectory = ".k2-unlocked/printer_data/config/printer/klipper"
+const klipperDirectory = ".k2-unlocked/printer_data/config"
 const overrides = "printer-overrides.cfg"
 const disabledScanner = "# k2-touchscreen-disabled: "
 
@@ -173,9 +173,6 @@ type printerStatus struct {
 			Settings map[string]map[string]json.RawMessage
 			Pending  bool `json:"save_config_pending"`
 		} `json:"configfile"`
-		Motor *struct {
-			Ready bool `json:"motors_ready"`
-		} `json:"k2_motor_bus"`
 		CFS struct {
 			Pending  bool                    `json:"change_pending"`
 			Activity struct{ Action string } `json:"filament_activity"`
@@ -185,12 +182,12 @@ type printerStatus struct {
 
 func (p *platform) printer(ctx context.Context) (printerStatus, error) {
 	var result printerStatus
-	err := p.moon(ctx, http.MethodGet, "/printer/objects/query?webhooks&print_stats&idle_timeout&configfile=settings,save_config_pending&k2_motor_bus&k2_cfs", &result)
+	err := p.moon(ctx, http.MethodGet, "/printer/objects/query?webhooks&print_stats&idle_timeout&configfile=settings,save_config_pending&k2_cfs", &result)
 	return result, err
 }
 
-func ready(s printerStatus) bool {
-	return s.Status.Webhooks.State == "ready" && (s.Status.Motor == nil || s.Status.Motor.Ready)
+func klipperReady(s printerStatus) bool {
+	return s.Status.Webhooks.State == "ready"
 }
 
 func idle(s printerStatus) bool {
@@ -199,13 +196,13 @@ func idle(s printerStatus) bool {
 	default:
 		return false
 	}
-	return ready(s) && (s.Status.Idle.State == "Idle" || s.Status.Idle.State == "Ready") &&
+	return klipperReady(s) && (s.Status.Idle.State == "Idle" || s.Status.Idle.State == "Ready") &&
 		!s.Status.Config.Pending && !s.Status.CFS.Pending &&
 		s.Status.CFS.Activity.Action != "load" && s.Status.CFS.Activity.Action != "unload"
 }
 
 func verifyOverlay(s printerStatus, name string, enabled bool) bool {
-	if !ready(s) {
+	if !klipperReady(s) {
 		return false
 	}
 	settings := s.Status.Config.Settings

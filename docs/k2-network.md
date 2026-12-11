@@ -5,13 +5,33 @@ configures its interfaces.
 
 ## Lifecycle
 
-OpenRC waits for `k2-system`. An installed Wi-Fi profile or a persistent network profile also requires
+OpenRC orders this job after `k2-system` without a hard runtime dependency.
+Restarting the system API does not restart this job or Alpine networking.
+An installed Wi-Fi profile or a persistent network profile requires
 `k2-data-layout` and live verification of UDISK. The job connects to
 `/run/k2-unlocked/system.sock` and calls `factory.hostname` before it publishes `/run/k2-unlocked/interfaces`. Alpine's
 networking service consumes this file with
-`cfgfile=/run/k2-unlocked/interfaces` in `/etc/conf.d/networking`. Set
-`rc_need=k2-network` there, or `rc_need=k2-dev-wifi` for Developer Boot. Link, DHCP, and internet
-availability are independent of this job's result.
+`cfgfile=/run/k2-unlocked/interfaces` in `/etc/conf.d/networking`. Firmware assembly uses startup ordering there rather than `rc_need`, and
+runs the Platform network-readiness guard before configuring interfaces. Both
+preparation and networking are enabled at boot. Older firmware that still sets
+`rc_need=k2-network` retains that runtime restart dependency until its startup
+configuration is updated. Link, DHCP, and internet availability are independent
+of this job's result.
+
+## Repeated preparation
+
+On cold startup, the job loads and qualifies the installed radio bundle.
+If `brcmfmac` is already loaded, it verifies the existing interface, country
+policy, firmware capabilities, and radio-country readback without unloading
+the driver, changing the MAC address, or disconnecting an active link.
+Developer trial radio preparation remains cold-start only.
+
+Network profiles are prepared in a private temporary directory before replacing
+the runtime files. If Wi-Fi preparation fails and a runtime interface profile
+already exists, the job reports failure and preserves that profile and its
+credentials. On first startup, when no runtime profile exists, it can still
+publish the initial base profile so Ethernet remains available. Temporary
+preparation files are removed on success or failure.
 
 ## SSH startup
 
@@ -42,5 +62,6 @@ The `k2-network` OpenRC job also supports combined preparation through
 result. Developer Boot uses this setting. The assembled trial image uses
 the separate job described above.
 
-Network preparation requires the system API socket. SSH-only preparation
+Network preparation requires the system API socket. Start `k2-system` before
+manually starting `k2-network` if the API is stopped. SSH-only preparation
 uses verified UDISK directly. Run `k2-network -help` for path overrides.

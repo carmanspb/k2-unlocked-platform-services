@@ -237,11 +237,14 @@ func run() error {
 		return err
 	}
 	defer storage.Close()
-	target, err := bootfile.OpenDir(storage, ".k2-unlocked/printer_data/config/printer")
+	target, err := bootfile.OpenDir(storage, ".k2-unlocked/printer_data/config")
 	if err != nil {
 		return err
 	}
 	defer target.Close()
+	if err := migrateLegacyConfig(target, storage); err != nil {
+		return fmt.Errorf("migrate configuration layout: %w", err)
+	}
 	if len(manifests) == 0 {
 		if err := provisionVersioned(defaults, target, storage, model, entries); err != nil {
 			return err
@@ -258,7 +261,7 @@ func run() error {
 		entries = append(entries, manifests["printer"]...)
 	}
 	for _, entry := range entries {
-		if entry.Target == "klipper/cfs.cfg" {
+		if entry.Target == "cfs.cfg" {
 			return importCFSState(storage)
 		}
 	}

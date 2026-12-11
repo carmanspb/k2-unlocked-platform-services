@@ -139,7 +139,7 @@ for ownership and modes.
    ownership, permissions, and symlink targets. If a file or directory
    blocks a managed path, preserve it before recreating the expected path.
    Before rebuilding an existing config directory, verify an archive of
-   the live settings in `printer_data/config/printer/`. Preserve any
+   the live settings in `printer_data/config/`. Preserve any
    existing backups separately.
 4. Verify the resulting layout and return success. Keep the contents of
    existing settings, logs, and printer data.
@@ -156,11 +156,11 @@ and permissions leaves the existing files in place. A fresh config directory
 has no backup to create.
 
 If repair requires rebuilding an existing printer config directory, archive
-only the contents of `printer_data/config/printer/` and verify the archive
+only the contents of `printer_data/config/` and verify the archive
 before replacing the directory. Include calibration values stored in those
 settings files and exclude any one-time registration keys.
 
-`printer_data/config/backups/` can already contain archives from previous
+`printer_data/backups/` can already contain archives from previous
 repairs. Keep those archives as separate files and add the new archive
 alongside them. If the parent config directory must be rebuilt, preserve the
 previous archives separately and restore them to `backups/` after the rebuild.
