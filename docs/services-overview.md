@@ -240,9 +240,5 @@ replacing the mapped files. The applied version lives on rootfs; timestamped
 archives remain on UDISK. See [application settings](k2-application-settings.md)
 for the update and recovery contract.
 
-For builds with CFS, the service can also import saved Creality slot
-profiles when Klipper's CFS state file is absent. See
-[Creality CFS slot profiles](k2-application-settings.md#creality-cfs-slot-profiles).
-
 The service exits after provisioning. Applications that need these
 settings wait for it to succeed. Developer Boot leaves this service out.
