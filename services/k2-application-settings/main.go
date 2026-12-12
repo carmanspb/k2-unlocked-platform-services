@@ -258,12 +258,6 @@ func run() error {
 		if err := provisionScoped(defaults, target, storage, model, *scope, manifests); err != nil {
 			return err
 		}
-		entries = append(entries, manifests["printer"]...)
-	}
-	for _, entry := range entries {
-		if entry.Target == "cfs.cfg" {
-			return importCFSState(storage)
-		}
 	}
 	return nil
 }
