@@ -12,8 +12,9 @@ Report when neither source is accessible.
   `internal/`, and OpenRC definitions in `openrc/`. Platform owns the Linux
   base and boot integration. K2 Unlocked owns distribution assembly.
 - Verify that `origin` identifies `carmanspb/k2-unlocked-platform-services`.
-  Base standalone changes and their PRs on `main`. Use the dependency branch
-  as the base for stacked work.
+  Base standalone changes and their PRs on `develop`. Use the dependency
+  branch as the base for stacked work. Promote `develop` to `main` through
+  a separate owner-reviewed PR.
 - Check the [services overview](docs/services-overview.md) and the affected
   service docs before changing startup order, build selection, or runtime
   contracts. Preserve existing settings and printer data, and verify the
