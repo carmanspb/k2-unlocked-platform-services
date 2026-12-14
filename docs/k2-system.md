@@ -14,6 +14,13 @@ use it at boot. The root-owned socket has mode
 local client group access. This group can read the serial and invoke
 privileged operations.
 
+Moonraker uses a separate socket at
+`/run/k2-unlocked/moonraker-services.sock`. Set `service_socket_gid` to
+the `moonraker` group. This socket accepts only `service.get` and
+`service.set`; `service.set` permits only `start`, `stop`, and `restart`.
+Its service list comes from `moonraker_services`. The general socket
+keeps its existing permissions and `approved_services` scope.
+
 Send one newline-terminated JSON object with `version: 1` and a
 `method` from the table. Include a `params` object for methods that take
 parameters. The server sends one line with `result` or
@@ -90,8 +97,8 @@ Moonraker HTTP API at `http://127.0.0.1:7125` by default. Use
 `-moonraker` to override it. These backends are required when the
 corresponding methods run.
 
-Set `approved_services` in the OpenRC config to the build's comma-separated
-service IDs. Run `k2-system -help` for path, interface, backend, and probe
+Set `approved_services` and `moonraker_services` in the OpenRC config to
+their respective comma-separated service IDs. Run `k2-system -help` for path, interface, backend, and probe
 overrides. The wpa_supplicant configuration needs a control socket and
 `update_config=1` for saved Wi-Fi connections. Use a persistent network
 profile to load the saved configuration on the next boot. USB formatting needs
