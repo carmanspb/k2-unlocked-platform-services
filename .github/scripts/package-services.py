@@ -26,6 +26,13 @@ SERVICES = {
         "services/k2-network/interfaces": "etc/k2-unlocked/network/interfaces",
         "openrc/k2-ssh-prepare/init": "etc/init.d/k2-ssh-prepare",
     },
+    "k2-print-watch": {
+        "services/k2-print-watch/config.cfg": "etc/k2-unlocked/defaults/print-watch/print-watch.cfg",
+        "services/k2-print-watch/runner/licenses/ncnn-LICENSE.txt":
+            "usr/share/licenses/k2-print-watch/ncnn-LICENSE.txt",
+        "services/k2-print-watch/runner/licenses/libjpeg-turbo-LICENSE.md":
+            "usr/share/licenses/k2-print-watch/libjpeg-turbo-LICENSE.md",
+    },
     "k2-system": {},
     "k2-unlocked-ngnix-config": {
         "services/k2-unlocked-ngnix-config/k2-unlocked.conf": "etc/nginx/http.d/k2-unlocked.conf",
@@ -60,6 +67,9 @@ def input_paths(service, files):
         f"./services/{service}",
     )
     paths.update(Path(line) for line in deps.splitlines() if line)
+    if service == "k2-print-watch":
+        paths.update(Path("services/k2-print-watch/runner") / name for name in (
+            "ncnn_runner.cpp", "build-armv7.sh", "build-release.sh"))
     return paths
 
 
@@ -164,6 +174,8 @@ def payload_name(target):
 def add_to_combined(service, files, payload, combined):
     """Retain the rootfs layout of the combined firmware input."""
     targets = {} if service in CONFIG_ONLY else {service: f"usr/sbin/{service}"}
+    if service == "k2-print-watch":
+        targets["runner"] = "usr/lib/k2-unlocked/print-watch/runner"
     targets.update({payload_name(target): target for target in files.values()})
     with tarfile.open(payload) as stream:
         members = {str(Path(member.name)): member for member in stream.getmembers()
@@ -191,6 +203,19 @@ def build(service, files, root):
             or "INTERP" in run("readelf", "-l", str(binary))
         ):
             raise ValueError(f"{service} is not a static ARMv7 binary")
+        if service == "k2-print-watch":
+            runner = root / "runner"
+            override = os.environ.get("K2_PRINT_WATCH_RUNNER")
+            if override:
+                shutil.copyfile(override, runner)
+            else:
+                subprocess.run(["sh", "services/k2-print-watch/runner/build-release.sh",
+                                str(runner)], check=True)
+            if ("ARM" not in next(line for line in run("readelf", "-h", str(runner)).splitlines()
+                                  if "Machine:" in line)
+                    or "INTERP" in run("readelf", "-l", str(runner))):
+                raise ValueError("print-watch runner is not a static ARMv7 binary")
+            runner.chmod(0o755)
     for source, target in files.items():
         path = root / payload_name(target)
         shutil.copyfile(source, path)

@@ -28,16 +28,17 @@ import (
 )
 
 type platform struct {
-	lastBrightness                            int
-	mount, device                             string
-	runtime, etc                              string
-	ethernet, wifi, wpaSocket                 string
-	internetURL, moonraker                    string
-	backlight, usbMount                       string
-	usbMountedID, usbMountedDev, usbEjectedID string
-	approvedServices                          []string
-	change                                    sync.Mutex
-	hardwareDraft                             *hardwareDraft
+	lastBrightness                                                    int
+	mount, device                                                     string
+	runtime, etc                                                      string
+	ethernet, wifi, wpaSocket                                         string
+	internetURL, moonraker                                            string
+	printWatchAgent, printWatchFeatureMethod, printWatchEnabledMethod string
+	backlight, usbMount                                               string
+	usbMountedID, usbMountedDev, usbEjectedID                         string
+	approvedServices                                                  []string
+	change                                                            sync.Mutex
+	hardwareDraft                                                     *hardwareDraft
 }
 
 type connectionStatus struct {
@@ -90,6 +91,8 @@ func (p *platform) register(methods map[string]method) {
 	methods["web.set"] = p.changeMethod(params(p.webSet))
 	methods["service.get"] = params(p.serviceGet)
 	methods["service.set"] = p.changeMethod(params(p.serviceSet))
+	methods["print_watch.get"] = params(p.printWatchGet)
+	methods["print_watch.set"] = p.changeMethod(params(p.printWatchSet))
 	methods["timezone.get"] = noParams(p.timezoneGet)
 	methods["timezone.set"] = p.changeMethod(params(p.timezoneSet))
 	methods["sleep.get"] = noParams(p.sleepGet)

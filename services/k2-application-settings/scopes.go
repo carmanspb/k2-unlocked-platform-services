@@ -18,7 +18,7 @@ import (
 	"github.com/carmanspb/k2-unlocked-platform-services/internal/bootfile"
 )
 
-var scopes = []string{"printer", "moonraker", "camera", "touchscreen", "creality-bridge"}
+var scopes = []string{"printer", "moonraker", "camera", "touchscreen", "creality-bridge", "print-watch"}
 
 func scopePrefix(scope string) string {
 	if scope == "printer" {
@@ -33,8 +33,16 @@ func targetInScope(scope, target string) bool {
 		return validPath(target) && !strings.Contains(target, "/") && strings.HasSuffix(target, ".cfg") && target != "moonraker.conf"
 	case "moonraker":
 		return target == "moonraker.conf"
+	case "touchscreen":
+		return target == "k2-unlocked-services/native-screen.cfg"
+	case "camera":
+		return target == "k2-unlocked-services/camera.json"
+	case "creality-bridge":
+		return target == "k2-unlocked-services/creality-bridge.json"
+	case "print-watch":
+		return target == "k2-unlocked-services/print-watch.cfg"
 	default:
-		return strings.HasPrefix(target, scopePrefix(scope))
+		return false
 	}
 }
 

@@ -82,6 +82,68 @@ func migrateLegacyConfig(config, storage *os.Root) error {
 	return config.Remove("printer")
 }
 
+// Move known native service settings into their shared editor directory.
+// Preserve unknown files in the old directories for manual review.
+func migrateServiceConfig(config, storage *os.Root) error {
+	files := []legacyMove{
+		{"touchscreen/native-screen.cfg", "k2-unlocked-services/native-screen.cfg"},
+		{"touchscreen/native-screen-settings.json", "k2-unlocked-services/native-screen-settings.json"},
+		{"camera/camera.json", "k2-unlocked-services/camera.json"},
+		{"creality-bridge/creality-bridge.json", "k2-unlocked-services/creality-bridge.json"},
+	}
+	var moves []legacyMove
+	for _, item := range files {
+		info, err := config.Lstat(item.from)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("unsupported service setting %s", item.from)
+		}
+		if _, err := config.Lstat(item.to); err == nil {
+			return fmt.Errorf("new service setting %s already exists", item.to)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		moves = append(moves, item)
+	}
+	if len(moves) == 0 {
+		return nil
+	}
+	newDir, err := bootfile.OpenDir(config, "k2-unlocked-services")
+	if err != nil {
+		return err
+	}
+	defer newDir.Close()
+	backups, err := bootfile.OpenDir(storage, backupDir)
+	if err != nil {
+		return err
+	}
+	defer backups.Close()
+	oldDirs := map[string]bool{"touchscreen": true, "camera": true, "creality-bridge": true}
+	if err := backupConfigTreeSelected(config, backups, "service-layout", "config", time.Now(),
+		func(name string) bool { return oldDirs[name] }); err != nil {
+		return fmt.Errorf("back up service settings: %w", err)
+	}
+	for _, item := range moves {
+		if err := config.Rename(item.from, item.to); err != nil {
+			return err
+		}
+	}
+	for name := range oldDirs {
+		entries, err := readDirectory(config, name)
+		if err == nil && len(entries) == 0 {
+			if err := config.Remove(name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 type legacyMove struct{ from, to string }
 
 type legacyMovePlan struct {

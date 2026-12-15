@@ -6,6 +6,54 @@ import (
 	"testing"
 )
 
+func TestMigrateServiceConfigPreservesSettingsAndRejectsCollision(t *testing.T) {
+	storage, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer storage.Close()
+	base := ".k2-unlocked/printer_data/config"
+	for _, name := range []string{backupDir, base + "/k2-unlocked-services",
+		base + "/touchscreen", base + "/camera", base + "/creality-bridge"} {
+		if err := storage.MkdirAll(name, 0750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config, err := os.OpenRoot(filepath.Join(storage.Name(), base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer config.Close()
+	writeConfig(t, config, "touchscreen/native-screen.cfg", "custom screen")
+	writeConfig(t, config, "touchscreen/native-screen-settings.json", "custom preferences")
+	writeConfig(t, config, "camera/camera.json", "custom camera")
+	writeConfig(t, config, "creality-bridge/creality-bridge.json", "custom bridge")
+	writeConfig(t, config, "camera/notes.txt", "keep this")
+	writeConfig(t, config, "k2-unlocked-services/camera.json", "newer camera")
+	if err := migrateServiceConfig(config, storage); err == nil {
+		t.Fatal("accepted conflicting camera config")
+	}
+	expectConfig(t, config, "touchscreen/native-screen.cfg", "custom screen")
+	if err := config.Remove("k2-unlocked-services/camera.json"); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateServiceConfig(config, storage); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"native-screen.cfg":           "custom screen",
+		"native-screen-settings.json": "custom preferences",
+		"camera.json":                 "custom camera",
+		"creality-bridge.json":        "custom bridge",
+	} {
+		expectConfig(t, config, "k2-unlocked-services/"+name, content)
+	}
+	expectConfig(t, config, "camera/notes.txt", "keep this")
+	if err := migrateServiceConfig(config, storage); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMigrateLegacyConfigPreservesLocalSettings(t *testing.T) {
 	storage, err := os.OpenRoot(t.TempDir())
 	if err != nil {
