@@ -154,6 +154,12 @@ func readScopeState(state *os.Root, name string) (map[string]string, error) {
 			flat = strings.TrimPrefix(target, "klipper/")
 		} else if name == "moonraker.json" && target == "moonraker/moonraker.conf" {
 			flat = "moonraker.conf"
+		} else if name == "camera.json" && target == "camera/camera.json" {
+			flat = "k2-unlocked-services/camera.json"
+		} else if name == "touchscreen.json" && target == "touchscreen/native-screen.cfg" {
+			flat = "k2-unlocked-services/native-screen.cfg"
+		} else if name == "creality-bridge.json" && target == "creality-bridge/creality-bridge.json" {
+			flat = "k2-unlocked-services/creality-bridge.json"
 		}
 		if !validPath(flat) {
 			return nil, errors.New("invalid migrated scoped settings state")
@@ -308,7 +314,7 @@ func updateScope(defaults, target, storage, state *os.Root, model, scope string,
 			tree := target
 			prefix := "config"
 			if scope != "printer" && scope != "moonraker" {
-				child := strings.TrimSuffix(scopePrefix(scope), "/")
+				child := "k2-unlocked-services"
 				tree, err = bootfile.OpenDir(target, child)
 				if err != nil {
 					return err
@@ -321,6 +327,9 @@ func updateScope(defaults, target, storage, state *os.Root, model, scope string,
 				include = func(name string) bool { return strings.HasSuffix(name, ".cfg") }
 			} else if scope == "moonraker" {
 				include = func(name string) bool { return name == "moonraker.conf" }
+			} else {
+				filename := strings.TrimPrefix(change.entry.name, "k2-unlocked-services/")
+				include = func(name string) bool { return name == filename }
 			}
 			if err := backupConfigTreeSelected(tree, backups, scope, prefix, time.Now(), include); err != nil {
 				return fmt.Errorf("back up settings before %s update: %w", scope, err)
