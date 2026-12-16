@@ -102,10 +102,14 @@ type captureSession struct {
 }
 
 func newCaptureSession(base string) (*captureSession, error) {
+	return newCaptureSessionNamed(base, "rise-")
+}
+
+func newCaptureSessionNamed(base, prefix string) (*captureSession, error) {
 	if err := os.MkdirAll(base, 0700); err != nil {
 		return nil, err
 	}
-	dir, err := os.MkdirTemp(base, "rise-")
+	dir, err := os.MkdirTemp(base, prefix)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +129,7 @@ func (c *captureSession) record(frame frameTrace) error {
 	return c.enc.Encode(frame)
 }
 
-func (c *captureSession) close(summary metrics) error {
+func (c *captureSession) close(summary any) error {
 	data, err := json.MarshalIndent(summary, "", "  ")
 	if err == nil {
 		err = os.WriteFile(filepath.Join(c.dir, "summary.json"), data, 0600)

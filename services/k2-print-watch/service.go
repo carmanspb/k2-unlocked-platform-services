@@ -9,22 +9,26 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
 )
 
 type service struct {
-	config    config
-	client    *http.Client
-	mu        sync.Mutex
-	enabled   bool
-	active    bool
-	cancel    context.CancelFunc
-	done      chan struct{}
-	lastError string
-	metrics   metrics
-	startedAt time.Time
+	config       config
+	client       *http.Client
+	mu           sync.Mutex
+	enabled      bool
+	active       bool
+	cancel       context.CancelFunc
+	done         chan struct{}
+	lastError    string
+	metrics      metrics
+	startedAt    time.Time
+	printEnabled bool
+	printing     *printSession
+	printLast    failedPrintStatus
 }
 
 type metrics struct {
@@ -66,10 +70,28 @@ func newService(c config) *service {
 	if c.CPUTicksPerSecond == 0 {
 		c.CPUTicksPerSecond = 100
 	}
-	return &service{config: c, client: &http.Client{}, enabled: c.Enabled}
+	return &service{config: c, client: &http.Client{}, enabled: c.Enabled, printEnabled: c.PrintEnabled}
 }
 
 func (s *service) start(ctx context.Context) (bool, error) {
+	s.mu.Lock()
+	if !s.enabled || s.active {
+		defer s.mu.Unlock()
+		if s.active {
+			return false, errors.New("bed rise already active")
+		}
+		return false, nil
+	}
+	s.mu.Unlock()
+	if err := s.pausePrint(ctx); err != nil {
+		return false, err
+	}
+	bedStarted := false
+	defer func() {
+		if !bedStarted {
+			s.resumePrint()
+		}
+	}()
 	s.mu.Lock()
 	if !s.enabled {
 		s.mu.Unlock()
@@ -123,6 +145,7 @@ func (s *service) start(ctx context.Context) (bool, error) {
 	default:
 	}
 	go s.monitor(runCtx, cancel, done, runner, startedAt, capture)
+	bedStarted = true
 	return true, nil
 }
 
@@ -146,6 +169,7 @@ func (s *service) finish(done chan struct{}, err error) {
 }
 
 func (s *service) end(ctx context.Context) error {
+	defer s.resumePrint()
 	s.mu.Lock()
 	cancel, done := s.cancel, s.done
 	startedAt := s.startedAt
@@ -164,9 +188,13 @@ func (s *service) end(ctx context.Context) error {
 }
 
 func (s *service) frame(ctx context.Context) ([]byte, error) {
+	return s.frameURL(ctx, s.config.CameraURL)
+}
+
+func (s *service) frameURL(ctx context.Context, cameraURL string) ([]byte, error) {
 	requestCtx, cancel := context.WithTimeout(ctx, s.config.cameraTimeout())
 	defer cancel()
-	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, s.config.CameraURL, nil)
+	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, cameraURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -190,9 +218,13 @@ func (s *service) frame(ctx context.Context) ([]byte, error) {
 }
 
 func (s *service) notify(ctx context.Context) error {
+	return s.notifyURL(ctx, s.config.ResultURL)
+}
+
+func (s *service) notifyURL(ctx context.Context, resultURL string) error {
 	requestCtx, cancel := context.WithTimeout(ctx, s.config.resultTimeout())
 	defer cancel()
-	req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, s.config.ResultURL, strings.NewReader("{}"))
+	req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, resultURL, strings.NewReader("{}"))
 	if err != nil {
 		return err
 	}
@@ -220,16 +252,30 @@ func (s *service) notify(ctx context.Context) error {
 }
 
 type status struct {
-	Enabled   bool    `json:"enabled"`
-	Active    bool    `json:"active"`
-	LastError string  `json:"last_error,omitempty"`
-	Metrics   metrics `json:"metrics"`
+	Enabled     bool              `json:"enabled"`
+	Active      bool              `json:"active"`
+	LastError   string            `json:"last_error,omitempty"`
+	Metrics     metrics           `json:"metrics"`
+	FailedPrint failedPrintStatus `json:"failed_print"`
 }
 
 func (s *service) status() status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return status{Enabled: s.enabled, Active: s.active, LastError: s.lastError, Metrics: s.metrics}
+	failed := s.printLast
+	failed.Enabled = s.printEnabled
+	failed.Available = s.failedPrintAvailable()
+	failed.Active = s.printing != nil
+	if s.printing != nil {
+		failed = s.printing.status
+		failed.Enabled = s.printEnabled
+		failed.Available = s.failedPrintAvailable()
+		failed.Active = true
+		failed.Monitoring = s.printing.done != nil
+	}
+	failed.LastFrames = append([]frameTrace(nil), failed.LastFrames...)
+	failed.PlannedMS = append([]int64(nil), failed.PlannedMS...)
+	return status{Enabled: s.enabled, Active: s.active, LastError: s.lastError, Metrics: s.metrics, FailedPrint: failed}
 }
 
 func (s *service) featureState(feature string) (any, error) {
@@ -240,7 +286,10 @@ func (s *service) featureState(feature string) (any, error) {
 		s.mu.Unlock()
 		return map[string]any{"feature": feature, "available": true, "enabled": enabled}, nil
 	case "failed_print":
-		return map[string]any{"feature": feature, "available": false, "enabled": false}, nil
+		s.mu.Lock()
+		available, enabled := s.failedPrintAvailable(), s.printEnabled
+		s.mu.Unlock()
+		return map[string]any{"feature": feature, "available": available, "enabled": available && enabled}, nil
 	default:
 		return nil, errors.New("unsupported feature")
 	}
@@ -259,5 +308,19 @@ func (s *service) setEnabled(ctx context.Context, enabled bool) error {
 func (s *service) shutdown() {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+	_ = s.printEnd(ctx)
 	_ = s.end(ctx)
+}
+
+func (s *service) failedPrintAvailable() bool {
+	if s.config.PrintModelPath == "" || s.config.PrintResultURL == "" {
+		return false
+	}
+	for _, ext := range []string{".param", ".bin"} {
+		info, err := os.Stat(s.config.PrintModelPath + ext)
+		if err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+	}
+	return true
 }

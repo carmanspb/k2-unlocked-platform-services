@@ -12,11 +12,13 @@ func TestAgentRegistersMethodsWithoutSubscription(t *testing.T) {
 	client, moonraker := net.Pipe()
 	defer client.Close()
 	defer moonraker.Close()
-	c := config{AgentName: "k2-print-watch", StartMethod: "print_watch_bed_rise_start", EndMethod: "print_watch_bed_rise_end"}
+	c := config{AgentName: "k2-print-watch", StartMethod: "print_watch_bed_rise_start", EndMethod: "print_watch_bed_rise_end",
+		PrintStartMethod: "print_watch_print_started", LayerStartMethod: "print_watch_layer_started", PrintEndMethod: "print_watch_print_ended"}
 	done := make(chan error, 1)
 	go func() {
 		reader := bufio.NewReader(moonraker)
-		for _, want := range []string{"server.connection.identify", "connection.register_remote_method", "connection.register_remote_method"} {
+		for _, want := range []string{"server.connection.identify", "connection.register_remote_method", "connection.register_remote_method",
+			"connection.register_remote_method", "connection.register_remote_method", "connection.register_remote_method"} {
 			data, err := reader.ReadBytes(3)
 			if err != nil {
 				done <- err
