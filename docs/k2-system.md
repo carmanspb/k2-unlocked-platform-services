@@ -21,6 +21,13 @@ the `moonraker` group. This socket accepts only `service.get` and
 Its service list comes from `moonraker_services`. The general socket
 keeps its existing permissions and `approved_services` scope.
 
+The general socket also exposes `print_watch.get` and `print_watch.set` for
+the touchscreen. K2 System forwards the arguments through Moonraker and
+returns the Print Watch agent's result. Print Watch owns feature validation,
+availability, and state. The `print-watch-agent`, `print-watch-feature-method`,
+and `print-watch-enabled-method` startup flags select the agent and method
+names when they differ from Print Watch's config.
+
 Send one newline-terminated JSON object with `version: 1` and a
 `method` from the table. Include a `params` object for methods that take
 parameters. The server sends one line with `result` or
@@ -56,6 +63,8 @@ parameters, backend response contents, and raw backend errors are not logged.
 | `web.set` | `id` (`fluidd` or `mainsail`) | Applies the installed client and returns its `id`. | Validates the installed web root and updates the persistent UDISK link `system/platform/web-current` and the runtime link. The saved selection is used at boot. |
 | `service.get` | `id` | Returns `running` and `enabled` for a build-approved OpenRC service. | Reads OpenRC's started state and default runlevel on request. |
 | `service.set` | `id`, `action`, optional `transaction` | Applies `start`, `stop`, `restart`, `enable`, or `disable` and returns the resulting `running` and `enabled` state. For a staged hardware change, use `id: k2-klipper`, `action: restart`, and its transaction token. | A staged restart checks for concurrent config edits, writes the managed files, and asks OpenRC to restart Klipper once. A failed restart restores the original files. OpenRC manages runtime state and default runlevel membership. |
+| `print_watch.get` | Arguments passed to Print Watch, currently `feature` | Returns the agent's feature state unchanged. | Relays to Print Watch through Moonraker. |
+| `print_watch.set` | Arguments passed to Print Watch, currently `feature` and `enabled` | Returns the agent's result unchanged. | Relays to Print Watch through Moonraker; does not change the OpenRC service. |
 | `ethernet.status` | None | Returns carrier `link` and interface `addresses`. | Reads live interface state. Carrier and an assigned address are separate. |
 | `wifi.status` | None | Returns `state`, `ssid`, `addresses`, and `rssi` when available. | Reads live supplicant and interface state. |
 | `wifi.scan` | None | Returns a bounded `networks` list with `ssid`, `bssid`, `frequency`, `signal`, and `flags`. | Requests a scan through the supplicant. |

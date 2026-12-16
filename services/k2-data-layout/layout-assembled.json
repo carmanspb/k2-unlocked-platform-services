@@ -66,24 +66,9 @@
       "mode": "0700"
     },
     {
-      "path": ".k2-unlocked/printer_data/config/touchscreen",
+      "path": ".k2-unlocked/printer_data/config/k2-unlocked-services",
       "mode": "2770",
-      "application": "touchscreen",
-      "user": "touchscreen",
-      "group": "k2-config"
-    },
-    {
-      "path": ".k2-unlocked/printer_data/config/camera",
-      "mode": "2770",
-      "application": "camera",
-      "user": "camera",
-      "group": "k2-config"
-    },
-    {
-      "path": ".k2-unlocked/printer_data/config/creality-bridge",
-      "mode": "2770",
-      "application": "creality-bridge",
-      "user": "creality-bridge",
+      "user": "root",
       "group": "k2-config"
     },
     {

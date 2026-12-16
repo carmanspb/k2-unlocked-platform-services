@@ -87,6 +87,9 @@ func TestReadScopeStateMigratesLegacyDigestKeys(t *testing.T) {
 	for _, test := range []struct{ name, old, target string }{
 		{"printer.json", "klipper/printer.cfg", "printer.cfg"},
 		{"moonraker.json", "moonraker/moonraker.conf", "moonraker.conf"},
+		{"camera.json", "camera/camera.json", "k2-unlocked-services/camera.json"},
+		{"touchscreen.json", "touchscreen/native-screen.cfg", "k2-unlocked-services/native-screen.cfg"},
+		{"creality-bridge.json", "creality-bridge/creality-bridge.json", "k2-unlocked-services/creality-bridge.json"},
 	} {
 		oldDigest := settingsDigest([]byte("original default"))
 		encoded, err := json.Marshal(map[string]string{test.old: oldDigest})
@@ -102,6 +105,42 @@ func TestReadScopeStateMigratesLegacyDigestKeys(t *testing.T) {
 		if err != nil || !strings.Contains(string(persisted), test.target) || strings.Contains(string(persisted), test.old) {
 			t.Fatalf("%s persisted state = %q, %v", test.name, persisted, err)
 		}
+	}
+}
+
+func TestServiceScopeBacksUpOnlyItsLiveSetting(t *testing.T) {
+	f := newVersionFixture(t)
+	for _, root := range []*os.Root{f.defaults, f.target} {
+		if err := root.MkdirAll("k2-unlocked-services", 0770); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.defaults.MkdirAll("camera", 0770); err != nil {
+		t.Fatal(err)
+	}
+	writeConfig(t, f.defaults, "camera/camera.json", "default v2")
+	writeConfig(t, f.target, "k2-unlocked-services/camera.json", "local camera")
+	writeConfig(t, f.target, "k2-unlocked-services/creality-bridge.json", "private bridge")
+	previous, err := json.Marshal(map[string]string{"camera/camera.json": settingsDigest([]byte("default v1"))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeConfig(t, f.state, "camera.json", string(previous))
+	entries := []setting{{Source: "camera/camera.json", Target: "k2-unlocked-services/camera.json"}}
+	if err := updateScope(f.defaults, f.target, f.storage, f.state, "K2Plus", "camera", entries, true); err != nil {
+		t.Fatal(err)
+	}
+	expectConfig(t, f.target, "k2-unlocked-services/camera.json", "default v2")
+	entriesOnDisk, err := fs.ReadDir(f.backups.FS(), ".")
+	if err != nil || len(entriesOnDisk) != 1 {
+		t.Fatalf("expected one camera backup: %v, %v", entriesOnDisk, err)
+	}
+	archive := readArchive(t, filepath.Join(f.backups.Name(), entriesOnDisk[0].Name()))
+	if string(archive["config/k2-unlocked-services/camera.json"]) != "local camera" {
+		t.Fatalf("camera backup missing live setting: %v", archive)
+	}
+	if _, ok := archive["config/k2-unlocked-services/creality-bridge.json"]; ok {
+		t.Fatal("camera backup included Bridge setting")
 	}
 }
 
