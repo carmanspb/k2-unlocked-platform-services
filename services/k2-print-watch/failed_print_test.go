@@ -156,3 +156,90 @@ func TestBedRiseTemporarilyReplacesPrintModel(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestFailedPrintRecoversAtNextLayerAfterCameraError(t *testing.T) {
+	first := make(chan struct{}, 1)
+	var requests atomic.Int32
+	camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			first <- struct{}{}
+			return
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write([]byte{0xff, 0xd8, 0xff, 0xd9})
+	}))
+	defer camera.Close()
+	alert := make(chan struct{}, 1)
+	result := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"result":{"accepted":true}}`))
+		alert <- struct{}{}
+	}))
+	defer result.Close()
+	dir := t.TempDir()
+	model := filepath.Join(dir, "failed-print")
+	for _, suffix := range []string{".param", ".bin"} {
+		if err := os.WriteFile(model+suffix, []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runner := filepath.Join(dir, "runner")
+	if err := os.WriteFile(runner, []byte("#!/bin/sh\nprintf 'R\\000\\000\\000\\100\\000\\000\\000\\100'\nsleep 2\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	c := config{RunnerPath: runner, PrintModelPath: model, PrintCameraURL: camera.URL,
+		PrintResultURL: result.URL, PrintThreshold: 0.7, PrintEnabled: true,
+		CameraTimeoutMS: 1000, InferenceTimeoutMS: 1000, ResultTimeoutMS: 1000,
+		ModelLoadTimeoutMS: 1000, MinLayerMS: 10000, CaptureIntervalMS: 5000}
+	s := newService(c)
+	if started, err := s.printStart(); err != nil || !started {
+		t.Fatalf("start: %v, %v", started, err)
+	}
+	defer func() { _ = s.printEnd(context.Background()) }()
+	s.layerStart()
+	select {
+	case <-first:
+	case <-time.After(time.Second):
+		t.Fatal("first camera request missing")
+	}
+	s.layerStart()
+	select {
+	case <-alert:
+	case <-time.After(2 * time.Second):
+		t.Fatal("monitor did not recover on the next layer")
+	}
+	if requests.Load() != 3 {
+		t.Fatalf("camera requests = %d, want failed request and two confirmation frames", requests.Load())
+	}
+}
+
+func TestQueuedLayerReplacementDoesNotBlock(t *testing.T) {
+	s := newService(config{})
+	session := &printSession{events: make(chan layerEvent, 1), done: make(chan struct{})}
+	s.printing = session
+	stop := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-session.events:
+				s.mu.Lock()
+				s.mu.Unlock()
+			case <-stop:
+				return
+			}
+		}
+	}()
+	defer close(stop)
+	finished := make(chan struct{})
+	go func() {
+		for i := 0; i < 1000; i++ {
+			s.layerStart()
+		}
+		close(finished)
+	}()
+	select {
+	case <-finished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("queued layer replacement blocked")
+	}
+}

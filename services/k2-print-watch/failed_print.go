@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"math"
 	"os"
@@ -193,8 +194,14 @@ func (s *service) layerStart() bool {
 		select {
 		case session.events <- event:
 		default:
-			<-session.events
-			session.events <- event
+			select {
+			case <-session.events:
+			default:
+			}
+			select {
+			case session.events <- event:
+			default:
+			}
 		}
 	}
 	return true
@@ -363,24 +370,29 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 						s.mu.Unlock()
 						log.Printf("failed print frame failed: %v", err)
 					}
-					return
+					if !errors.Is(err, errCameraFrame) {
+						return
+					}
+				} else {
+					select {
+					case event := <-session.events:
+						applyLayer(event)
+						continue
+					default:
+					}
 				}
-				select {
-				case event := <-session.events:
-					applyLayer(event)
-					continue
-				default:
-				}
-				if frame.Score >= s.config.PrintThreshold {
+				if err == nil && frame.Score >= s.config.PrintThreshold {
 					frameNumber++
 					confirm, err := s.printFrame(ctx, session, runner, state, frameNumber)
 					if err != nil {
 						if ctx.Err() == nil {
 							log.Printf("failed print confirmation failed: %v", err)
 						}
-						return
+						if !errors.Is(err, errCameraFrame) {
+							return
+						}
 					}
-					if confirm.Score >= s.config.PrintThreshold {
+					if err == nil && confirm.Score >= s.config.PrintThreshold {
 						alerted = true
 						s.printAlert(ctx, session)
 					}
@@ -400,11 +412,13 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 	}
 }
 
+var errCameraFrame = errors.New("camera frame unavailable")
+
 func (s *service) printFrame(ctx context.Context, session *printSession, runner *modelRunner, state *monitorState, number int) (frameTrace, error) {
 	requested := time.Now()
 	jpeg, err := s.frameURL(ctx, s.config.PrintCameraURL)
 	if err != nil {
-		return frameTrace{}, err
+		return frameTrace{}, fmt.Errorf("%w: %v", errCameraFrame, err)
 	}
 	received := time.Now()
 	frame, err := s.processFrame(session.cancel, runner, state, number, jpeg, requested, received)
@@ -421,6 +435,7 @@ func (s *service) printFrame(ctx context.Context, session *printSession, runner 
 	s.mu.Lock()
 	session.status.Frames++
 	session.status.LastScore = frame.Score
+	session.status.LastError = ""
 	session.status.LastFrames = append(session.status.LastFrames, frame)
 	if len(session.status.LastFrames) > 2 {
 		session.status.LastFrames = session.status.LastFrames[1:]
