@@ -15,6 +15,19 @@ SPEC.loader.exec_module(PACKAGER)
 
 
 class ServiceVersionTests(unittest.TestCase):
+    def test_print_watch_packages_linked_ijg_notice(self):
+        files = PACKAGER.service_files("k2-print-watch")
+        licenses = {target: Path(source) for source, target in files.items()
+                    if target.startswith("usr/share/licenses/k2-print-watch/")}
+        self.assertEqual(set(licenses), {
+            "usr/share/licenses/k2-print-watch/ncnn-LICENSE.txt",
+            "usr/share/licenses/k2-print-watch/libjpeg-turbo-LICENSE.md",
+            "usr/share/licenses/k2-print-watch/libjpeg-turbo-README.ijg",
+        })
+        self.assertTrue(all(source.is_file() for source in licenses.values()))
+        self.assertIn("libjpeg-turbo-README.ijg",
+                      licenses["usr/share/licenses/k2-print-watch/libjpeg-turbo-LICENSE.md"].read_text())
+
     def test_matching_payload_is_reused_and_corrupt_cache_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

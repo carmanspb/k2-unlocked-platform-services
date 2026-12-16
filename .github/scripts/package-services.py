@@ -32,6 +32,8 @@ SERVICES = {
             "usr/share/licenses/k2-print-watch/ncnn-LICENSE.txt",
         "services/k2-print-watch/runner/licenses/libjpeg-turbo-LICENSE.md":
             "usr/share/licenses/k2-print-watch/libjpeg-turbo-LICENSE.md",
+        "services/k2-print-watch/runner/licenses/libjpeg-turbo-README.ijg":
+            "usr/share/licenses/k2-print-watch/libjpeg-turbo-README.ijg",
     },
     "k2-system": {},
     "k2-unlocked-ngnix-config": {
