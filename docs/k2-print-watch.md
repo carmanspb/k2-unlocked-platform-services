@@ -174,8 +174,12 @@ If a score reaches `failed_print_threshold`, the service requests a second
 camera frame immediately after inference. It sends one empty JSON notification
 to `failed_print_result_url` only when the confirmation frame also crosses
 the threshold. `failed_print_observe_only=true` records the detection without
-notifying. The endpoint uses the same `{"result":{"accepted":true}}` response
-contract as debris detection. Print end or feature disable unloads the model.
+notifying. By default, the service POSTs `{}` to
+`/printer/print_watch/failed`. Klipper schedules its existing `PAUSE` command
+and runs it only if the print is still active when the command executes. The
+endpoint uses the same `{"result":{"accepted":true}}` response contract as
+debris detection; acceptance does not guarantee that `PAUSE` ran. Print end or
+feature disable unloads the model.
 Bed-rise inspection takes priority: it unloads the failed-print model before
 loading debris detection, then resumes failed-print monitoring afterward.
 Only one runner is resident at a time.
