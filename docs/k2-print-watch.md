@@ -130,7 +130,8 @@ curl -sS -X POST http://127.0.0.1:7125/server/extensions/request \
 
 `print_watch_set_enabled` accepts `{"feature":"bed_debris","enabled":true}` or
 `{"feature":"bed_debris","enabled":false}` as `arguments`. The setting is
-process-local and resets to the configured boot default on restart.
+saved to the live `k2-unlocked-services/print-watch.cfg` file and restored on
+restart. The same applies to `feature:"failed_print"`.
 `print_watch_camera_probe` requests
 one AI JPEG and reports size and latency without loading a model. Status
 reads do not drive monitoring.
@@ -147,9 +148,10 @@ The touchscreen uses K2 System's local socket API:
 | `print_watch.set` | `feature: "failed_print"`, `enabled` (boolean) | Enables or disables failed-print monitoring while keeping the service running. Enabling without model files leaves it unavailable. |
 
 `enabled` controls bed-debris identification; `failed_print_enabled` controls
-failed-print identification. Set either in the config for the boot default,
-or call K2 System's `print_watch.set` to
-change the running service. Disabling cancels an active check and unloads
+failed-print identification. K2 System's `print_watch.set` changes the running
+service and saves the requested value in the live config. If the config cannot
+be saved, the API returns an error and keeps the previous switch value.
+Disabling cancels an active check and unloads
 its model. The touchscreen reads and changes the state through K2 System;
 it does not contact Moonraker or Print Watch directly. Neither operation
 changes the OpenRC service state.

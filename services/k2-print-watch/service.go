@@ -17,6 +17,7 @@ import (
 
 type service struct {
 	config       config
+	configPath   string
 	client       *http.Client
 	mu           sync.Mutex
 	enabled      bool
@@ -297,6 +298,14 @@ func (s *service) featureState(feature string) (any, error) {
 
 func (s *service) setEnabled(ctx context.Context, enabled bool) error {
 	s.mu.Lock()
+	if s.enabled == enabled {
+		s.mu.Unlock()
+		return nil
+	}
+	if err := saveFeatureSwitch(s.configPath, "enabled", enabled); err != nil {
+		s.mu.Unlock()
+		return err
+	}
 	s.enabled = enabled
 	s.mu.Unlock()
 	if !enabled {
