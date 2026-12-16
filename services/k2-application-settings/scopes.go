@@ -156,8 +156,6 @@ func readScopeState(state *os.Root, name string) (map[string]string, error) {
 			flat = "moonraker.conf"
 		} else if name == "camera.json" && target == "camera/camera.json" {
 			flat = "k2-unlocked-services/camera.json"
-		} else if name == "touchscreen.json" && (target == "touchscreen/native-screen.cfg" || target == "k2-unlocked-services/native-screen.cfg") {
-			flat = "k2-unlocked-services/touchscreen.cfg"
 		} else if name == "creality-bridge.json" && target == "creality-bridge/creality-bridge.json" {
 			flat = "k2-unlocked-services/creality-bridge.json"
 		}

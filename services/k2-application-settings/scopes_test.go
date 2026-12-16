@@ -88,8 +88,6 @@ func TestReadScopeStateMigratesLegacyDigestKeys(t *testing.T) {
 		{"printer.json", "klipper/printer.cfg", "printer.cfg"},
 		{"moonraker.json", "moonraker/moonraker.conf", "moonraker.conf"},
 		{"camera.json", "camera/camera.json", "k2-unlocked-services/camera.json"},
-		{"touchscreen.json", "touchscreen/native-screen.cfg", "k2-unlocked-services/touchscreen.cfg"},
-		{"touchscreen.json", "k2-unlocked-services/native-screen.cfg", "k2-unlocked-services/touchscreen.cfg"},
 		{"creality-bridge.json", "creality-bridge/creality-bridge.json", "k2-unlocked-services/creality-bridge.json"},
 	} {
 		oldDigest := settingsDigest([]byte("original default"))
