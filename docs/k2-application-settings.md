@@ -75,7 +75,11 @@ calibration or macros. Run configuration upgrades only in an idle printer
 maintenance window, and restart dependent applications after the settings
 service succeeds.
 
-The service does not create destination directories.
+The service does not create destination directories. Before provisioning
+native service settings in `config/k2-unlocked-services/`, it verifies a backup
+and moves known files from the former `touchscreen/`, `camera/`, and
+`creality-bridge/` directories. A conflicting destination stops migration;
+unknown files remain in their old directories for review.
 
 Use `udisk_device` in `/etc/conf.d/k2-application-settings` to select a
 different block device. For direct invocation, `-defaults`, `-socket`,

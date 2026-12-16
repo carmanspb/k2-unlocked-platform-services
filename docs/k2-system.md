@@ -14,6 +14,20 @@ use it at boot. The root-owned socket has mode
 local client group access. This group can read the serial and invoke
 privileged operations.
 
+Moonraker uses a separate socket at
+`/run/k2-unlocked/moonraker-services.sock`. Set `service_socket_gid` to
+the `moonraker` group. This socket accepts only `service.get` and
+`service.set`; `service.set` permits only `start`, `stop`, and `restart`.
+Its service list comes from `moonraker_services`. The general socket
+keeps its existing permissions and `approved_services` scope.
+
+The general socket also exposes `print_watch.get` and `print_watch.set` for
+the touchscreen. K2 System forwards the arguments through Moonraker and
+returns the Print Watch agent's result. Print Watch owns feature validation,
+availability, and state. The `print-watch-agent`, `print-watch-feature-method`,
+and `print-watch-enabled-method` startup flags select the agent and method
+names when they differ from Print Watch's config.
+
 Send one newline-terminated JSON object with `version: 1` and a
 `method` from the table. Include a `params` object for methods that take
 parameters. The server sends one line with `result` or
@@ -49,6 +63,8 @@ parameters, backend response contents, and raw backend errors are not logged.
 | `web.set` | `id` (`fluidd` or `mainsail`) | Applies the installed client and returns its `id`. | Validates the installed web root and updates the persistent UDISK link `system/platform/web-current` and the runtime link. The saved selection is used at boot. |
 | `service.get` | `id` | Returns `running` and `enabled` for a build-approved OpenRC service. | Reads OpenRC's started state and default runlevel on request. |
 | `service.set` | `id`, `action`, optional `transaction` | Applies `start`, `stop`, `restart`, `enable`, or `disable` and returns the resulting `running` and `enabled` state. For a staged hardware change, use `id: k2-klipper`, `action: restart`, and its transaction token. | A staged restart checks for concurrent config edits, writes the managed files, and asks OpenRC to restart Klipper once. A failed restart restores the original files. OpenRC manages runtime state and default runlevel membership. |
+| `print_watch.get` | Arguments passed to Print Watch, currently `feature` | Returns the agent's feature state unchanged. | Relays to Print Watch through Moonraker. |
+| `print_watch.set` | Arguments passed to Print Watch, currently `feature` and `enabled` | Returns the agent's result unchanged. | Relays to Print Watch through Moonraker; does not change the OpenRC service. |
 | `ethernet.status` | None | Returns carrier `link` and interface `addresses`. | Reads live interface state. Carrier and an assigned address are separate. |
 | `wifi.status` | None | Returns `state`, `ssid`, `addresses`, and `rssi` when available. | Reads live supplicant and interface state. |
 | `wifi.scan` | None | Returns a bounded `networks` list with `ssid`, `bssid`, `frequency`, `signal`, and `flags`. | Requests a scan through the supplicant. |
@@ -90,8 +106,8 @@ Moonraker HTTP API at `http://127.0.0.1:7125` by default. Use
 `-moonraker` to override it. These backends are required when the
 corresponding methods run.
 
-Set `approved_services` in the OpenRC config to the build's comma-separated
-service IDs. Run `k2-system -help` for path, interface, backend, and probe
+Set `approved_services` and `moonraker_services` in the OpenRC config to
+their respective comma-separated service IDs. Run `k2-system -help` for path, interface, backend, and probe
 overrides. The wpa_supplicant configuration needs a control socket and
 `update_config=1` for saved Wi-Fi connections. Use a persistent network
 profile to load the saved configuration on the next boot. USB formatting needs

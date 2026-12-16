@@ -9,14 +9,15 @@ and boot cleanup services.
 
 | Stage | K2 service | Depends on | Responsibility | Run policy | Base Linux | Developer Boot | Platform | Assembled Firmware |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0 | [k2-bootsplash](k2-bootsplash.md) | Display device available | Play the startup animation and release the display when the selected boot mode is ready. | Starts every boot and exits after handoff or final status | — | Yes | — | Included |
+| 0 | [k2-bootsplash](k2-bootsplash.md) | Display device available | Play the startup animation and release the display when the selected boot mode is ready. | Starts every boot and exits after handoff or final status | — | Yes | — | Yes |
 | 1 | [k2-system](k2-system.md) | Runtime socket directory | Serve local requests and manage verified USB mounts at startup and on block-device events. Stay running. | Starts every boot and stays running | — | Yes | — | Yes |
 | 1 | [k2-data-layout](k2-data-layout.md) | UDISK mounted by Alpine | Verify the mount, then create or repair managed directories, permissions, and links. Finish after preparing the layout. | One-shot on every boot | — | Paths required for inspection | — | Paths required by the selected firmware services |
-| 1 | [k2-boot-cleanup](k2-boot-cleanup.md) | Alpine `localmount` | Restore temporary boot settings for a verified consumed K2 Unlocked one-time boot request. | One-shot on every boot when enabled | — | — | — | Included |
+| 1 | [k2-boot-cleanup](k2-boot-cleanup.md) | Alpine `localmount` | Restore temporary boot settings for a verified consumed K2 Unlocked one-time boot request. | One-shot on every boot when enabled | — | — | — | Yes |
 | 2 | [k2-network](k2-network.md) | `k2-system` for the derived hostname. Wait for verified UDISK when the selected network settings require it. | Set the hostname and prepare the network profile. Finish before Alpine starts its interfaces. | One-shot on every boot | — | Yes | — | Yes |
-| 2 | [k2-application-settings](k2-application-settings.md) | `k2-system` for model selection, `k2-data-layout` for verified storage, and bundled defaults | Seed missing settings, or back up and replace mapped settings after a Config APK version change. | One-shot on every boot and during config upgrades | — | — | — | For selected applications |
+| 2 | [k2-application-settings](k2-application-settings.md) | `k2-system` for model selection, `k2-data-layout` for verified storage, and bundled defaults | Seed missing settings, or back up and replace mapped settings after a Config APK version change. | One-shot on every boot and during config upgrades | — | — | — | Yes |
 | 3 | [k2-dev-wifi](k2-dev-wifi.md) | `k2-data-layout` for verified UDISK and `k2-network` for baseline interface settings | Prepare the staged Wi-Fi profile and radio before Alpine networking starts. Keep the baseline settings when no profile was staged. | One-shot on every boot | — | Yes | — | — |
 | 4 | [k2-ssh-prepare](k2-network.md#ssh-startup) | `k2-data-layout`. Ordered after Alpine networking and before Dropbear. | Prepare persistent Dropbear credentials independently of network startup. | One-shot when started as an SSH dependency | — | — | — | Required by Dropbear in the assembled trial image |
+| 5 | [k2-print-watch](k2-print-watch.md) | Ordered after Camera and Moonraker; no SSH dependency | Receive bed-rise and print-layer events, request camera snapshots, and manage one inference model at a time. | Enabled at boot and stays running; detection features are controlled separately | — | — | — | Yes |
 
 The build columns show which K2 services each build includes or enables.
 Base Linux supplies the base filesystem and packaged Linux services. In the table, **Platform** means the base archive used by firmware assembly.
@@ -71,6 +72,8 @@ The service exits after the handoff or after displaying the final status.
 | `web.set` | Select a web client | Applies the installed client and returns its `id`. |
 | `service.get` | Get service state | Returns `running` and `enabled` for a build-approved OpenRC service. |
 | `service.set` | Change service state | Applies `start`, `stop`, `restart`, `enable`, or `disable` and returns the resulting `running` and `enabled` state. |
+| `print_watch.get` | Get debris detection state | Returns availability and live enabled state for the touchscreen toggle. |
+| `print_watch.set` | Change debris detection state | Relays the toggle to Print Watch without stopping its service. |
 | `ethernet.status` | Get Ethernet status | Returns carrier `link` and interface `addresses`. |
 | `wifi.status` | Get Wi-Fi status | Returns `state`, `ssid`, `addresses`, and `rssi` when available. |
 | `wifi.scan` | Scan for Wi-Fi networks | Returns a bounded `networks` list with `ssid`, `bssid`, `frequency`, `signal`, and `flags`. |
@@ -242,3 +245,12 @@ for the update and recovery contract.
 
 The service exits after provisioning. Applications that need these
 settings wait for it to succeed. Developer Boot leaves this service out.
+
+## k2-print-watch Service
+
+`k2-print-watch` receives bed-rise and print-layer events through Moonraker.
+It loads the selected model, requests camera frames, and reports two-frame
+detections. Bed-rise inspection takes priority over print monitoring; only
+one model is loaded at a time. Debris and failed-print detection have separate
+switches. Models are supplied separately from the service package. See
+[Print Watch](k2-print-watch.md) for setup and API details.

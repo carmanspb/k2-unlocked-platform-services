@@ -18,7 +18,7 @@ import (
 	"github.com/carmanspb/k2-unlocked-platform-services/internal/bootfile"
 )
 
-var scopes = []string{"printer", "moonraker", "camera", "touchscreen", "creality-bridge"}
+var scopes = []string{"printer", "moonraker", "camera", "touchscreen", "creality-bridge", "print-watch"}
 
 func scopePrefix(scope string) string {
 	if scope == "printer" {
@@ -33,8 +33,16 @@ func targetInScope(scope, target string) bool {
 		return validPath(target) && !strings.Contains(target, "/") && strings.HasSuffix(target, ".cfg") && target != "moonraker.conf"
 	case "moonraker":
 		return target == "moonraker.conf"
+	case "touchscreen":
+		return target == "k2-unlocked-services/touchscreen.cfg"
+	case "camera":
+		return target == "k2-unlocked-services/camera.json"
+	case "creality-bridge":
+		return target == "k2-unlocked-services/creality-bridge.json"
+	case "print-watch":
+		return target == "k2-unlocked-services/print-watch.cfg"
 	default:
-		return strings.HasPrefix(target, scopePrefix(scope))
+		return false
 	}
 }
 
@@ -146,6 +154,10 @@ func readScopeState(state *os.Root, name string) (map[string]string, error) {
 			flat = strings.TrimPrefix(target, "klipper/")
 		} else if name == "moonraker.json" && target == "moonraker/moonraker.conf" {
 			flat = "moonraker.conf"
+		} else if name == "camera.json" && target == "camera/camera.json" {
+			flat = "k2-unlocked-services/camera.json"
+		} else if name == "creality-bridge.json" && target == "creality-bridge/creality-bridge.json" {
+			flat = "k2-unlocked-services/creality-bridge.json"
 		}
 		if !validPath(flat) {
 			return nil, errors.New("invalid migrated scoped settings state")
@@ -300,7 +312,7 @@ func updateScope(defaults, target, storage, state *os.Root, model, scope string,
 			tree := target
 			prefix := "config"
 			if scope != "printer" && scope != "moonraker" {
-				child := strings.TrimSuffix(scopePrefix(scope), "/")
+				child := "k2-unlocked-services"
 				tree, err = bootfile.OpenDir(target, child)
 				if err != nil {
 					return err
@@ -313,6 +325,9 @@ func updateScope(defaults, target, storage, state *os.Root, model, scope string,
 				include = func(name string) bool { return strings.HasSuffix(name, ".cfg") }
 			} else if scope == "moonraker" {
 				include = func(name string) bool { return name == "moonraker.conf" }
+			} else {
+				filename := strings.TrimPrefix(change.entry.name, "k2-unlocked-services/")
+				include = func(name string) bool { return name == filename }
 			}
 			if err := backupConfigTreeSelected(tree, backups, scope, prefix, time.Now(), include); err != nil {
 				return fmt.Errorf("back up settings before %s update: %w", scope, err)

@@ -245,6 +245,9 @@ func run() error {
 	if err := migrateLegacyConfig(target, storage); err != nil {
 		return fmt.Errorf("migrate configuration layout: %w", err)
 	}
+	if err := migrateServiceConfig(target, storage); err != nil {
+		return fmt.Errorf("migrate service settings: %w", err)
+	}
 	if len(manifests) == 0 {
 		if err := provisionVersioned(defaults, target, storage, model, entries); err != nil {
 			return err

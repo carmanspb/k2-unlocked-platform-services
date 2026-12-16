@@ -67,8 +67,8 @@ func TestRepairPreservesData(t *testing.T) {
 	if err != nil || string(content) != "old logs" {
 		t.Fatalf("preserved file = %q, %v", content, err)
 	}
-	if _, err := root.Lstat(managedRoot + "/printer_data/config/camera"); err != nil {
-		t.Fatalf("missing camera config directory: %v", err)
+	if _, err := root.Lstat(managedRoot + "/printer_data/config/k2-unlocked-services"); err != nil {
+		t.Fatalf("missing service config directory: %v", err)
 	}
 	link, err := root.Readlink(managedRoot + "/printer_data/gcodes")
 	if err != nil || link != filepath.Join(mount, "printer_data/gcodes") {
@@ -259,8 +259,8 @@ func TestAssembledBridgeDirectoriesAreOptional(t *testing.T) {
 			isolated.Directories = append(isolated.Directories, dir)
 		}
 	}
-	if bridgeCount != 2 {
-		t.Fatalf("expected both Bridge config and state directories, got %d", bridgeCount)
+	if bridgeCount != 1 {
+		t.Fatalf("expected the Bridge state directory, got %d", bridgeCount)
 	}
 	encoded, err := json.Marshal(isolated)
 	if err != nil {

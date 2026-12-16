@@ -6,6 +6,49 @@ import (
 	"testing"
 )
 
+func TestMigrateServiceConfigPreservesSettingsAndRejectsCollision(t *testing.T) {
+	storage, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer storage.Close()
+	base := ".k2-unlocked/printer_data/config"
+	for _, name := range []string{backupDir, base + "/k2-unlocked-services",
+		base + "/camera", base + "/creality-bridge"} {
+		if err := storage.MkdirAll(name, 0750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config, err := os.OpenRoot(filepath.Join(storage.Name(), base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer config.Close()
+	writeConfig(t, config, "camera/camera.json", "custom camera")
+	writeConfig(t, config, "creality-bridge/creality-bridge.json", "custom bridge")
+	writeConfig(t, config, "camera/notes.txt", "keep this")
+	writeConfig(t, config, "k2-unlocked-services/camera.json", "newer camera")
+	if err := migrateServiceConfig(config, storage); err == nil {
+		t.Fatal("accepted conflicting service config")
+	}
+	if err := config.Remove("k2-unlocked-services/camera.json"); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateServiceConfig(config, storage); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"camera.json":          "custom camera",
+		"creality-bridge.json": "custom bridge",
+	} {
+		expectConfig(t, config, "k2-unlocked-services/"+name, content)
+	}
+	expectConfig(t, config, "camera/notes.txt", "keep this")
+	if err := migrateServiceConfig(config, storage); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMigrateLegacyConfigPreservesLocalSettings(t *testing.T) {
 	storage, err := os.OpenRoot(t.TempDir())
 	if err != nil {
@@ -43,7 +86,7 @@ func TestMigrateLegacyConfigPreservesLocalSettings(t *testing.T) {
 		"printer/klipper/custom.cfg":                   "local macro",
 		"printer/klipper/macros/user.cfg":              "nested user macro",
 		"printer/moonraker/moonraker.conf":             "local API settings",
-		"printer/touchscreen/native-screen.cfg":        "screen setting",
+		"printer/touchscreen/touchscreen.cfg":          "screen setting",
 		"printer/camera/camera.json":                   "camera setting",
 		"printer/creality-bridge/creality-bridge.json": "bridge setting",
 	} {
@@ -57,7 +100,7 @@ func TestMigrateLegacyConfigPreservesLocalSettings(t *testing.T) {
 		"custom.cfg":                           "local macro",
 		"macros/user.cfg":                      "nested user macro",
 		"moonraker.conf":                       "local API settings",
-		"touchscreen/native-screen.cfg":        "screen setting",
+		"touchscreen/touchscreen.cfg":          "screen setting",
 		"camera/camera.json":                   "camera setting",
 		"creality-bridge/creality-bridge.json": "bridge setting",
 	} {

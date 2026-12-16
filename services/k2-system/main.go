@@ -132,9 +132,41 @@ func identityMethods(cache *identityCache, fallback string) map[string]method {
 	return methods
 }
 
+func serviceScope(inner method, allowed []string) method {
+	return func(ctx context.Context, params json.RawMessage) (any, *control.APIError) {
+		var request struct{ ID string }
+		if err := json.Unmarshal(params, &request); err != nil {
+			return nil, apiError("invalid_params", "Choose a service.")
+		}
+		for _, name := range allowed {
+			if request.ID == name {
+				return inner(ctx, params)
+			}
+		}
+		return nil, apiError("not_allowed", "This service cannot be controlled here.")
+	}
+}
+
+func moonrakerServiceMethods(methods map[string]method, allowed []string) map[string]method {
+	setService := serviceScope(methods["service.set"], allowed)
+	return map[string]method{
+		"service.get": serviceScope(methods["service.get"], allowed),
+		"service.set": func(ctx context.Context, params json.RawMessage) (any, *control.APIError) {
+			var request struct{ Action string }
+			if err := json.Unmarshal(params, &request); err != nil ||
+				(request.Action != "start" && request.Action != "stop" && request.Action != "restart") {
+				return nil, apiError("invalid_params", "Choose start, stop, or restart.")
+			}
+			return setService(ctx, params)
+		},
+	}
+}
+
 func run() error {
 	socket := flag.String("socket", control.Socket, "local API socket")
 	group := flag.Int("socket-gid", 0, "group authorized to access the system API")
+	serviceSocket := flag.String("service-socket", "/run/k2-unlocked/moonraker-services.sock", "Moonraker service API socket")
+	serviceGroup := flag.Int("service-socket-gid", 0, "group authorized to manage approved services")
 	factory := flag.String("factory-device", "/dev/mmcblk0", "factory eMMC block device")
 	fallback := flag.String("hostname-file", "/etc/hostname", "hostname fallback file")
 	var platform platform
@@ -148,12 +180,23 @@ func run() error {
 	flag.StringVar(&platform.wpaSocket, "wpa-socket", "/run/wpa_supplicant/wlan0", "wpa_supplicant control socket")
 	flag.StringVar(&platform.internetURL, "internet-url", "https://connectivitycheck.gstatic.com/generate_204", "Internet probe URL")
 	flag.StringVar(&platform.moonraker, "moonraker", "http://127.0.0.1:7125", "local Moonraker base URL")
+	flag.StringVar(&platform.printWatchAgent, "print-watch-agent", "k2-print-watch", "Print Watch Moonraker agent name")
+	flag.StringVar(&platform.printWatchFeatureMethod, "print-watch-feature-method", "print_watch_feature_get", "Print Watch feature get method")
+	flag.StringVar(&platform.printWatchEnabledMethod, "print-watch-enabled-method", "print_watch_set_enabled", "Print Watch enable method")
 	flag.StringVar(&platform.backlight, "backlight", "", "backlight sysfs directory, defaults to the only installed panel")
-	approved := flag.String("services", "", "comma-separated approved OpenRC service IDs")
+	approved := flag.String("services", "", "comma-separated services on the system API")
+	moonrakerApproved := flag.String("moonraker-services", "", "comma-separated services on the Moonraker API")
 	flag.Parse()
-	platform.approvedServices = strings.Split(*approved, ",")
+	generalServices := strings.Split(*approved, ",")
+	moonrakerServices := strings.Split(*moonrakerApproved, ",")
+	platform.approvedServices = append(generalServices, moonrakerServices...)
 	listener, err := listen(*socket, *group)
 	if err != nil {
+		return err
+	}
+	serviceListener, err := listen(*serviceSocket, *serviceGroup)
+	if err != nil {
+		listener.Close()
 		return err
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
@@ -161,9 +204,26 @@ func run() error {
 	cache := &identityCache{read: func() (identity, error) { return readFactory(*factory) }}
 	methods := identityMethods(cache, *fallback)
 	platform.register(methods)
+	serviceMethods := moonrakerServiceMethods(methods, moonrakerServices)
+	methods["service.get"] = serviceScope(methods["service.get"], generalServices)
+	methods["service.set"] = serviceScope(methods["service.set"], generalServices)
+	serviceErrors := make(chan error, 1)
+	mainErrors := make(chan error, 1)
+	go func() { serviceErrors <- serve(ctx, serviceListener, serviceMethods) }()
+	go func() { mainErrors <- serve(ctx, listener, methods) }()
 	go platform.watchUSB(ctx)
 	log.Print("K2 System API ready")
-	return serve(ctx, listener, methods)
+	serviceFirst := false
+	select {
+	case err = <-mainErrors:
+	case err = <-serviceErrors:
+		serviceFirst = true
+	}
+	cancel()
+	if serviceFirst {
+		return errors.Join(err, <-mainErrors)
+	}
+	return errors.Join(err, <-serviceErrors)
 }
 
 func main() {

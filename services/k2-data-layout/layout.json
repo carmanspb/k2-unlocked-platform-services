@@ -14,9 +14,7 @@
     {"path": ".k2-unlocked/system/platform/wifi", "mode": "0700"},
     {"path": ".k2-unlocked/system/platform/private", "mode": "0700"},
     {"path": ".k2-unlocked/system/creality-bridge-state", "mode": "0700"},
-    {"path": ".k2-unlocked/printer_data/config/touchscreen", "mode": "2770", "application": "touchscreen"},
-    {"path": ".k2-unlocked/printer_data/config/camera", "mode": "2770", "application": "camera"},
-    {"path": ".k2-unlocked/printer_data/config/creality-bridge", "mode": "2770", "application": "creality-bridge"},
+    {"path": ".k2-unlocked/printer_data/config/k2-unlocked-services", "mode": "2770"},
     {"path": ".k2-unlocked/printer_data/upload-tmp", "mode": "2770", "application": "moonraker"}
   ],
   "shared_directories": [
