@@ -113,6 +113,62 @@ func TestFailedPrintConfirmsFreshFrameAndUnloads(t *testing.T) {
 	}
 }
 
+func TestObserveOnlyContinuesAfterDetection(t *testing.T) {
+	frames := make(chan struct{}, 4)
+	camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write([]byte{0xff, 0xd8, 0xff, 0xd9})
+		frames <- struct{}{}
+	}))
+	defer camera.Close()
+	var notifications atomic.Int32
+	result := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		notifications.Add(1)
+		_, _ = w.Write([]byte(`{"result":{"accepted":true}}`))
+	}))
+	defer result.Close()
+	dir := t.TempDir()
+	model := filepath.Join(dir, "failed-print")
+	for _, suffix := range []string{".param", ".bin"} {
+		if err := os.WriteFile(model+suffix, []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runner := filepath.Join(dir, "runner")
+	if err := os.WriteFile(runner, []byte("#!/bin/sh\nprintf 'R\\000\\000\\000\\100\\000\\000\\000\\100\\000\\000\\000\\100\\000\\000\\000\\100'\nsleep 2\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	c := config{RunnerPath: runner, PrintModelPath: model, PrintCameraURL: camera.URL,
+		PrintResultURL: result.URL, PrintThreshold: 0.7, PrintEnabled: true,
+		PrintObserveOnly: true, CameraTimeoutMS: 1000, InferenceTimeoutMS: 1000,
+		ModelLoadTimeoutMS: 1000, MinLayerMS: 10000, CaptureIntervalMS: 5000}
+	s := newService(c)
+	if started, err := s.printStart(); err != nil || !started {
+		t.Fatalf("start: %v, %v", started, err)
+	}
+	defer func() { _ = s.printEnd(context.Background()) }()
+	for layer := 0; layer < 2; layer++ {
+		if !s.layerStart() {
+			t.Fatal("layer start rejected")
+		}
+		for frame := 0; frame < 2; frame++ {
+			select {
+			case <-frames:
+			case <-time.After(time.Second):
+				t.Fatalf("layer %d stopped after %d frames", layer+1, frame)
+			}
+		}
+		deadline := time.Now().Add(time.Second)
+		for s.status().FailedPrint.Alerts < layer+1 && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	got := s.status().FailedPrint
+	if got.Frames != 4 || got.Alerts != 2 || !got.Monitoring || notifications.Load() != 0 {
+		t.Fatalf("observe-only status = %+v, notifications=%d", got, notifications.Load())
+	}
+}
+
 func TestBedRiseTemporarilyReplacesPrintModel(t *testing.T) {
 	camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()

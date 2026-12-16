@@ -401,7 +401,7 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 						}
 					}
 					if err == nil && confirm.Score >= s.config.PrintThreshold {
-						alerted = true
+						alerted = !s.config.PrintObserveOnly
 						s.printAlert(ctx, session)
 					}
 				}
