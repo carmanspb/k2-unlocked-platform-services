@@ -18,5 +18,7 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	serveAgent(ctx, c, newService(c))
+	s := newService(c)
+	s.configPath = *configPath
+	serveAgent(ctx, c, s)
 }

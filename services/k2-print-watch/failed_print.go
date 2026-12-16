@@ -284,6 +284,14 @@ func (s *service) setPrintEnabled(ctx context.Context, enabled bool) error {
 		s.mu.Unlock()
 		return nil
 	}
+	if s.printEnabled == enabled {
+		s.mu.Unlock()
+		return nil
+	}
+	if err := saveFeatureSwitch(s.configPath, "failed_print_enabled", enabled); err != nil {
+		s.mu.Unlock()
+		return err
+	}
 	s.printEnabled = enabled
 	s.mu.Unlock()
 	if !enabled {
