@@ -44,7 +44,8 @@ func TestConfigurableEndpoints(t *testing.T) {
 
 func TestCFGDefaultAndValidation(t *testing.T) {
 	c, err := readConfig("config.cfg")
-	if err != nil || c.FeatureMethod != "print_watch_feature_get" || c.Threshold != 0.75 {
+	if err != nil || c.FeatureMethod != "print_watch_feature_get" || c.Threshold != 0.75 ||
+		c.PrintStartMethod != "print_watch.print_started" || c.MinLayerMS != 10000 || c.CaptureIntervalMS != 5000 || c.PrintEnabled {
 		t.Fatalf("packaged CFG = %+v, %v", c, err)
 	}
 	path := filepath.Join(t.TempDir(), "invalid.cfg")

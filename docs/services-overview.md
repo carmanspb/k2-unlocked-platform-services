@@ -17,7 +17,7 @@ and boot cleanup services.
 | 2 | [k2-application-settings](k2-application-settings.md) | `k2-system` for model selection, `k2-data-layout` for verified storage, and bundled defaults | Seed missing settings, or back up and replace mapped settings after a Config APK version change. | One-shot on every boot and during config upgrades | — | — | — | Yes |
 | 3 | [k2-dev-wifi](k2-dev-wifi.md) | `k2-data-layout` for verified UDISK and `k2-network` for baseline interface settings | Prepare the staged Wi-Fi profile and radio before Alpine networking starts. Keep the baseline settings when no profile was staged. | One-shot on every boot | — | Yes | — | — |
 | 4 | [k2-ssh-prepare](k2-network.md#ssh-startup) | `k2-data-layout`. Ordered after Alpine networking and before Dropbear. | Prepare persistent Dropbear credentials independently of network startup. | One-shot when started as an SSH dependency | — | — | — | Required by Dropbear in the assembled trial image |
-| 5 | [k2-print-watch](k2-print-watch.md) | Ordered after Camera and Moonraker; no SSH dependency | Receive bed-rise events, request camera snapshots, and manage one inference model. | Enabled at boot and stays running; debris detection is controlled separately | — | — | — | Yes |
+| 5 | [k2-print-watch](k2-print-watch.md) | Ordered after Camera and Moonraker; no SSH dependency | Receive bed-rise and print-layer events, request camera snapshots, and manage one inference model at a time. | Enabled at boot and stays running; detection features are controlled separately | — | — | — | Yes |
 
 The build columns show which K2 services each build includes or enables.
 Base Linux supplies the base filesystem and packaged Linux services. In the table, **Platform** means the base archive used by firmware assembly.
@@ -252,11 +252,9 @@ settings wait for it to succeed. Developer Boot leaves this service out.
 
 ## k2-print-watch Service
 
-`k2-print-watch` stays connected to Moonraker and waits for Klipper's bed-rise
-start and end events. During a rise, it requests camera snapshots, loads one
-model, and reports debris after two consecutive detections. It unloads the
-model when the rise ends or detection is disabled. The model is supplied
-separately from the service package.
-The current enable switch controls debris identification. Failed-print
-identification will have a separate switch when its model and event contract
-are ready. See [Print Watch](k2-print-watch.md) for setup and API details.
+`k2-print-watch` receives bed-rise and print-layer events through Moonraker.
+It loads the selected model, requests camera frames, and reports two-frame
+detections. Bed-rise inspection takes priority over print monitoring; only
+one model is loaded at a time. Debris and failed-print detection have separate
+switches. Models are supplied separately from the service package. See
+[Print Watch](k2-print-watch.md) for setup and API details.

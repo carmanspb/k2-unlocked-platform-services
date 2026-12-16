@@ -89,7 +89,7 @@ func (a *agent) register(c config) error {
 	}); err != nil {
 		return err
 	}
-	for id, method := range []string{c.StartMethod, c.EndMethod} {
+	for id, method := range []string{c.StartMethod, c.EndMethod, c.PrintStartMethod, c.LayerStartMethod, c.PrintEndMethod} {
 		if err := a.request(id+2, "connection.register_remote_method", map[string]any{"method_name": method}); err != nil {
 			return err
 		}
@@ -119,11 +119,24 @@ func (a *agent) dispatch(c config, msg rpcMessage) error {
 	switch msg.Method {
 	case c.StartMethod:
 		var started bool
-		started, err = a.service.start(context.Background())
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		started, err = a.service.start(ctx)
+		cancel()
 		value = map[string]bool{"started": started}
 	case c.EndMethod:
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		err = a.service.end(ctx)
+		cancel()
+		value = map[string]bool{"ended": err == nil}
+	case c.PrintStartMethod:
+		var started bool
+		started, err = a.service.printStart()
+		value = map[string]bool{"started": started}
+	case c.LayerStartMethod:
+		value = map[string]bool{"accepted": a.service.layerStart()}
+	case c.PrintEndMethod:
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		err = a.service.printEnd(ctx)
 		cancel()
 		value = map[string]bool{"ended": err == nil}
 	case c.StatusMethod:
@@ -162,7 +175,12 @@ func (a *agent) dispatch(c config, msg rpcMessage) error {
 					value, err = a.service.featureState(body.Feature)
 				}
 			case "failed_print":
-				value, err = a.service.featureState(body.Feature)
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				err = a.service.setPrintEnabled(ctx, *body.Enabled)
+				cancel()
+				if err == nil {
+					value, err = a.service.featureState(body.Feature)
+				}
 			default:
 				err = errors.New("unsupported feature")
 			}

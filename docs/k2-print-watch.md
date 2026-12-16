@@ -95,7 +95,7 @@ K2 System returns `{"result":{"feature":"bed_debris","available":true,"enabled":
 when Print Watch responds. Print Watch returns the feature state; K2 System
 relays it unchanged. If the agent cannot be reached, K2 System returns an
 error and the UI should disable the toggle. For `feature:"failed_print"`,
-Print Watch returns `available:false` and `enabled:false` until implemented.
+Print Watch reports availability based on the installed model pair.
 
 Trigger a controlled bed-rise inspection. Request `print_watch_status` using
 the command in the event contract below, and check the service log for model
@@ -135,7 +135,7 @@ process-local and resets to the configured boot default on restart.
 one AI JPEG and reports size and latency without loading a model. Status
 reads do not drive monitoring.
 
-## Feature switches and future failed-print detection
+## Feature switches and failed-print monitoring
 
 The touchscreen uses K2 System's local socket API:
 
@@ -143,26 +143,53 @@ The touchscreen uses K2 System's local socket API:
 | --- | --- | --- |
 | `print_watch.get` | `feature: "bed_debris"` | Live `feature`, `available`, and `enabled` from Print Watch; a transport error if the agent cannot be reached. |
 | `print_watch.set` | `feature: "bed_debris"`, `enabled` (boolean) | Applied `feature`, `available`, and `enabled`, or an error if the agent cannot apply the change. |
-| `print_watch.get` | `feature: "failed_print"` | `available:false`, `enabled:false` until failed-print identification is implemented. |
-| `print_watch.set` | `feature: "failed_print"`, `enabled` (boolean) | The same unavailable state; no setting changes. |
+| `print_watch.get` | `feature: "failed_print"` | Live availability and enabled state. Availability requires a configured result URL and installed `.param` and `.bin` model files. |
+| `print_watch.set` | `feature: "failed_print"`, `enabled` (boolean) | Enables or disables failed-print monitoring while keeping the service running. Enabling without model files leaves it unavailable. |
 
-Today, `enabled` controls **bed-debris identification** only. Set it in
-the config for the boot default, or call K2 System's `print_watch.set` to
+`enabled` controls bed-debris identification; `failed_print_enabled` controls
+failed-print identification. Set either in the config for the boot default,
+or call K2 System's `print_watch.set` to
 change the running service. Disabling cancels an active check and unloads
 its model. The touchscreen reads and changes the state through K2 System;
 it does not contact Moonraker or Print Watch directly. Neither operation
 changes the OpenRC service state.
 
-Failed-print identification is **not implemented or enableable in this
-release**. Print Watch reports `available:false` for that feature, and
-returns the same unavailable state if asked to enable it. When its model and
-trigger contract are ready, Print Watch will report its state and accept
-changes through the same relayed API. Bed rise selects the debris
-model; a print-monitoring event will select the failed-print model. The
-service must unload one before loading the other, preserving the one-model
-memory limit. Its eventual notification should remain a distinct result
-endpoint so Klipper can handle each decision independently. The user-facing
-toggle can stay unavailable until that contract is implemented and tested.
+Print Watch registers the configured `failed_print_start_method`,
+`failed_print_layer_method`, and `failed_print_end_method` with Moonraker.
+Klipper sends print start **after homing and heating**, just before printing,
+then one layer-start event per layer and a print-end event on completion or
+cancel. Print start loads the failed-print model. Each layer gets one capture
+at its beginning. After a completed layer, the service retains up to four
+recent durations and uses the shortest as its next estimate. If the estimate
+is at least `failed_print_min_layer_ms`, it divides the estimated duration
+into equal intervals as close as possible to `failed_print_capture_interval_ms`
+(within 80–120% of that interval), excluding the predicted end. For example,
+with 10 and 5 seconds, an estimate of 9 seconds schedules one capture at 0;
+10 seconds schedules 0 and 5; 13 seconds schedules 0, 4.33, and 8.67.
+The next layer event cancels the old schedule. There is no Moonraker polling.
+Status and logs include the last completed layer duration, estimate, and
+planned capture offsets for tuning.
+
+If a score reaches `failed_print_threshold`, the service requests a second
+camera frame immediately after inference. It sends one empty JSON notification
+to `failed_print_result_url` only when the confirmation frame also crosses
+the threshold. `failed_print_observe_only=true` records the detection without
+notifying. By default, the service POSTs `{}` to
+`/printer/print_watch/failed`. Klipper schedules its existing `PAUSE` command
+and runs it only if the print is still active when the command executes. The
+endpoint uses the same `{"result":{"accepted":true}}` response contract as
+debris detection; acceptance does not guarantee that `PAUSE` ran. Print end or
+feature disable unloads the model.
+Bed-rise inspection takes priority: it unloads the failed-print model before
+loading debris detection, then resumes failed-print monitoring afterward.
+Only one runner is resident at a time.
+
+The default failed-print model path is
+`/usr/share/k2-unlocked/print-watch/failed-print` (the `.param` and `.bin`
+pair). No failed-print model is bundled with this service. The current runner
+requires a 640 × 360 RGB input with ImageNet normalization and one output
+logit; validate any MobileNetV4 export against that contract before enabling
+the feature. The threshold is a placeholder until the model is evaluated.
 
 ## Diagnostics
 
@@ -171,6 +198,9 @@ Set `capture_dir` to a writable directory on `/mnt/UDISK` to save JPEGs,
 each inspection. An empty `capture_dir` disables capture. The
 `capture_max_frames` limit or a capture write failure stops capture, not
 inference. Remove captures after review; they are not release assets.
+Set `failed_print_capture_dir` to capture frames and metadata in a separate
+`print-*` directory during print-monitoring trials. Leave it empty to avoid
+disk writes in normal operation. The same `capture_max_frames` bound applies.
 
 `alerts` counts two-frame **model detections**, including observe-only
 checks and notifications Klipper rejects. Check `notify_accepted` and

@@ -39,6 +39,18 @@ type config struct {
 	CPUTicksPerSecond  int     `json:"cpu_ticks_per_second"`
 	Enabled            bool    `json:"enabled"`
 	ObserveOnly        bool    `json:"observe_only"`
+	PrintStartMethod   string  `json:"failed_print_start_method"`
+	LayerStartMethod   string  `json:"failed_print_layer_method"`
+	PrintEndMethod     string  `json:"failed_print_end_method"`
+	PrintCameraURL     string  `json:"failed_print_camera_url"`
+	PrintResultURL     string  `json:"failed_print_result_url"`
+	PrintModelPath     string  `json:"failed_print_model_path"`
+	PrintThreshold     float64 `json:"failed_print_threshold"`
+	PrintEnabled       bool    `json:"failed_print_enabled"`
+	PrintObserveOnly   bool    `json:"failed_print_observe_only"`
+	MinLayerMS         int     `json:"failed_print_min_layer_ms"`
+	CaptureIntervalMS  int     `json:"failed_print_capture_interval_ms"`
+	PrintCaptureDir    string  `json:"failed_print_capture_dir"`
 }
 
 func readConfig(path string) (config, error) {
@@ -57,6 +69,9 @@ func readConfig(path string) (config, error) {
 		CameraTimeoutMS: 2000, InferenceTimeoutMS: 2000,
 		ResultTimeoutMS: 2000, ModelLoadTimeoutMS: 2000,
 		CaptureMaxFrames: 512, CPUTicksPerSecond: 100,
+		PrintStartMethod: "print_watch.print_started", LayerStartMethod: "print_watch.layer_started",
+		PrintEndMethod: "print_watch.print_ended", PrintThreshold: 0.75,
+		MinLayerMS: 10000, CaptureIntervalMS: 5000,
 	}
 	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
 		// Accept an existing JSON file while provisioning moves to CFG.
@@ -71,6 +86,9 @@ func readConfig(path string) (config, error) {
 	} else if err := decodeCFG(data, &c); err != nil {
 		return config{}, err
 	}
+	if c.PrintCameraURL == "" {
+		c.PrintCameraURL = c.CameraURL
+	}
 	for _, path := range []string{c.MoonrakerSocket, c.ModelPath, c.RunnerPath} {
 		if !filepath.IsAbs(path) {
 			return config{}, errors.New("moonraker socket, model, and runner paths must be absolute")
@@ -79,16 +97,29 @@ func readConfig(path string) (config, error) {
 	if c.CaptureDir != "" && !filepath.IsAbs(c.CaptureDir) {
 		return config{}, errors.New("capture directory must be absolute")
 	}
+	if c.PrintModelPath != "" && !filepath.IsAbs(c.PrintModelPath) {
+		return config{}, errors.New("failed-print model path must be absolute")
+	}
+	if c.PrintCaptureDir != "" && !filepath.IsAbs(c.PrintCaptureDir) {
+		return config{}, errors.New("failed-print capture directory must be absolute")
+	}
 	if c.CameraURL == "" || c.ResultURL == "" {
 		return config{}, errors.New("camera and result URLs are required")
 	}
-	for _, raw := range []string{c.CameraURL, c.ResultURL} {
+	for _, raw := range []string{c.CameraURL, c.ResultURL, c.PrintCameraURL} {
 		u, err := url.Parse(raw)
 		if err != nil || u.Scheme != "http" || u.Host == "" || u.User != nil {
 			return config{}, errors.New("camera and result URLs must be absolute HTTP URLs without credentials")
 		}
 	}
-	methods := []string{c.StartMethod, c.EndMethod, c.StatusMethod, c.FeatureMethod, c.EnabledMethod, c.ProbeMethod}
+	if c.PrintResultURL != "" {
+		u, err := url.Parse(c.PrintResultURL)
+		if err != nil || u.Scheme != "http" || u.Host == "" || u.User != nil {
+			return config{}, errors.New("failed-print result URL must be an absolute HTTP URL without credentials")
+		}
+	}
+	methods := []string{c.StartMethod, c.EndMethod, c.StatusMethod, c.FeatureMethod, c.EnabledMethod,
+		c.ProbeMethod, c.PrintStartMethod, c.LayerStartMethod, c.PrintEndMethod}
 	seen := make(map[string]bool)
 	for _, name := range methods {
 		if name == "" || seen[name] {
@@ -99,7 +130,9 @@ func readConfig(path string) (config, error) {
 	if c.AgentName == "" || c.Threshold <= 0 || c.Threshold >= 1 ||
 		c.CameraTimeoutMS < 100 || c.InferenceTimeoutMS < 100 ||
 		c.ResultTimeoutMS < 100 || c.ModelLoadTimeoutMS < 100 ||
-		c.CaptureMaxFrames < 1 || c.CPUTicksPerSecond < 1 {
+		c.CaptureMaxFrames < 1 || c.CPUTicksPerSecond < 1 ||
+		c.PrintThreshold <= 0 || c.PrintThreshold >= 1 ||
+		c.MinLayerMS < 1000 || c.CaptureIntervalMS < 1000 || c.CaptureIntervalMS > c.MinLayerMS {
 		return config{}, errors.New("invalid agent name, threshold, or timeout")
 	}
 	return c, nil
