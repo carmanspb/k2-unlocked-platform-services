@@ -26,14 +26,18 @@ func TestMigrateServiceConfigPreservesSettingsAndRejectsCollision(t *testing.T) 
 	defer config.Close()
 	writeConfig(t, config, "touchscreen/native-screen.cfg", "custom screen")
 	writeConfig(t, config, "touchscreen/native-screen-settings.json", "custom preferences")
+	writeConfig(t, config, "k2-unlocked-services/native-screen.cfg", "flat screen")
 	writeConfig(t, config, "camera/camera.json", "custom camera")
 	writeConfig(t, config, "creality-bridge/creality-bridge.json", "custom bridge")
 	writeConfig(t, config, "camera/notes.txt", "keep this")
 	writeConfig(t, config, "k2-unlocked-services/camera.json", "newer camera")
 	if err := migrateServiceConfig(config, storage); err == nil {
-		t.Fatal("accepted conflicting camera config")
+		t.Fatal("accepted conflicting service config")
 	}
 	expectConfig(t, config, "touchscreen/native-screen.cfg", "custom screen")
+	if err := config.Remove("k2-unlocked-services/native-screen.cfg"); err != nil {
+		t.Fatal(err)
+	}
 	if err := config.Remove("k2-unlocked-services/camera.json"); err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +45,7 @@ func TestMigrateServiceConfigPreservesSettingsAndRejectsCollision(t *testing.T) 
 		t.Fatal(err)
 	}
 	for name, content := range map[string]string{
-		"native-screen.cfg":           "custom screen",
+		"touchscreen.cfg":             "custom screen",
 		"native-screen-settings.json": "custom preferences",
 		"camera.json":                 "custom camera",
 		"creality-bridge.json":        "custom bridge",
@@ -162,4 +166,30 @@ func TestMigrateLegacyConfigRejectsCollisionWithoutMovingFiles(t *testing.T) {
 	}
 	expectConfig(t, config, "printer/klipper/printer.cfg", "saved calibration")
 	expectConfig(t, config, "printer.cfg", "different local settings")
+}
+
+func TestMigrateFlatTouchscreenConfig(t *testing.T) {
+	storage, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer storage.Close()
+	for _, name := range []string{backupDir, ".k2-unlocked/printer_data/config/k2-unlocked-services"} {
+		if err := storage.MkdirAll(name, 0750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config, err := os.OpenRoot(filepath.Join(storage.Name(), ".k2-unlocked/printer_data/config"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer config.Close()
+	writeConfig(t, config, "k2-unlocked-services/native-screen.cfg", "custom screen")
+	if err := migrateServiceConfig(config, storage); err != nil {
+		t.Fatal(err)
+	}
+	expectConfig(t, config, "k2-unlocked-services/touchscreen.cfg", "custom screen")
+	if _, err := config.Lstat("k2-unlocked-services/native-screen.cfg"); !os.IsNotExist(err) {
+		t.Fatalf("old config remains: %v", err)
+	}
 }

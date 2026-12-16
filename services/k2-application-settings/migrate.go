@@ -86,7 +86,8 @@ func migrateLegacyConfig(config, storage *os.Root) error {
 // Preserve unknown files in the old directories for manual review.
 func migrateServiceConfig(config, storage *os.Root) error {
 	files := []legacyMove{
-		{"touchscreen/native-screen.cfg", "k2-unlocked-services/native-screen.cfg"},
+		{"touchscreen/native-screen.cfg", "k2-unlocked-services/touchscreen.cfg"},
+		{"k2-unlocked-services/native-screen.cfg", "k2-unlocked-services/touchscreen.cfg"},
 		{"touchscreen/native-screen-settings.json", "k2-unlocked-services/native-screen-settings.json"},
 		{"camera/camera.json", "k2-unlocked-services/camera.json"},
 		{"creality-bridge/creality-bridge.json", "k2-unlocked-services/creality-bridge.json"},
