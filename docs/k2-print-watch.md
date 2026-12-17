@@ -164,17 +164,32 @@ changes the OpenRC service state.
 
 Print Watch registers the configured `failed_print_start_method`,
 `failed_print_layer_method`, and `failed_print_end_method` with Moonraker.
-Klipper sends print start **after homing and heating**, just before printing,
-then one layer-start event per layer and a print-end event on completion or
-cancel. Print start loads the failed-print model. Each layer gets one capture
-at its beginning. After a completed layer, the service retains up to four
+The defaults are `print_watch.print_start`, `print_watch.layer_start`, and
+`print_watch.print_end`. When reading saved settings, the service maps the
+previous defaults (`print_watch.print_started`, `print_watch.layer_started`,
+and `print_watch.print_ended`) to these names in memory. Other custom names
+remain unchanged. Upgrading or rolling back leaves the saved file intact.
+
+Klipper sends print start after homing and heating and print end on completion
+or cancellation. When detection is enabled, print start loads the model.
+Until the first layer notification, the service captures a frame every
+`failed_print_capture_interval_ms` (5 seconds by default), beginning one
+interval after the monitor starts. Timed captures leave the layer count and
+duration history unchanged. No slicer metadata or position tracking is required.
+
+A layer-start notification replaces the timer schedule and triggers an
+immediate capture. After a completed layer, the service retains up to four
 recent durations and uses the shortest as its next estimate. If the estimate
 is at least `failed_print_min_layer_ms`, it divides the estimated duration
 into equal intervals as close as possible to `failed_print_capture_interval_ms`
 (within 80–120% of that interval), excluding the predicted end. For example,
 with 10 and 5 seconds, an estimate of 9 seconds schedules one capture at 0;
 10 seconds schedules 0 and 5; 13 seconds schedules 0, 4.33, and 8.67.
-The next layer event cancels the old schedule. There is no Moonraker polling.
+The next layer event cancels the old schedule. If notifications stop, timed
+captures resume one interval past the predicted end, at least
+`failed_print_min_layer_ms` after the last layer start. For a first layer
+with no duration history, this means 10 seconds after its start by default,
+then every 5 seconds. There is no Moonraker polling.
 Status and logs include the last completed layer duration, estimate, and
 planned capture offsets for tuning.
 

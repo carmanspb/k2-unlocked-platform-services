@@ -58,7 +58,8 @@ func TestConfigurableEndpoints(t *testing.T) {
 func TestCFGDefaultAndValidation(t *testing.T) {
 	c, err := readConfig("config.cfg")
 	if err != nil || c.FeatureMethod != "print_watch_feature_get" || c.Threshold != 0.75 ||
-		c.PrintStartMethod != "print_watch.print_started" || c.MinLayerMS != 10000 || c.CaptureIntervalMS != 5000 || c.PrintEnabled ||
+		c.PrintStartMethod != "print_watch.print_start" || c.LayerStartMethod != "print_watch.layer_start" ||
+		c.PrintEndMethod != "print_watch.print_end" || c.MinLayerMS != 10000 || c.CaptureIntervalMS != 5000 || c.PrintEnabled ||
 		c.CameraNV12URL == "" || c.PrintCameraNV12URL == "" {
 		t.Fatalf("packaged CFG = %+v, %v", c, err)
 	}
@@ -68,5 +69,34 @@ func TestCFGDefaultAndValidation(t *testing.T) {
 	}
 	if _, err := readConfig(path); err == nil {
 		t.Fatal("accepted invalid CFG boolean")
+	}
+}
+
+func TestSavedPrintWatchMethods(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "print-watch.cfg")
+	for _, test := range []struct{ saved, want string }{
+		{"print_watch.print_started", "print_watch.print_start"},
+		{"custom.start", "custom.start"},
+	} {
+		data := `[print_watch]
+moonraker_socket=/run/moonraker.sock
+model_path=/models/bed
+runner_path=/bin/runner
+camera_url=http://localhost/camera
+result_url=http://localhost/result
+failed_print_start_method=` + test.saved + `
+failed_print_layer_method=print_watch.layer_started
+failed_print_end_method=print_watch.print_ended
+`
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := readConfig(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.PrintStartMethod != test.want || c.LayerStartMethod != "print_watch.layer_start" || c.PrintEndMethod != "print_watch.print_end" {
+			t.Fatalf("unexpected methods: %s %s %s", c.PrintStartMethod, c.LayerStartMethod, c.PrintEndMethod)
+		}
 	}
 }
