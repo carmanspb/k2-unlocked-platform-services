@@ -423,13 +423,13 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 var errCameraFrame = errors.New("camera frame unavailable")
 
 func (s *service) printFrame(ctx context.Context, session *printSession, runner *modelRunner, state *monitorState, number int) (frameTrace, error) {
-	requested := time.Now()
-	jpeg, err := s.frameURL(ctx, s.config.PrintCameraURL)
+	frameData, nv12, requestedAt, receivedAt, err := s.nextFrame(ctx, session.capture != nil,
+		s.config.PrintCameraURL, s.config.PrintCameraNV12URL)
 	if err != nil {
 		return frameTrace{}, fmt.Errorf("%w: %v", errCameraFrame, err)
 	}
-	received := time.Now()
-	frame, err := s.processFrame(session.cancel, runner, state, number, jpeg, requested, received)
+	frame, err := s.processFrame(session.cancel, runner, state, number, frameData, nv12,
+		requestedAt, receivedAt)
 	if err != nil {
 		return frame, err
 	}

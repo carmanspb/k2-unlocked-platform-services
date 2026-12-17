@@ -22,7 +22,7 @@ func TestTimedRunnerResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.stop()
-	got, err := r.infer([]byte{1})
+	got, err := r.infer([]byte{1}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

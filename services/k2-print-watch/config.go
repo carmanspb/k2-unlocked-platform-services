@@ -26,6 +26,7 @@ type config struct {
 	EnabledMethod      string  `json:"enabled_method"`
 	ProbeMethod        string  `json:"probe_method"`
 	CameraURL          string  `json:"camera_url"`
+	CameraNV12URL      string  `json:"camera_nv12_url"`
 	ResultURL          string  `json:"result_url"`
 	ModelPath          string  `json:"model_path"`
 	RunnerPath         string  `json:"runner_path"`
@@ -43,6 +44,7 @@ type config struct {
 	LayerStartMethod   string  `json:"failed_print_layer_method"`
 	PrintEndMethod     string  `json:"failed_print_end_method"`
 	PrintCameraURL     string  `json:"failed_print_camera_url"`
+	PrintCameraNV12URL string  `json:"failed_print_camera_nv12_url"`
 	PrintResultURL     string  `json:"failed_print_result_url"`
 	PrintModelPath     string  `json:"failed_print_model_path"`
 	PrintThreshold     float64 `json:"failed_print_threshold"`
@@ -63,7 +65,9 @@ func readConfig(path string) (config, error) {
 	}
 	c := config{
 		AgentName: "k2-print-watch", StartMethod: "print_watch.bed_rise_start",
-		EndMethod: "print_watch.bed_rise_end", StatusMethod: "print_watch_status",
+		CameraNV12URL:      "http://127.0.0.1/webcam/api/ai/frame.nv12?src=chamber",
+		PrintCameraNV12URL: "http://127.0.0.1/webcam/api/ai/frame.nv12?src=chamber",
+		EndMethod:          "print_watch.bed_rise_end", StatusMethod: "print_watch_status",
 		FeatureMethod: "print_watch_feature_get",
 		EnabledMethod: "print_watch_set_enabled", ProbeMethod: "print_watch_camera_probe", Threshold: 0.75,
 		CameraTimeoutMS: 2000, InferenceTimeoutMS: 2000,
@@ -103,10 +107,14 @@ func readConfig(path string) (config, error) {
 	if c.PrintCaptureDir != "" && !filepath.IsAbs(c.PrintCaptureDir) {
 		return config{}, errors.New("failed-print capture directory must be absolute")
 	}
-	if c.CameraURL == "" || c.ResultURL == "" {
-		return config{}, errors.New("camera and result URLs are required")
+	if c.CameraURL == "" || c.CameraNV12URL == "" || c.PrintCameraNV12URL == "" || c.ResultURL == "" {
+		return config{}, errors.New("camera NV12, JPEG, and result URLs are required")
 	}
-	for _, raw := range []string{c.CameraURL, c.ResultURL, c.PrintCameraURL} {
+	for _, raw := range []string{c.CameraURL, c.ResultURL, c.PrintCameraURL,
+		c.CameraNV12URL, c.PrintCameraNV12URL} {
+		if raw == "" {
+			continue
+		}
 		u, err := url.Parse(raw)
 		if err != nil || u.Scheme != "http" || u.Host == "" || u.User != nil {
 			return config{}, errors.New("camera and result URLs must be absolute HTTP URLs without credentials")

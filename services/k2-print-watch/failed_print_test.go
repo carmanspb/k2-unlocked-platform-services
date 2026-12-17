@@ -116,8 +116,8 @@ func TestFailedPrintConfirmsFreshFrameAndUnloads(t *testing.T) {
 func TestObserveOnlyContinuesAfterDetection(t *testing.T) {
 	frames := make(chan struct{}, 4)
 	camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write([]byte{0xff, 0xd8, 0xff, 0xd9})
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write(make([]byte, nv12FrameSize))
 		frames <- struct{}{}
 	}))
 	defer camera.Close()
@@ -135,10 +135,10 @@ func TestObserveOnlyContinuesAfterDetection(t *testing.T) {
 		}
 	}
 	runner := filepath.Join(dir, "runner")
-	if err := os.WriteFile(runner, []byte("#!/bin/sh\nprintf 'R\\000\\000\\000\\100\\000\\000\\000\\100\\000\\000\\000\\100\\000\\000\\000\\100'\nsleep 2\n"), 0755); err != nil {
+	if err := os.WriteFile(runner, []byte("#!/bin/sh\nprintf R\nfor i in 1 2 3 4; do dd bs=345604 count=1 iflag=fullblock of=/dev/null 2>/dev/null; printf '\\000\\000\\000\\100'; done\nsleep 2\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	c := config{RunnerPath: runner, PrintModelPath: model, PrintCameraURL: camera.URL,
+	c := config{RunnerPath: runner, PrintModelPath: model, PrintCameraNV12URL: camera.URL,
 		PrintResultURL: result.URL, PrintThreshold: 0.7, PrintEnabled: true,
 		PrintObserveOnly: true, CameraTimeoutMS: 1000, InferenceTimeoutMS: 1000,
 		ModelLoadTimeoutMS: 1000, MinLayerMS: 10000, CaptureIntervalMS: 5000}
@@ -222,8 +222,8 @@ func TestFailedPrintRecoversAtNextLayerAfterCameraError(t *testing.T) {
 			first <- struct{}{}
 			return
 		}
-		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write([]byte{0xff, 0xd8, 0xff, 0xd9})
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write(make([]byte, nv12FrameSize))
 	}))
 	defer camera.Close()
 	alert := make(chan struct{}, 1)
@@ -240,10 +240,10 @@ func TestFailedPrintRecoversAtNextLayerAfterCameraError(t *testing.T) {
 		}
 	}
 	runner := filepath.Join(dir, "runner")
-	if err := os.WriteFile(runner, []byte("#!/bin/sh\nprintf 'R\\000\\000\\000\\100\\000\\000\\000\\100'\nsleep 2\n"), 0755); err != nil {
+	if err := os.WriteFile(runner, []byte("#!/bin/sh\nprintf R\nfor i in 1 2; do dd bs=345604 count=1 iflag=fullblock of=/dev/null 2>/dev/null; printf '\\000\\000\\000\\100'; done\nsleep 2\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	c := config{RunnerPath: runner, PrintModelPath: model, PrintCameraURL: camera.URL,
+	c := config{RunnerPath: runner, PrintModelPath: model, PrintCameraNV12URL: camera.URL,
 		PrintResultURL: result.URL, PrintThreshold: 0.7, PrintEnabled: true,
 		CameraTimeoutMS: 1000, InferenceTimeoutMS: 1000, ResultTimeoutMS: 1000,
 		ModelLoadTimeoutMS: 1000, MinLayerMS: 10000, CaptureIntervalMS: 5000}
