@@ -2,7 +2,7 @@
 
 `k2-print-watch` monitors the upward bed movement used for debris inspection.
 Klipper calls its start and end methods through Moonraker. Between those events,
-the service requests fresh chamber-camera AI JPEGs, runs one model at a time,
+the service requests fresh chamber-camera AI frames, runs one model at a time,
 and reports debris after two consecutive scores reach the configured threshold.
 It does not poll printer state. Klipper owns the response to an obstruction;
 this service does not move or pause the bed.
@@ -33,7 +33,7 @@ assembled firmware. No model weights are included. For an offline build, set
 ## 2. Prepare and install a compatible model
 
 Export the model to NCNN `.param` and `.bin` files on a development machine.
-The runner accepts a JPEG for each request, decodes it to RGB at 640 × 360,
+The runner accepts a JPEG or 640 × 360 NV12 frame for each request, converts it to RGB,
 normalizes with ImageNet mean and standard deviation, and expects one output
 logit. The Go controller applies sigmoid and compares the resulting score
 with `threshold` on two consecutive frames. Verify scores and two-frame
@@ -55,7 +55,11 @@ it as a bundled default, and K2 application settings provisions the live
 `k2-unlocked-services/print-watch.cfg` file. On the printer, edit that file
 after supplying the model. The
 camera URL uses the local `/webcam/api/ai/frame.jpeg?src=chamber` proxy
-route. The result URL points to Klipper's debris webhook through Moonraker.
+route. `camera_nv12_url` and `failed_print_camera_nv12_url` default to
+`/webcam/api/ai/frame.nv12?src=chamber` for inference. A failed NV12 request
+ends that inspection with a camera error. When diagnostic capture is enabled,
+the service uses JPEG so the saved frame matches the model input and remains
+viewable. The result URL points to Klipper's debris webhook through Moonraker.
 Check the camera and result URLs, method names, model path, threshold, and
 timeouts for this printer. Leave `enabled=false` initially.
 
@@ -133,7 +137,9 @@ curl -sS -X POST http://127.0.0.1:7125/server/extensions/request \
 saved to the live `k2-unlocked-services/print-watch.cfg` file and restored on
 restart. The same applies to `feature:"failed_print"`.
 `print_watch_camera_probe` requests
-one AI JPEG and reports size and latency without loading a model. Status
+one configured AI frame and reports size and latency without loading a model.
+Pass `{"format":"jpeg"}` or `{"format":"nv12"}` as probe arguments to
+measure one format explicitly without changing the service configuration. Status
 reads do not drive monitoring.
 
 ## Feature switches and failed-print monitoring

@@ -16,6 +16,8 @@ type frameTrace struct {
 	Number            int     `json:"number"`
 	JPEG              string  `json:"jpeg"`
 	JPEGBytes         int     `json:"jpeg_bytes"`
+	FrameFormat       string  `json:"frame_format,omitempty"`
+	FrameBytes        int     `json:"frame_bytes,omitempty"`
 	RequestedAt       string  `json:"requested_at"`
 	ReceivedAt        string  `json:"received_at"`
 	ProcessedAt       string  `json:"processed_at,omitempty"`

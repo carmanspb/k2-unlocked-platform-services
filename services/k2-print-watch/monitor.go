@@ -26,14 +26,16 @@ func (s *service) monitor(ctx context.Context, cancel context.CancelFunc, done c
 	defer func() { s.finishMonitor(done, runner, startedAt, capture, loopErr) }()
 	warnings := 0
 	for number := 1; ctx.Err() == nil; number++ {
-		jpeg, requestedAt, receivedAt, err := s.nextJPEG(ctx)
+		frameData, nv12, requestedAt, receivedAt, err := s.nextFrame(ctx, capture != nil,
+			s.config.CameraURL, s.config.CameraNV12URL)
 		if err != nil {
 			if ctx.Err() == nil {
 				loopErr = err
 			}
 			return
 		}
-		frame, err := s.processFrame(cancel, runner, &state, number, jpeg, requestedAt, receivedAt)
+		frame, err := s.processFrame(cancel, runner, &state, number, frameData, nv12,
+			requestedAt, receivedAt)
 		if err != nil {
 			if ctx.Err() == nil || errors.Is(err, errInferenceTimeout) {
 				loopErr = err
@@ -57,29 +59,29 @@ func (s *service) monitor(ctx context.Context, cancel context.CancelFunc, done c
 	}
 }
 
-func (s *service) nextJPEG(ctx context.Context) ([]byte, time.Time, time.Time, error) {
-	for attempt := 0; attempt < 3; attempt++ {
-		requestedAt := time.Now()
-		jpeg, err := s.frame(ctx)
-		if err == nil {
-			return jpeg, requestedAt, time.Now(), nil
-		}
-		if ctx.Err() != nil || attempt == 2 {
-			return nil, time.Time{}, time.Time{}, err
-		}
-		select {
-		case <-time.After(100 * time.Millisecond):
-		case <-ctx.Done():
-			return nil, time.Time{}, time.Time{}, ctx.Err()
-		}
+func (s *service) nextFrame(ctx context.Context, captureJPEG bool, jpegURL, nv12URL string) ([]byte, bool, time.Time, time.Time, error) {
+	requestedAt := time.Now()
+	frameURL := nv12URL
+	if captureJPEG {
+		frameURL = jpegURL
 	}
-	return nil, time.Time{}, time.Time{}, errors.New("camera retry exhausted")
+	frame, err := s.frameURL(ctx, frameURL, !captureJPEG)
+	if err != nil {
+		return nil, false, time.Time{}, time.Time{}, err
+	}
+	return frame, !captureJPEG, requestedAt, time.Now(), nil
 }
 
 var errInferenceTimeout = errors.New("inference timed out")
 
-func (s *service) processFrame(cancel context.CancelFunc, runner *modelRunner, state *monitorState, number int, jpeg []byte, requestedAt, receivedAt time.Time) (frameTrace, error) {
-	frame := frameTrace{Number: number, JPEGBytes: len(jpeg),
+func (s *service) processFrame(cancel context.CancelFunc, runner *modelRunner, state *monitorState, number int, frameData []byte, nv12 bool, requestedAt, receivedAt time.Time) (frameTrace, error) {
+	format := "jpeg"
+	jpegBytes := len(frameData)
+	if nv12 {
+		format = "nv12"
+		jpegBytes = 0
+	}
+	frame := frameTrace{Number: number, JPEGBytes: jpegBytes, FrameFormat: format, FrameBytes: len(frameData),
 		RequestedAt: requestedAt.UTC().Format(time.RFC3339Nano),
 		ReceivedAt:  receivedAt.UTC().Format(time.RFC3339Nano),
 		CameraMS:    receivedAt.Sub(requestedAt).Milliseconds()}
@@ -89,7 +91,7 @@ func (s *service) processFrame(cancel context.CancelFunc, runner *modelRunner, s
 			log.Printf("capture frame limit reached at %d; continuing inference", number-1)
 		} else {
 			captureStart := time.Now()
-			name, err := state.capture.saveJPEG(number, jpeg)
+			name, err := state.capture.saveJPEG(number, frameData)
 			frame.CaptureMS = time.Since(captureStart).Milliseconds()
 			if err != nil {
 				state.captureFull = true
@@ -102,7 +104,7 @@ func (s *service) processFrame(cancel context.CancelFunc, runner *modelRunner, s
 	inferStart := time.Now()
 	var timedOut atomic.Bool
 	timer := time.AfterFunc(s.config.inferenceTimeout(), func() { timedOut.Store(true); cancel() })
-	result, err := runner.infer(jpeg)
+	result, err := runner.infer(frameData, nv12)
 	timer.Stop()
 	if timedOut.Load() {
 		return frame, errInferenceTimeout

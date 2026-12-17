@@ -32,6 +32,19 @@ func TestConfigurableEndpoints(t *testing.T) {
 	if c.StartMethod != "test_rise_start" || c.CameraURL != input["camera_url"] || c.ResultURL != input["result_url"] {
 		t.Fatalf("custom endpoints lost: %+v", c)
 	}
+	if c.CameraNV12URL == "" || c.PrintCameraNV12URL == "" {
+		t.Fatalf("legacy config did not receive NV12 defaults: %+v", c)
+	}
+	input["camera_nv12_url"] = ""
+	input["failed_print_camera_nv12_url"] = ""
+	data, _ = json.Marshal(input)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = readConfig(path)
+	if err == nil {
+		t.Fatal("accepted empty required NV12 URL")
+	}
 	input["end_method"] = "test_rise_start"
 	data, _ = json.Marshal(input)
 	if err := os.WriteFile(path, data, 0600); err != nil {
@@ -45,7 +58,8 @@ func TestConfigurableEndpoints(t *testing.T) {
 func TestCFGDefaultAndValidation(t *testing.T) {
 	c, err := readConfig("config.cfg")
 	if err != nil || c.FeatureMethod != "print_watch_feature_get" || c.Threshold != 0.75 ||
-		c.PrintStartMethod != "print_watch.print_started" || c.MinLayerMS != 10000 || c.CaptureIntervalMS != 5000 || c.PrintEnabled {
+		c.PrintStartMethod != "print_watch.print_started" || c.MinLayerMS != 10000 || c.CaptureIntervalMS != 5000 || c.PrintEnabled ||
+		c.CameraNV12URL == "" || c.PrintCameraNV12URL == "" {
 		t.Fatalf("packaged CFG = %+v, %v", c, err)
 	}
 	path := filepath.Join(t.TempDir(), "invalid.cfg")

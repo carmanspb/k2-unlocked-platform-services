@@ -149,13 +149,35 @@ func (a *agent) dispatch(c config, msg rpcMessage) error {
 			value, err = a.service.featureState(body.Feature)
 		}
 	case c.ProbeMethod:
+		var body struct {
+			Format string `json:"format"`
+		}
+		if len(msg.Params) != 0 {
+			err = json.Unmarshal(msg.Params, &body)
+		}
+		if err != nil {
+			break
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), a.service.config.cameraTimeout())
 		started := time.Now()
-		var jpeg []byte
-		jpeg, err = a.service.frame(ctx)
+		var frame []byte
+		switch body.Format {
+		case "":
+			frame, err = a.service.frame(ctx)
+		case "jpeg":
+			frame, err = a.service.frameURL(ctx, c.CameraURL, false)
+		case "nv12":
+			if c.CameraNV12URL == "" {
+				err = errors.New("NV12 camera URL is not configured")
+			} else {
+				frame, err = a.service.frameURL(ctx, c.CameraNV12URL, true)
+			}
+		default:
+			err = errors.New("unsupported camera probe format")
+		}
 		cancel()
 		if err == nil {
-			value = map[string]any{"bytes": len(jpeg), "elapsed_ms": time.Since(started).Milliseconds()}
+			value = map[string]any{"bytes": len(frame), "elapsed_ms": time.Since(started).Milliseconds()}
 		}
 	case c.EnabledMethod:
 		var body struct {

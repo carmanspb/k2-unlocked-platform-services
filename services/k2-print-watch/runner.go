@@ -12,6 +12,8 @@ import (
 )
 
 const maxJPEG = 1024 * 1024
+const nv12FrameSize = 640 * 360 * 3 / 2
+const nv12FrameFlag = uint32(1 << 31)
 
 type modelRunner struct {
 	cmd    *exec.Cmd
@@ -71,24 +73,28 @@ func startRunner(ctx context.Context, c config) (*modelRunner, error) {
 	}
 }
 
-func (r *modelRunner) infer(jpeg []byte) (inferenceResult, error) {
-	if len(jpeg) == 0 || len(jpeg) > maxJPEG {
-		return inferenceResult{}, errors.New("invalid JPEG size")
+func (r *modelRunner) infer(frame []byte, nv12 bool) (inferenceResult, error) {
+	if (nv12 && len(frame) != nv12FrameSize) || (!nv12 && (len(frame) == 0 || len(frame) > maxJPEG)) {
+		return inferenceResult{}, errors.New("invalid frame size")
 	}
 	var length [4]byte
-	binary.LittleEndian.PutUint32(length[:], uint32(len(jpeg)))
+	size := uint32(len(frame))
+	if nv12 {
+		size |= nv12FrameFlag
+	}
+	binary.LittleEndian.PutUint32(length[:], size)
 	if err := writeAll(r.stdin, length[:]); err != nil {
 		return inferenceResult{}, err
 	}
-	if err := writeAll(r.stdin, jpeg); err != nil {
+	if err := writeAll(r.stdin, frame); err != nil {
 		return inferenceResult{}, err
 	}
 	var response [16]byte
-	size := 4
+	responseSize := 4
 	if r.timed {
-		size = len(response)
+		responseSize = len(response)
 	}
-	if _, err := io.ReadFull(r.stdout, response[:size]); err != nil {
+	if _, err := io.ReadFull(r.stdout, response[:responseSize]); err != nil {
 		return inferenceResult{}, err
 	}
 	logit := float64(math.Float32frombits(binary.LittleEndian.Uint32(response[:4])))

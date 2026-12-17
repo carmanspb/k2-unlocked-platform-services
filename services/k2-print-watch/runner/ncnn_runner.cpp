@@ -39,24 +39,33 @@ int main(int argc, char** argv) {
     const char ready = 'T';  // Timed response: logit, decode, preprocess, network (microseconds).
     if (!write_exact(&ready, 1)) return 4;
     constexpr uint32_t max_jpeg = 1024 * 1024;
-    std::vector<unsigned char> jpeg;
+    constexpr uint32_t nv12_size = 640 * 360 * 3 / 2;
+    constexpr uint32_t nv12_flag = 1u << 31;
+    std::vector<unsigned char> frame;
     tjhandle decoder = tj3Init(TJINIT_DECOMPRESS);
     if (!decoder) return 12;
     for (;;) {
         unsigned char length[4];
         if (!read_exact(length, sizeof(length))) return std::feof(stdin) ? 0 : 5;
-        uint32_t size = uint32_t(length[0]) | uint32_t(length[1]) << 8 |
+        uint32_t coded_size = uint32_t(length[0]) | uint32_t(length[1]) << 8 |
                         uint32_t(length[2]) << 16 | uint32_t(length[3]) << 24;
-        if (!size || size > max_jpeg) return 6;
-        jpeg.resize(size);
-        if (!read_exact(jpeg.data(), size)) return 7;
+        bool nv12 = (coded_size & nv12_flag) != 0;
+        uint32_t size = coded_size & ~nv12_flag;
+        if ((nv12 && size != nv12_size) || (!nv12 && (!size || size > max_jpeg))) return 6;
+        frame.resize(size);
+        if (!read_exact(frame.data(), size)) return 7;
         const auto decode_start = std::chrono::steady_clock::now();
-        if (tj3DecompressHeader(decoder, jpeg.data(), size) != 0) return 8;
-        int width = tj3Get(decoder, TJPARAM_JPEGWIDTH);
-        int height = tj3Get(decoder, TJPARAM_JPEGHEIGHT);
-        if (width != 640 || height != 360) return 8;
+        constexpr int width = 640;
+        constexpr int height = 360;
         std::vector<unsigned char> rgb(size_t(width) * height * 3);
-        if (tj3Decompress8(decoder, jpeg.data(), size, rgb.data(), 0, TJPF_RGB) != 0) return 8;
+        if (nv12) {
+            ncnn::yuv420sp2rgb_nv12(frame.data(), width, height, rgb.data());
+        } else {
+            if (tj3DecompressHeader(decoder, frame.data(), size) != 0 ||
+                tj3Get(decoder, TJPARAM_JPEGWIDTH) != width ||
+                tj3Get(decoder, TJPARAM_JPEGHEIGHT) != height ||
+                tj3Decompress8(decoder, frame.data(), size, rgb.data(), 0, TJPF_RGB) != 0) return 8;
+        }
         const auto decode_end = std::chrono::steady_clock::now();
         ncnn::Mat input = ncnn::Mat::from_pixels(rgb.data(), ncnn::Mat::PIXEL_RGB, width, height);
         const float mean[3] = {123.675f, 116.28f, 103.53f};
