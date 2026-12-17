@@ -70,6 +70,73 @@ func (w *supplicant) accept(ctx context.Context, command string) error {
 	return err
 }
 
+func (p *platform) monitorSupplicant(ctx context.Context) (*supplicant, func()) {
+	monitor, close, err := p.connectSupplicant()
+	if err != nil {
+		return nil, func() {}
+	}
+	if err := monitor.accept(ctx, "ATTACH"); err != nil {
+		close()
+		return nil, func() {}
+	}
+	return monitor, func() {
+		_ = monitor.conn.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
+		_, _ = monitor.conn.Write([]byte("DETACH"))
+		close()
+	}
+}
+
+var wrongKeyEvent = regexp.MustCompile(`^<[0-9]+>CTRL-EVENT-SSID-TEMP-DISABLED id=([0-9]+) .* reason=WRONG_KEY$`)
+
+func (w *supplicant) reportsWrongKey(id string, deadline time.Time) bool {
+	if err := w.conn.SetReadDeadline(deadline); err != nil {
+		return false
+	}
+	var buffer [4096]byte
+	for time.Now().Before(deadline) {
+		n, err := w.conn.Read(buffer[:])
+		if err != nil {
+			return false
+		}
+		match := wrongKeyEvent.FindSubmatch(buffer[:n])
+		if n < len(buffer) && match != nil && string(match[1]) == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *supplicant) waitForAssociation(ctx context.Context, monitor *supplicant, id string) error {
+	ctx, cancel := context.WithTimeout(ctx, 22*time.Second)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	for ctx.Err() == nil {
+		status, err := w.command(ctx, "STATUS")
+		if err != nil {
+			if !time.Now().Before(deadline) {
+				break
+			}
+			return err
+		}
+		fields := fieldMap(status)
+		if fields["wpa_state"] == "COMPLETED" && fields["id"] == id {
+			return nil
+		}
+		nextPoll := time.Now().Add(500 * time.Millisecond)
+		if nextPoll.After(deadline) {
+			nextPoll = deadline
+		}
+		if monitor != nil && monitor.reportsWrongKey(id, nextPoll) {
+			return operationError{"wrong_password", "Check the Wi-Fi password and try again."}
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Until(nextPoll)):
+		}
+	}
+	return operationError{"not_connected", "Could not connect to this network. Try again."}
+}
+
 func fieldMap(status string) map[string]string {
 	result := make(map[string]string)
 	for _, line := range strings.Split(status, "\n") {
@@ -286,6 +353,14 @@ func (p *platform) wifiConnect(ctx context.Context, input struct{ SSID, Password
 		}
 	}()
 	stage = "wifi.connect: configure and select network"
+	// Use a separate socket so unsolicited events never consume command replies.
+	// Poll association as usual if the event subscription is unavailable.
+	var monitor *supplicant
+	if input.Password != "" {
+		var stopMonitoring func()
+		monitor, stopMonitoring = p.monitorSupplicant(ctx)
+		defer stopMonitoring()
+	}
 	for _, action := range []string{
 		"SET_NETWORK " + id + " ssid " + ssid,
 		"SET_NETWORK " + id + " " + credential,
@@ -296,22 +371,8 @@ func (p *platform) wifiConnect(ctx context.Context, input struct{ SSID, Password
 		}
 	}
 	stage = "wifi.connect: wait for association"
-	wait, cancel := context.WithTimeout(ctx, 22*time.Second)
-	defer cancel()
-	for {
-		status, err := w.command(wait, "STATUS")
-		if err != nil {
-			return nil, err
-		}
-		fields := fieldMap(status)
-		if fields["wpa_state"] == "COMPLETED" && fields["id"] == id {
-			break
-		}
-		select {
-		case <-wait.Done():
-			return nil, operationError{"not_connected", "Could not connect to this network. Try again."}
-		case <-time.After(500 * time.Millisecond):
-		}
+	if err := w.waitForAssociation(ctx, monitor, id); err != nil {
+		return nil, err
 	}
 	stage = "wifi.connect: re-enable prior networks"
 	for _, oldID := range enabled {

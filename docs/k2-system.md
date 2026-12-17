@@ -50,6 +50,10 @@ error codes, and safe failure categories. Wi-Fi connection errors also record
 the failing stage, such as saved profile validation. Credentials, request
 parameters, backend response contents, and raw backend errors are not logged.
 
+`wifi.connect` returns `wrong_password` when the supplicant reports a suspected
+key mismatch for the selected network. An association timeout returns
+`not_connected`.
+
 | Method | Parameters | Result or effect | Source and lifetime |
 | --- | --- | --- | --- |
 | `factory.model` | None | Returns `model`, such as `K2Plus`. | Factory eMMC identity cached for the life of the process. |
