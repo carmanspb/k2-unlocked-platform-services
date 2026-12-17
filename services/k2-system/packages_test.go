@@ -10,23 +10,25 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestAPKPlan(t *testing.T) {
+	allowed := map[string]string{"k2-lib": "1-r0", "k2-system": "2-r0"}
 	valid := "(1/2) Installing k2-lib (1-r0)\n(2/2) Upgrading k2-system (1-r0 -> 2-r0)\nOK: 5322 KiB in 18 packages\n"
-	plan, err := parseChanges([]byte(valid))
+	plan, err := parseChanges([]byte(valid), allowed)
 	if err != nil || len(plan) != 2 || plan[0].Installed != "" || plan[1] != (packageChange{"k2-system", "1-r0", "2-r0"}) {
 		t.Fatalf("%v %v", plan, err)
 	}
-	empty, err := parseChanges([]byte("OK: 5322 KiB in 18 packages\n"))
+	empty, err := parseChanges([]byte("OK: 5322 KiB in 18 packages\n"), allowed)
 	if err != nil || len(empty) != 0 {
 		t.Fatal(empty, err)
 	}
 	for _, bad := range []string{"", "OK", "(1/1) Purging k2-camera (1-r0)\nOK: done", strings.ReplaceAll(valid, "k2-system", "alpine-base"), strings.ReplaceAll(valid, "Upgrading", "Downgrading"), strings.ReplaceAll(valid, "2/2", "2/3"), strings.ReplaceAll(valid, "1/2", "2/2"), strings.ReplaceAll(valid, "k2-lib", "k2-../file")} {
-		if _, err = parseChanges([]byte(bad)); err == nil {
+		if _, err = parseChanges([]byte(bad), allowed); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
 	}
@@ -161,5 +163,36 @@ func TestSignedPackageSizes(t *testing.T) {
 	plan[0].Version = "stale"
 	if fitsPackages(data, plan, 32<<20) {
 		t.Fatal("wrong version accepted")
+	}
+}
+
+func TestK2UpgradeScope(t *testing.T) {
+	index := []byte(`[
+ {"name":"other","version":"9"},
+ {"name":"k2-system","version":"2","depends":["libfoo>=1","!conflict"]},
+ {"name":"k2-new","version":"1"},
+ {"name":"libfoo","version":"2","depends":["libbar=1"]},
+ {"name":"libbar","version":"1","depends":["libfoo"]},
+ {"name":"conflict","version":"1"}
+ ]`)
+	targets, allowed, err := packageTargets(index)
+	if err != nil || !slices.Equal(targets, []string{"k2-new", "k2-system"}) {
+		t.Fatal(targets, err)
+	}
+	if len(allowed) != 4 || allowed["libfoo"] != "2" || allowed["libbar"] != "1" {
+		t.Fatal(allowed)
+	}
+	output := "(1/3) Installing libfoo (2)\n(2/3) Installing k2-new (1)\n(3/3) Upgrading k2-system (1 -> 2)\nOK: done\n"
+	if _, err = parseChanges([]byte(output), allowed); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"other (9)", "conflict (1)", "libfoo (3)", "apk-tools (2)"} {
+		if _, err = parseChanges([]byte(strings.Replace(output, "libfoo (2)", name, 1)), allowed); err == nil {
+			t.Fatal(name)
+		}
+	}
+	targets, _, err = packageTargets([]byte(`[{"name":"other","version":"2"}]`))
+	if err != nil || len(targets) != 0 {
+		t.Fatal(targets, err)
 	}
 }

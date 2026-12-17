@@ -27,11 +27,11 @@ import (
 const indexName = "Packages.adb"
 
 var feedURL = regexp.MustCompile(`^https://(k2unlocked\.org/apk|dev\.k2unlocked\.org/(alpha|beta))/v[0-9]+/armv7/Packages\.adb$`)
-var changeLine = regexp.MustCompile(`^\( *([0-9]+)/ *([0-9]+)\) (Installing|Upgrading) (k2-[a-z0-9-]+) \((?:([a-zA-Z0-9._+~-]+) -> )?([a-zA-Z0-9._+~-]+)\)$`)
+var changeLine = regexp.MustCompile(`^\( *([0-9]+)/ *([0-9]+)\) (Installing|Upgrading) ([a-z0-9][a-z0-9._+-]*) \((?:([a-zA-Z0-9._+~-]+) -> )?([a-zA-Z0-9._+~-]+)\)$`)
 
 // apk-tools 3 emits one numbered line per solver action. Reject removals,
-// downgrades, base packages and unrecognised or incomplete output.
-func parseChanges(output []byte) ([]packageChange, error) {
+// downgrades, unrelated packages and unrecognised or incomplete output.
+func parseChanges(output []byte, allowed map[string]string) ([]packageChange, error) {
 	var changes []packageChange
 	total := 0
 	invalid := errors.New("unsupported APK transaction")
@@ -46,7 +46,7 @@ func parseChanges(output []byte) ([]packageChange, error) {
 		}
 		i, _ := strconv.Atoi(m[1])
 		n, _ := strconv.Atoi(m[2])
-		if i != len(changes)+1 || n < i || n > 96 || i > 1 && n != total ||
+		if allowed[m[4]] != m[6] || i != len(changes)+1 || n < i || n > 96 || i > 1 && n != total ||
 			(m[3] == "Installing") != (m[5] == "") ||
 			len(m[4]) > 128 || len(m[5]) > 128 || len(m[6]) > 128 {
 			return nil, invalid
@@ -93,16 +93,87 @@ func download(ctx context.Context, url, dest string, limit int64) error {
 	return nil
 }
 func (p *platform) apk(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	opts := []string{"--no-network", "--no-progress", "--repositories-file", "/dev/null", "--keys-dir", filepath.Join(p.packageDir(), "keys"), "--repository", filepath.Join(dir, indexName)}
+	opts := []string{"--no-network", "--no-cache", "--no-progress", "--repositories-file", "/dev/null", "--keys-dir", filepath.Join(p.packageDir(), "keys"), "--repository", filepath.Join(dir, indexName)}
 	return command.Run(ctx, 128<<10, "/sbin/apk", append(opts, args...)...)
 }
-func (p *platform) simulate(ctx context.Context, dir string) ([]packageChange, error) {
-	output, err := p.apk(ctx, dir, "upgrade", "--simulate")
-	if err != nil {
-		return nil, err
-	}
-	return parseChanges(output)
+
+// Each signed K2 feed publishes a single version per package. Only K2
+// packages are explicit targets. Follow named dependencies to check the
+// solver output without adding unrelated feed entries to APK's world.
+type feedPackage struct {
+	Name    string
+	Version string
+	Depends []string
 }
+
+var apkName = regexp.MustCompile(`^[a-z0-9][a-z0-9._+-]*$`)
+
+func packageTargets(index []byte) ([]string, map[string]string, error) {
+	var entries []feedPackage
+	if err := json.Unmarshal(index, &entries); err != nil {
+		return nil, nil, err
+	}
+	byName := make(map[string]feedPackage)
+	var targets []string
+	for _, entry := range entries {
+		if !apkName.MatchString(entry.Name) || entry.Version == "" || byName[entry.Name].Name != "" {
+			return nil, nil, errors.New("invalid package feed")
+		}
+		byName[entry.Name] = entry
+		if strings.HasPrefix(entry.Name, "k2-") {
+			targets = append(targets, entry.Name)
+		}
+	}
+	slices.Sort(targets)
+	allowed := make(map[string]string)
+	var visit func(string)
+	visit = func(name string) {
+		entry, ok := byName[name]
+		if !ok || allowed[name] != "" {
+			return
+		}
+		allowed[name] = entry.Version
+		for _, dep := range entry.Depends {
+			if i := strings.IndexAny(dep, "<>=~"); i >= 0 {
+				dep = dep[:i]
+			}
+			visit(dep)
+		}
+	}
+	for _, name := range targets {
+		visit(name)
+	}
+	return targets, allowed, nil
+}
+
+func (p *platform) solveK2(ctx context.Context, dir string) ([]packageChange, []string, error) {
+	index, err := p.apk(ctx, dir, "query", "--from", "repositories", "--format", "json", "--fields", "name,version,depends", "*")
+	if err != nil {
+		return nil, nil, err
+	}
+	targets, allowed, err := packageTargets(index)
+	if err != nil || len(targets) == 0 {
+		return nil, nil, err
+	}
+	args := append([]string{"add", "--upgrade"}, targets...)
+	output, err := p.apk(ctx, dir, append(args, "--simulate")...)
+	if err != nil {
+		return nil, nil, err
+	}
+	plan, err := parseChanges(output, allowed)
+	return plan, args, err
+}
+
+func (p *platform) commitK2(ctx context.Context, dir string, reviewed []packageChange) error {
+	plan, args, err := p.solveK2(ctx, dir)
+	if err != nil || len(args) == 0 || len(plan) == 0 || !slices.Equal(plan, reviewed) {
+		return errors.New("K2 package plan changed")
+	}
+	// Run exactly the simulated targets. A client timeout must not interrupt APK.
+	_, err = p.apk(context.Background(), dir, args...)
+	return err
+}
+
 func (p *platform) packagePlan(ctx context.Context) ([]packageChange, []byte, error) {
 	url, err := p.feed()
 	if err != nil {
@@ -132,7 +203,7 @@ func (p *platform) packagePlan(ctx context.Context) ([]packageChange, []byte, er
 	if _, err = p.apk(ctx, tmp, "verify", path); err != nil {
 		return nil, nil, err
 	}
-	plan, err := p.simulate(ctx, tmp)
+	plan, _, err := p.solveK2(ctx, tmp)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -200,6 +271,9 @@ func (p *platform) stagePackages(ctx context.Context, s packageState, dir string
 		return err
 	}
 	for _, item := range s.Packages {
+		if !apkName.MatchString(item.Name) {
+			return errors.New("invalid K2 package name")
+		}
 		file := item.Name + "-" + item.Version + ".apk"
 		path := filepath.Join(dir, file)
 		if err = download(ctx, strings.TrimSuffix(url, indexName)+file, path, 512<<20); err != nil {
@@ -209,7 +283,7 @@ func (p *platform) stagePackages(ctx context.Context, s packageState, dir string
 			return err
 		}
 	}
-	plan, err := p.simulate(ctx, dir)
+	plan, _, err := p.solveK2(ctx, dir)
 	if err != nil || !slices.Equal(plan, s.Packages) {
 		return errors.New("changed transaction")
 	}
@@ -297,8 +371,7 @@ func (p *platform) applyPackages(s packageState) string {
 		}
 		return busy
 	}
-	// Do not interrupt a committing APK process with a client-side timeout.
-	_, err = p.apk(context.Background(), dir, "upgrade")
+	err = p.commitK2(ctx, dir, s.Packages)
 	if !rc("k2-moonraker", "start") || err != nil {
 		return failed
 	}
@@ -327,7 +400,11 @@ func (p *platform) applyPackages(s packageState) string {
 	return "Packages installed. Check printer services before printing."
 }
 func installedVersions(changes []packageChange) bool {
-	b, err := command.Run(context.Background(), 1<<20, "/sbin/apk", "--repositories-file", "/dev/null", "--no-network", "list", "--installed", "--manifest")
+	args := []string{"--repositories-file", "/dev/null", "--no-network", "list", "--installed", "--manifest"}
+	for _, item := range changes {
+		args = append(args, item.Name)
+	}
+	b, err := command.Run(context.Background(), 128<<10, "/sbin/apk", args...)
 	if err != nil {
 		return false
 	}

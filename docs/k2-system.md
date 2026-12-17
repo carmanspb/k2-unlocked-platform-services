@@ -168,6 +168,13 @@ a successful check. It retries an unavailable feed or a busy printer every
 five minutes. Automatic installation defaults to off. It uses the same
 worker as a manual update and never installs a full firmware image.
 
+Manual and automatic updates select every `k2-*` package in the signed feed
+for the installed platform, including newly published packages. APK resolves
+the group in one transaction. A package outside that namespace can change
+only if it is a named dependency of a K2 package, directly or transitively,
+and its version matches the signed feed. Other Alpine repositories are
+disabled. An empty K2 selection skips installation.
+
 The installed repository file selects the K2 feed. APK verifies the index
 and packages with the K2 signing key. The worker stages the reviewed files
 on verified UDISK and solves the transaction again offline. It checks space
