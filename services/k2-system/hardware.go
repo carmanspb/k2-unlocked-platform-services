@@ -166,7 +166,11 @@ func (p *platform) moon(ctx context.Context, method, path string, result any) er
 
 type printerStatus struct {
 	Status struct {
-		Webhooks   struct{ State string }
+		Webhooks struct{ State string }
+		Motor    struct {
+			Ready  bool `json:"motor_ready"`
+			Homing bool `json:"is_homing"`
+		} `json:"motor_control"`
 		PrintStats struct{ State string } `json:"print_stats"`
 		Idle       struct{ State string } `json:"idle_timeout"`
 		Config     struct {
@@ -182,7 +186,7 @@ type printerStatus struct {
 
 func (p *platform) printer(ctx context.Context) (printerStatus, error) {
 	var result printerStatus
-	err := p.moon(ctx, http.MethodGet, "/printer/objects/query?webhooks&print_stats&idle_timeout&configfile=settings,save_config_pending&k2_cfs", &result)
+	err := p.moon(ctx, http.MethodGet, "/printer/objects/query?webhooks&print_stats&idle_timeout&motor_control=motor_ready,is_homing&configfile=settings,save_config_pending&k2_cfs", &result)
 	return result, err
 }
 

@@ -143,3 +143,43 @@ before a successful response. This flow requires the image's `dosfstools`,
 
 Host tests do not qualify physical USB hotplug, storage transfers, or formatting.
 Use a disposable drive for the on-printer acceptance checks.
+
+## Package updates
+
+K2 System owns package discovery and installation. Only the general system
+socket exposes these methods. The client never supplies repository URLs,
+package names, service names or shell commands.
+
+| Method | Parameters | Response |
+| --- | --- | --- |
+| `packages.status` | None | Current plan, automatic setting, active job and last result |
+| `packages.check` | None | Refresh the signed feed and return APK's complete upgrade plan |
+| `packages.start` | `package_id` from the reviewed plan | Accepted job with `package_updating` set |
+| `packages.automatic` | Boolean `enabled` | Save the preference and return the current state |
+
+After a start request, read `packages.status` even if the connection closed
+before the reply. Never replay a start on a timeout. The job ID identifies
+the same transaction across service restarts. Wait for `package_updating`
+to clear and read `package_result`. An empty plan means there is nothing
+to install. A check replaces the previous plan and result.
+
+The daemon checks 30 seconds after startup, then every 24 hours following
+a successful check. It retries an unavailable feed or a busy printer every
+five minutes. Automatic installation defaults to off. It uses the same
+worker as a manual update and never installs a full firmware image.
+
+The installed repository file selects the K2 feed. APK verifies the index
+and packages with the K2 signing key. The worker stages the reviewed files
+on verified UDISK and solves the transaction again offline. It checks space
+for the uncompressed packages and leaves 16 MiB of headroom. Before committing
+it pauses Moonraker and checks Klipper directly for a print or motion.
+APK triggers restart affected services. The worker starts Moonraker again
+and checks installed versions, running services, K2 System and Klipper.
+
+The worker runs in its own session with an inherited lock. It continues if
+OpenRC replaces K2 System or the touchscreen. State lives under
+`/run/k2-unlocked/packages` for this boot. An abandoned job is reported as
+interrupted. The automatic setting lives in `/etc/k2-unlocked/automatic-packages`.
+A power loss can interrupt APK writes. This version does not restore a prior
+filesystem or configuration snapshot. Verify recovery and real OpenRC restart
+behavior on a test printer before deployment.
