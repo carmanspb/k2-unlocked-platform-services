@@ -2,7 +2,7 @@
 
 `k2-print-watch` monitors the upward bed movement used for debris inspection.
 Klipper calls its start and end methods through Moonraker. Between those events,
-the service requests fresh chamber-camera AI JPEGs, runs one model at a time,
+the service requests fresh chamber-camera AI frames, runs one model at a time,
 and reports debris after two consecutive scores reach the configured threshold.
 It does not poll printer state. Klipper owns the response to an obstruction;
 this service does not move or pause the bed.
@@ -33,7 +33,7 @@ assembled firmware. No model weights are included. For an offline build, set
 ## 2. Prepare and install a compatible model
 
 Export the model to NCNN `.param` and `.bin` files on a development machine.
-The runner accepts a JPEG for each request, decodes it to RGB at 640 × 360,
+The runner accepts a JPEG or 640 × 360 NV12 frame for each request, converts it to RGB,
 normalizes with ImageNet mean and standard deviation, and expects one output
 logit. The Go controller applies sigmoid and compares the resulting score
 with `threshold` on two consecutive frames. Verify scores and two-frame
@@ -55,7 +55,11 @@ it as a bundled default, and K2 application settings provisions the live
 `k2-unlocked-services/print-watch.cfg` file. On the printer, edit that file
 after supplying the model. The
 camera URL uses the local `/webcam/api/ai/frame.jpeg?src=chamber` proxy
-route. The result URL points to Klipper's debris webhook through Moonraker.
+route. `camera_nv12_url` and `failed_print_camera_nv12_url` default to
+`/webcam/api/ai/frame.nv12?src=chamber` for inference. A failed NV12 request
+ends that inspection with a camera error. When diagnostic capture is enabled,
+the service uses JPEG so the saved frame matches the model input and remains
+viewable. The result URL points to Klipper's debris webhook through Moonraker.
 Check the camera and result URLs, method names, model path, threshold, and
 timeouts for this printer. Leave `enabled=false` initially.
 
@@ -133,7 +137,9 @@ curl -sS -X POST http://127.0.0.1:7125/server/extensions/request \
 saved to the live `k2-unlocked-services/print-watch.cfg` file and restored on
 restart. The same applies to `feature:"failed_print"`.
 `print_watch_camera_probe` requests
-one AI JPEG and reports size and latency without loading a model. Status
+one configured AI frame and reports size and latency without loading a model.
+Pass `{"format":"jpeg"}` or `{"format":"nv12"}` as probe arguments to
+measure one format explicitly without changing the service configuration. Status
 reads do not drive monitoring.
 
 ## Feature switches and failed-print monitoring
@@ -158,17 +164,32 @@ changes the OpenRC service state.
 
 Print Watch registers the configured `failed_print_start_method`,
 `failed_print_layer_method`, and `failed_print_end_method` with Moonraker.
-Klipper sends print start **after homing and heating**, just before printing,
-then one layer-start event per layer and a print-end event on completion or
-cancel. Print start loads the failed-print model. Each layer gets one capture
-at its beginning. After a completed layer, the service retains up to four
+The defaults are `print_watch.print_start`, `print_watch.layer_start`, and
+`print_watch.print_end`. When reading saved settings, the service maps the
+previous defaults (`print_watch.print_started`, `print_watch.layer_started`,
+and `print_watch.print_ended`) to these names in memory. Other custom names
+remain unchanged. Upgrading or rolling back leaves the saved file intact.
+
+Klipper sends print start after homing and heating and print end on completion
+or cancellation. When detection is enabled, print start loads the model.
+Until the first layer notification, the service captures a frame every
+`failed_print_capture_interval_ms` (5 seconds by default), beginning one
+interval after the monitor starts. Timed captures leave the layer count and
+duration history unchanged. No slicer metadata or position tracking is required.
+
+A layer-start notification replaces the timer schedule and triggers an
+immediate capture. After a completed layer, the service retains up to four
 recent durations and uses the shortest as its next estimate. If the estimate
 is at least `failed_print_min_layer_ms`, it divides the estimated duration
 into equal intervals as close as possible to `failed_print_capture_interval_ms`
 (within 80–120% of that interval), excluding the predicted end. For example,
 with 10 and 5 seconds, an estimate of 9 seconds schedules one capture at 0;
 10 seconds schedules 0 and 5; 13 seconds schedules 0, 4.33, and 8.67.
-The next layer event cancels the old schedule. There is no Moonraker polling.
+The next layer event cancels the old schedule. If notifications stop, timed
+captures resume one interval past the predicted end, at least
+`failed_print_min_layer_ms` after the last layer start. For a first layer
+with no duration history, this means 10 seconds after its start by default,
+then every 5 seconds. There is no Moonraker polling.
 Status and logs include the last completed layer duration, estimate, and
 planned capture offsets for tuning.
 
@@ -188,10 +209,12 @@ Only one runner is resident at a time.
 
 The default failed-print model path is
 `/usr/share/k2-unlocked/print-watch/failed-print` (the `.param` and `.bin`
-pair). No failed-print model is bundled with this service. The current runner
-requires a 640 × 360 RGB input with ImageNet normalization and one output
-logit; validate any MobileNetV4 export against that contract before enabling
-the feature. The threshold is a placeholder until the model is evaluated.
+pair). The separate `k2-print-watch-model-failed-print` package includes
+`failed-print-manifest.json`. Its MobileNetV4 model takes a 640 × 360 RGB
+frame with ImageNet normalization and returns a failure probability. The
+service compares this score directly with the configured threshold. Older
+custom models without a manifest still use a logit. The default threshold
+has not been qualified on a printer.
 
 ## Diagnostics
 

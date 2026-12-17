@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"syscall"
 	"time"
 
@@ -32,6 +33,10 @@ func archiveTree(root *os.Root, prefix string, writer *tar.Writer, contents map[
 	files := 0
 	for _, entry := range entries {
 		if prefix == "config" && entry.Name() == "backups" {
+			continue
+		}
+		// Whole-tree backups can reach the exported key before registration.
+		if prefix == "config/k2-unlocked-services" && strings.HasSuffix(strings.ToLower(entry.Name()), ".tk") {
 			continue
 		}
 		if include != nil && !include(entry.Name()) {

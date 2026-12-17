@@ -189,10 +189,11 @@ func (s *service) end(ctx context.Context) error {
 }
 
 func (s *service) frame(ctx context.Context) ([]byte, error) {
-	return s.frameURL(ctx, s.config.CameraURL)
+	frame, _, _, _, err := s.nextFrame(ctx, false, s.config.CameraURL, s.config.CameraNV12URL)
+	return frame, err
 }
 
-func (s *service) frameURL(ctx context.Context, cameraURL string) ([]byte, error) {
+func (s *service) frameURL(ctx context.Context, cameraURL string, nv12 bool) ([]byte, error) {
 	requestCtx, cancel := context.WithTimeout(ctx, s.config.cameraTimeout())
 	defer cancel()
 	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, cameraURL, nil)
@@ -208,12 +209,18 @@ func (s *service) frameURL(ctx context.Context, cameraURL string) ([]byte, error
 		return nil, fmt.Errorf("camera returned %d", res.StatusCode)
 	}
 	mediaType, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
-	if mediaType != "image/jpeg" {
-		return nil, errors.New("camera returned non-JPEG content type")
+	expectedType := "image/jpeg"
+	maxSize := maxJPEG
+	if nv12 {
+		expectedType = "application/octet-stream"
+		maxSize = nv12FrameSize
 	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, maxJPEG+1))
-	if err != nil || len(data) == 0 || len(data) > maxJPEG {
-		return nil, errors.New("camera returned invalid JPEG size")
+	if mediaType != expectedType {
+		return nil, fmt.Errorf("camera returned unexpected content type %q", mediaType)
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, int64(maxSize+1)))
+	if err != nil || len(data) == 0 || len(data) > maxSize || (nv12 && len(data) != nv12FrameSize) {
+		return nil, errors.New("camera returned invalid frame size")
 	}
 	return data, nil
 }

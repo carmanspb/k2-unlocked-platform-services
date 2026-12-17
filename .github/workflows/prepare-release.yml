@@ -99,7 +99,7 @@ jobs:
           if-no-files-found: error
       - name: Calculate aggregate semantic version
         id: version
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@17e3ffeb848b8d771da87409afa08d4b258e0188
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@99094647254d491fa64efd138f9701a7a06958cb
         with:
           include-drafts: 'true'
           change-path: services internal openrc go.mod go.sum .github/scripts/package-services.py :(exclude)**/*_test.go :(exclude)**/*.md
@@ -190,7 +190,7 @@ jobs:
               output.write(f'starting-tag={starting}\n')
           PYCODE
       - name: Generate shared categorized release notes
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-notes@08f32bfb250a05e2daedfa1ba1044abfa4bb65d6
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-notes@b69a0b436cdc63c136f2ac71de565a579a0c5b24
         env:
           GH_TOKEN: ${{ github.token }}
         with:
