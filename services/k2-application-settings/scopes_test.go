@@ -231,3 +231,41 @@ func TestMixedManifestsKeepLegacyVersionedPrinterUpdates(t *testing.T) {
 	expectConfig(t, f.target, moonraker.Target, "scoped local configuration")
 	expectConfig(t, f.state, versionFile, "1.0.1\n")
 }
+
+func TestBridgeCFGUpgradeKeepsRegistrationKeyOutOfBackup(t *testing.T) {
+	f := newVersionFixture(t)
+	const dir = "k2-unlocked-services/"
+	const cfg = dir + "creality-bridge.cfg"
+	const key = dir + "RespberryKey.tk"
+	const legacy = dir + "creality-bridge.json"
+	if !targetInScope("creality-bridge", cfg) || !targetInScope("creality-bridge", legacy) || targetInScope("creality-bridge", key) {
+		t.Fatal("unexpected bridge scope")
+	}
+	if err := f.target.MkdirAll("k2-unlocked-services", 0770); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.defaults.MkdirAll("creality-bridge", 0770); err != nil {
+		t.Fatal(err)
+	}
+	writeConfig(t, f.target, key, "synthetic key")
+	writeConfig(t, f.target, legacy, "old settings")
+	writeConfig(t, f.defaults, "creality-bridge/creality-bridge.cfg", "new settings")
+	entries := []setting{{Source: "creality-bridge/creality-bridge.cfg", Target: cfg}}
+	if err := updateScope(f.defaults, f.target, f.storage, f.state, "K2Plus", "creality-bridge", entries, true); err != nil {
+		t.Fatal(err)
+	}
+	expectConfig(t, f.target, cfg, "new settings")
+	expectConfig(t, f.target, legacy, "old settings")
+	expectConfig(t, f.target, key, "synthetic key")
+	if err := backupPrinterConfigs(f.target, f.backups, "previous", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	files, err := fs.ReadDir(f.backups.FS(), ".")
+	if err != nil || len(files) != 1 {
+		t.Fatalf("backups: %v, %v", files, err)
+	}
+	archive := readArchive(t, filepath.Join(f.backups.Name(), files[0].Name()))
+	if _, ok := archive["config/"+key]; ok || string(archive["config/"+cfg]) != "new settings" {
+		t.Fatal("expected CFG only, without the TK file")
+	}
+}
