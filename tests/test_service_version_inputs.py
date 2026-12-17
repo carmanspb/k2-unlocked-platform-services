@@ -67,7 +67,7 @@ class ServiceVersionInputTests(unittest.TestCase):
             self.assertEqual(records[0]['reuse_version'], '0.1.0-alpha.2')
             self.assertEqual(records[0]['initial_version'], '')
             self.assertEqual(records[0]['bootstrap_version'], '0.1.0')
-            self.assertEqual(records[0]['bootstrap_source'], 'a' * 40)
+            self.assertEqual(records[0]['bootstrap_source'], 'b' * 40)
             self.assertEqual(records[0]['history_names'], ['v0.1.0-alpha.1-k2-network', 'v0.1.0-alpha.2-k2-network'])
             self.packager['fingerprint'] = lambda *args: 'b' * 64
             records = MATRIX({}, baseline=baseline, history=history)['include']

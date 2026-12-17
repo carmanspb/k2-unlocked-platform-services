@@ -194,10 +194,12 @@ Only one runner is resident at a time.
 
 The default failed-print model path is
 `/usr/share/k2-unlocked/print-watch/failed-print` (the `.param` and `.bin`
-pair). No failed-print model is bundled with this service. The current runner
-requires a 640 × 360 RGB input with ImageNet normalization and one output
-logit; validate any MobileNetV4 export against that contract before enabling
-the feature. The threshold is a placeholder until the model is evaluated.
+pair). The separate `k2-print-watch-model-failed-print` package includes
+`failed-print-manifest.json`. Its MobileNetV4 model takes a 640 × 360 RGB
+frame with ImageNet normalization and returns a failure probability. The
+service compares this score directly with the configured threshold. Older
+custom models without a manifest still use a logit. The default threshold
+has not been qualified on a printer.
 
 ## Diagnostics
 

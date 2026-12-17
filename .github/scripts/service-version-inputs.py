@@ -18,6 +18,12 @@ def validate_versions(versions, services):
         raise ValueError("Invalid initial version")
 
 
+def prerelease_order(entry):
+    version, suffix = entry['version'].split('-')
+    channel, sequence = suffix.split('.')
+    return (*map(int, version.split('.')), channel, int(sequence))
+
+
 def matrix(initial, defaults=None, baseline=None, history=None):
     services = set(PACKAGER["SERVICES"]) - {"k2-dev-wifi"}
     defaults = {} if defaults is None else defaults
@@ -32,10 +38,10 @@ def matrix(initial, defaults=None, baseline=None, history=None):
         supplied = initial.get(service, "")
         entries = history.get(service, [])
         prereleases = [entry for entry in entries if '-' in entry['version']]
-        first = min(prereleases, key=lambda entry: tuple(map(int, entry['version'].split('-')[0].split('.'))), default={})
-        if not stable_baseline and first:
-            bootstrap_version = first['version'].split('-')[0]
-            bootstrap_source = first['source_commit']
+        latest = max(prereleases, key=prerelease_order, default=None)
+        if latest:
+            bootstrap_version = latest['version'].split('-')[0]
+            bootstrap_source = latest['source_commit']
         else:
             bootstrap_version = bootstrap_source = ''
         if (stable_baseline or bootstrap_version) and supplied:

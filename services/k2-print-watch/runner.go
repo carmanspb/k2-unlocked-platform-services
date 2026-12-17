@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"os/exec"
 	"time"
 )
@@ -16,10 +18,11 @@ const nv12FrameSize = 640 * 360 * 3 / 2
 const nv12FrameFlag = uint32(1 << 31)
 
 type modelRunner struct {
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stdout io.ReadCloser
-	timed  bool
+	cmd         *exec.Cmd
+	stdin       io.WriteCloser
+	stdout      io.ReadCloser
+	timed       bool
+	probability bool
 }
 
 type inferenceResult struct {
@@ -29,7 +32,39 @@ type inferenceResult struct {
 	networkUS    uint32
 }
 
+// Older custom models without a manifest use the original logit contract.
+func failedPrintProbability(base string) (bool, error) {
+	data, err := os.ReadFile(base + "-manifest.json")
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var manifest struct {
+		ModelID string `json:"model_id"`
+		IO      struct {
+			Output string `json:"output_type"`
+		} `json:"runtime_io"`
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return false, fmt.Errorf("failed-print manifest: %w", err)
+	}
+	if manifest.ModelID != "failed-print" || manifest.IO.Output != "failure_probability" {
+		return false, errors.New("unsupported failed-print model contract")
+	}
+	return true, nil
+}
+
 func startRunner(ctx context.Context, c config) (*modelRunner, error) {
+	var probability bool
+	if c.ModelPath == c.PrintModelPath && c.PrintModelPath != "" {
+		var err error
+		probability, err = failedPrintProbability(c.ModelPath)
+		if err != nil {
+			return nil, err
+		}
+	}
 	cmd := exec.CommandContext(ctx, c.RunnerPath, c.ModelPath)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -42,7 +77,7 @@ func startRunner(ctx context.Context, c config) (*modelRunner, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	r := &modelRunner{cmd: cmd, stdin: stdin, stdout: stdout}
+	r := &modelRunner{probability: probability, cmd: cmd, stdin: stdin, stdout: stdout}
 	type readyResult struct {
 		timed bool
 		err   error
@@ -97,11 +132,16 @@ func (r *modelRunner) infer(frame []byte, nv12 bool) (inferenceResult, error) {
 	if _, err := io.ReadFull(r.stdout, response[:responseSize]); err != nil {
 		return inferenceResult{}, err
 	}
-	logit := float64(math.Float32frombits(binary.LittleEndian.Uint32(response[:4])))
-	if math.IsNaN(logit) || math.IsInf(logit, 0) {
-		return inferenceResult{}, errors.New("runner returned non-finite logit")
+	score := float64(math.Float32frombits(binary.LittleEndian.Uint32(response[:4])))
+	if math.IsNaN(score) || math.IsInf(score, 0) {
+		return inferenceResult{}, errors.New("runner returned non-finite score")
 	}
-	result := inferenceResult{score: 1 / (1 + math.Exp(-logit))}
+	if !r.probability {
+		score = 1 / (1 + math.Exp(-score))
+	} else if score < 0 || score > 1 {
+		return inferenceResult{}, errors.New("runner returned probability outside [0,1]")
+	}
+	result := inferenceResult{score: score}
 	if r.timed {
 		result.decodeUS = binary.LittleEndian.Uint32(response[4:8])
 		result.preprocessUS = binary.LittleEndian.Uint32(response[8:12])
