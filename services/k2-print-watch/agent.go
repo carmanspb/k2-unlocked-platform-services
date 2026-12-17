@@ -188,24 +188,9 @@ func (a *agent) dispatch(c config, msg rpcMessage) error {
 			err = errors.New("enabled is required")
 		}
 		if err == nil {
-			switch body.Feature {
-			case "bed_debris":
-				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				err = a.service.setEnabled(ctx, *body.Enabled)
-				cancel()
-				if err == nil {
-					value, err = a.service.featureState(body.Feature)
-				}
-			case "failed_print":
-				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				err = a.service.setPrintEnabled(ctx, *body.Enabled)
-				cancel()
-				if err == nil {
-					value, err = a.service.featureState(body.Feature)
-				}
-			default:
-				err = errors.New("unsupported feature")
-			}
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			value, err = a.service.setFeature(ctx, body.Feature, *body.Enabled)
+			cancel()
 		}
 	default:
 		if len(msg.ID) == 0 {

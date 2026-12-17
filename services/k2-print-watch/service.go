@@ -19,6 +19,7 @@ type service struct {
 	config       config
 	configPath   string
 	client       *http.Client
+	featureMu    sync.Mutex
 	mu           sync.Mutex
 	enabled      bool
 	active       bool
@@ -301,6 +302,28 @@ func (s *service) featureState(feature string) (any, error) {
 	default:
 		return nil, errors.New("unsupported feature")
 	}
+}
+
+func (s *service) setFeature(ctx context.Context, feature string, enabled bool) (any, error) {
+	s.featureMu.Lock()
+	defer s.featureMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	var err error
+	switch feature {
+	case "bed_debris":
+		err = s.setEnabled(ctx, enabled)
+	case "failed_print":
+		err = s.setPrintEnabled(ctx, enabled)
+	default:
+		return nil, errors.New("unsupported feature")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.featureState(feature)
 }
 
 func (s *service) setEnabled(ctx context.Context, enabled bool) error {

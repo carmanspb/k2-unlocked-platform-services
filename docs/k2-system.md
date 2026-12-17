@@ -22,8 +22,10 @@ Its service list comes from `moonraker_services`. The general socket
 keeps its existing permissions and `approved_services` scope.
 
 The general socket also exposes `print_watch.get` and `print_watch.set` for
-the touchscreen. K2 System forwards the arguments through Moonraker and
-returns the Print Watch agent's result. Print Watch owns feature validation,
+older touchscreen builds. Current builds use the
+[Print Watch control socket](k2-print-watch.md#feature-switches-and-failed-print-monitoring).
+K2 System forwards the arguments through Moonraker and returns the Print Watch
+agent's result. Print Watch owns feature validation,
 availability, and state. The `print-watch-agent`, `print-watch-feature-method`,
 and `print-watch-enabled-method` startup flags select the agent and method
 names when they differ from Print Watch's config.
