@@ -300,6 +300,22 @@ func (s *service) setPrintEnabled(ctx context.Context, enabled bool) error {
 	return nil
 }
 
+// Keep the interval anchored to the scheduled capture, skipping missed ticks.
+// Leave the predicted layer boundary to the next layer-start notification.
+func nextFallback(now, due time.Time, layer layerEvent, minimum, interval time.Duration) time.Time {
+	next := due.Add(interval)
+	if !layer.started.IsZero() {
+		resume := layer.started.Add(max(minimum, layer.estimate+interval))
+		if resume.After(next) {
+			next = resume
+		}
+	}
+	if !next.After(now) {
+		return now.Add(interval)
+	}
+	return next
+}
+
 func (s *service) monitorPrint(ctx context.Context, session *printSession, runner *modelRunner, done chan struct{}) {
 	defer func() {
 		runner.stop()
@@ -311,11 +327,13 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 		s.mu.Unlock()
 		log.Printf("failed print model unloaded")
 	}()
-	var timer *time.Timer
-	var timerCh <-chan time.Time
+	interval := time.Duration(s.config.CaptureIntervalMS) * time.Millisecond
+	minimum := time.Duration(s.config.MinLayerMS) * time.Millisecond
+	due := time.Now().Add(interval)
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
 	var current layerEvent
-	var offsets []time.Duration
-	next := 0
+	var remaining []time.Duration
 	frameNumber := session.status.Frames
 	alerted := false
 	state := &monitorState{capture: session.capture, previousAt: time.Now()}
@@ -325,10 +343,9 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 	}
 	applyLayer := func(event layerEvent) {
 		current = event
-		offsets = captureOffsets(event.estimate,
-			time.Duration(s.config.MinLayerMS)*time.Millisecond,
-			time.Duration(s.config.CaptureIntervalMS)*time.Millisecond)
-		next = 0
+		offsets := captureOffsets(event.estimate, minimum, interval)
+		remaining = offsets[1:]
+		due = event.started
 		planned := make([]int64, len(offsets))
 		for i, offset := range offsets {
 			planned[i] = offset.Milliseconds()
@@ -339,36 +356,25 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 		s.mu.Unlock()
 		log.Printf("failed print layer: number=%d estimated_ms=%d planned_ms=%v",
 			event.number, event.estimate.Milliseconds(), planned)
-		if timer == nil {
-			timer = time.NewTimer(0)
-		} else {
-			timer.Stop()
-			timer.Reset(0)
-		}
-		timerCh = timer.C
+		timer.Reset(0)
 	}
 	for {
 		select {
 		case <-ctx.Done():
-			if timer != nil {
-				timer.Stop()
-			}
 			return
 		case event := <-session.events:
 			applyLayer(event)
-		case <-timerCh:
+		case <-timer.C:
 			select {
 			case event := <-session.events:
 				applyLayer(event)
 				continue
 			default:
 			}
-			if next >= len(offsets) || alerted {
-				timerCh = nil
+			if alerted {
 				continue
 			}
-			due := current.started.Add(offsets[next])
-			if next == 0 || time.Since(due) < time.Duration(s.config.CaptureIntervalMS)*time.Millisecond {
+			if due.Equal(current.started) || time.Since(due) < interval {
 				frameNumber++
 				frame, err := s.printFrame(ctx, session, runner, state, frameNumber)
 				if err != nil {
@@ -406,16 +412,16 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 					}
 				}
 			}
-			next++
-			if next >= len(offsets) || alerted {
-				timerCh = nil
+			if alerted {
 				continue
 			}
-			wait := time.Until(current.started.Add(offsets[next]))
-			if wait < 0 {
-				wait = 0
+			if len(remaining) > 0 {
+				due = current.started.Add(remaining[0])
+				remaining = remaining[1:]
+			} else {
+				due = nextFallback(time.Now(), due, current, minimum, interval)
 			}
-			timer.Reset(wait)
+			timer.Reset(time.Until(due))
 		}
 	}
 }

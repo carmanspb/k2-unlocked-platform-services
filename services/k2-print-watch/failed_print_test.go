@@ -68,12 +68,17 @@ func TestFailedPrintConfirmsFreshFrameAndUnloads(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	manifest := `{"model_id":"failed-print","runtime_io":{"output_type":"failure_probability"}}`
+	if err := os.WriteFile(model+"-manifest.json", []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Two probabilities of 0.875 must pass the deployed 0.75 threshold.
 	runner := filepath.Join(dir, "runner")
-	if err := os.WriteFile(runner, []byte("#!/bin/sh\nprintf 'R\\000\\000\\000\\100\\000\\000\\000\\100'\nsleep 2\n"), 0755); err != nil {
+	if err := os.WriteFile(runner, []byte("#!/bin/sh\nprintf 'R\\000\\000\\140\\077\\000\\000\\140\\077'\nsleep 2\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	c := config{RunnerPath: runner, PrintModelPath: model, PrintCameraURL: camera.URL,
-		PrintResultURL: result.URL, PrintThreshold: 0.7, PrintEnabled: true,
+		PrintResultURL: result.URL, PrintThreshold: 0.75, PrintEnabled: true,
 		PrintCaptureDir: filepath.Join(dir, "captures"), CaptureMaxFrames: 10,
 		CameraTimeoutMS: 1000, InferenceTimeoutMS: 1000, ResultTimeoutMS: 1000,
 		ModelLoadTimeoutMS: 1000, MinLayerMS: 10000, CaptureIntervalMS: 5000}
@@ -103,7 +108,7 @@ func TestFailedPrintConfirmsFreshFrameAndUnloads(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := s.status().FailedPrint
-	if got.Active || got.Frames != 2 || got.Alerts != 1 || !got.NotifyAccepted {
+	if got.Active || got.LastScore != 0.875 || got.Frames != 2 || got.Alerts != 1 || !got.NotifyAccepted {
 		t.Fatalf("failed-print status after end: %+v", got)
 	}
 	for _, name := range []string{"frame-0001.jpeg", "frame-0002.jpeg", "frames.jsonl", "summary.json"} {
@@ -297,5 +302,101 @@ func TestQueuedLayerReplacementDoesNotBlock(t *testing.T) {
 	case <-finished:
 	case <-time.After(2 * time.Second):
 		t.Fatal("queued layer replacement blocked")
+	}
+}
+
+func fallbackAgent(t *testing.T) (*agent, <-chan struct{}) {
+	t.Helper()
+	frames := make(chan struct{}, 10)
+	camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write(make([]byte, nv12FrameSize))
+		frames <- struct{}{}
+	}))
+	t.Cleanup(camera.Close)
+	c, err := readConfig("config.cfg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	c.PrintEnabled = true
+	c.PrintCameraNV12URL = camera.URL
+	c.PrintModelPath = filepath.Join(dir, "model")
+	c.RunnerPath = filepath.Join(dir, "runner")
+	c.CaptureIntervalMS = 100
+	c.MinLayerMS = 300
+	for _, ext := range []string{".param", ".bin"} {
+		if err := os.WriteFile(c.PrintModelPath+ext, []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(c.RunnerPath, []byte("#!/bin/sh\nprintf R\nfor i in 1 2 3 4 5 6 7 8; do dd bs=345604 count=1 iflag=fullblock of=/dev/null 2>/dev/null; printf '\\000\\000\\000\\000' || exit; done\nexec sleep 5\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	return &agent{service: newService(c)}, frames
+}
+
+func TestPrintWatchFallbackAndLayerHandoff(t *testing.T) {
+	a, frames := fallbackAgent(t)
+	c := a.service.config
+
+	send := func(method string) {
+		t.Helper()
+		if err := a.dispatch(c, rpcMessage{Method: method}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitFrame := func() {
+		t.Helper()
+		select {
+		case <-frames:
+		case <-time.After(time.Second):
+			t.Fatal("missing camera request")
+		}
+	}
+	send("print_watch.print_start")
+	defer a.service.printEnd(context.Background())
+	waitFrame()
+	waitFrame()
+	if got := a.service.status().FailedPrint; got.Layers != 0 || !got.Monitoring {
+		t.Fatalf("fallback: %+v", got)
+	}
+	send("print_watch.layer_start")
+	waitFrame()
+	if got := a.service.status().FailedPrint; got.Layers != 1 {
+		t.Fatalf("layer: %+v", got)
+	}
+	select {
+	case <-frames:
+		t.Fatal("fallback continued during layer schedule")
+	case <-time.After(150 * time.Millisecond):
+	}
+	waitFrame()
+	waitFrame()
+	if got := a.service.status().FailedPrint; got.Layers != 1 || got.Frames < 4 {
+		t.Fatalf("stalled layer: %+v", got)
+	}
+	send("print_watch.print_end")
+	if a.service.status().FailedPrint.Active {
+		t.Fatal("print did not end")
+	}
+}
+
+func TestFallbackTiming(t *testing.T) {
+	start := time.Now()
+	for _, tc := range []struct {
+		name           string
+		layer          layerEvent
+		due, now, want time.Duration
+	}{
+		{"no layers", layerEvent{}, 5, 5, 10},
+		{"short layer", layerEvent{started: start, estimate: 8 * time.Second}, 0, 0, 13},
+		{"long layer", layerEvent{started: start, estimate: 15 * time.Second}, 10, 10, 20},
+		{"slow inference", layerEvent{}, 5, 12, 17},
+	} {
+		got := nextFallback(start.Add(tc.now*time.Second), start.Add(tc.due*time.Second), tc.layer, 10*time.Second, 5*time.Second)
+		if got.Sub(start) != tc.want*time.Second {
+			t.Errorf("%s: got %v, want %ds", tc.name, got.Sub(start), tc.want)
+		}
 	}
 }

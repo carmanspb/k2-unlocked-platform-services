@@ -73,8 +73,8 @@ func readConfig(path string) (config, error) {
 		CameraTimeoutMS: 2000, InferenceTimeoutMS: 2000,
 		ResultTimeoutMS: 2000, ModelLoadTimeoutMS: 2000,
 		CaptureMaxFrames: 512, CPUTicksPerSecond: 100,
-		PrintStartMethod: "print_watch.print_started", LayerStartMethod: "print_watch.layer_started",
-		PrintEndMethod: "print_watch.print_ended", PrintThreshold: 0.75,
+		PrintStartMethod: "print_watch.print_start", LayerStartMethod: "print_watch.layer_start",
+		PrintEndMethod: "print_watch.print_end", PrintThreshold: 0.75,
 		MinLayerMS: 10000, CaptureIntervalMS: 5000,
 	}
 	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
@@ -89,6 +89,16 @@ func readConfig(path string) (config, error) {
 		}
 	} else if err := decodeCFG(data, &c); err != nil {
 		return config{}, err
+	}
+	// Existing UDISK configurations retain the old bundled names on upgrade.
+	if c.PrintStartMethod == "print_watch.print_started" {
+		c.PrintStartMethod = "print_watch.print_start"
+	}
+	if c.LayerStartMethod == "print_watch.layer_started" {
+		c.LayerStartMethod = "print_watch.layer_start"
+	}
+	if c.PrintEndMethod == "print_watch.print_ended" {
+		c.PrintEndMethod = "print_watch.print_end"
 	}
 	if c.PrintCameraURL == "" {
 		c.PrintCameraURL = c.CameraURL
