@@ -38,7 +38,7 @@ func targetInScope(scope, target string) bool {
 	case "camera":
 		return target == "k2-unlocked-services/camera.json"
 	case "creality-bridge":
-		return target == "k2-unlocked-services/creality-bridge.json"
+		return target == "k2-unlocked-services/creality-bridge.cfg" || target == "k2-unlocked-services/creality-bridge.json"
 	case "print-watch":
 		return target == "k2-unlocked-services/print-watch.cfg"
 	default:
