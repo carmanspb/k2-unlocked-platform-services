@@ -100,6 +100,8 @@ func (p *platform) register(methods map[string]method) {
 	methods["web.set"] = p.changeMethod(params(p.webSet))
 	methods["service.get"] = params(p.serviceGet)
 	methods["service.set"] = p.changeMethod(p.outsidePackageUpdate(params(p.serviceSet)))
+	methods["timelapse.get"] = noParams(p.timelapseGet)
+	methods["timelapse.set"] = p.changeMethod(p.outsidePackageUpdate(params(p.timelapseSet)))
 	methods["print_watch.get"] = params(p.printWatchGet)
 	methods["print_watch.set"] = p.changeMethod(params(p.printWatchSet))
 	methods["timezone.get"] = noParams(p.timezoneGet)

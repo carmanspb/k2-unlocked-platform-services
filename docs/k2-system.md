@@ -22,8 +22,10 @@ Its service list comes from `moonraker_services`. The general socket
 keeps its existing permissions and `approved_services` scope.
 
 The general socket also exposes `print_watch.get` and `print_watch.set` for
-the touchscreen. K2 System forwards the arguments through Moonraker and
-returns the Print Watch agent's result. Print Watch owns feature validation,
+older touchscreen builds. Current builds use the
+[Print Watch control socket](k2-print-watch.md#feature-switches-and-failed-print-monitoring).
+K2 System forwards the arguments through Moonraker and returns the Print Watch
+agent's result. Print Watch owns feature validation,
 availability, and state. The `print-watch-agent`, `print-watch-feature-method`,
 and `print-watch-enabled-method` startup flags select the agent and method
 names when they differ from Print Watch's config.
@@ -49,6 +51,10 @@ syslog under the `k2-system` tag. Diagnostics record registered method names,
 error codes, and safe failure categories. Wi-Fi connection errors also record
 the failing stage, such as saved profile validation. Credentials, request
 parameters, backend response contents, and raw backend errors are not logged.
+
+`wifi.connect` returns `wrong_password` when the supplicant reports a suspected
+key mismatch for the selected network. An association timeout returns
+`not_connected`.
 
 | Method | Parameters | Result or effect | Source and lifetime |
 | --- | --- | --- | --- |
@@ -238,3 +244,9 @@ layer in `/mnt/UDISK/.k2-previous-<release-id>.ext4` and removes the staged
 files. Failed checks leave the staging folder for recovery. A power loss
 during download can leave a partial folder. After a failed write, use the
 Creality fallback. A writable layer alone cannot restore the old system.
+### Timelapse
+
+The general socket accepts `timelapse.get` without parameters and
+`timelapse.set` with one boolean `enabled` parameter. Both return the
+persisted `enabled` value. This represents user preference, not camera
+availability. See [the recorder lifecycle](k2-timelapse.md).

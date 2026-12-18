@@ -48,6 +48,8 @@ def matrix(initial, defaults=None, baseline=None, history=None):
             raise ValueError(f"Service already has a stable or prerelease baseline: {service}")
         if not stable_baseline and not bootstrap_version and not supplied:
             supplied = defaults.get(service, "") or prior.get('version', '').split('-')[0]
+        if service == 'k2-timelapse' and not (stable_baseline or bootstrap_version or supplied):
+            supplied = '1.0.0'
         if not stable_baseline and not bootstrap_version and not supplied:
             raise ValueError(f"Supply the initial version for {service}")
         paths = PACKAGER["input_paths"](service, PACKAGER["service_files"](service))
