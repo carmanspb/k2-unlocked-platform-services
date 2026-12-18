@@ -269,3 +269,30 @@ func TestBridgeCFGUpgradeKeepsRegistrationKeyOutOfBackup(t *testing.T) {
 		t.Fatal("expected CFG only, without the TK file")
 	}
 }
+
+func TestTimelapseSeedAndUpgrade(t *testing.T) {
+	f := newVersionFixture(t)
+	const src = "timelapse/timelapse.cfg"
+	const dst = "k2-unlocked-services/timelapse.cfg"
+	for dir, root := range map[string]*os.Root{"timelapse": f.defaults, "manifests": f.defaults, "k2-unlocked-services": f.target} {
+		if err := root.MkdirAll(dir, 0770); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeConfig(t, f.defaults, "manifests/timelapse.json", `[{"source":"timelapse/timelapse.cfg","target":"k2-unlocked-services/timelapse.cfg"}]`)
+	scopes, err := loadScopes(f.defaults, "timelapse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := func(content string) {
+		writeConfig(t, f.defaults, src, content)
+		if err := updateScope(f.defaults, f.target, f.storage, f.state, "K2Plus", "timelapse", scopes["timelapse"], true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply("original")
+	expectConfig(t, f.target, dst, "original")
+	writeConfig(t, f.target, dst, "edited")
+	apply("new")
+	expectConfig(t, f.target, dst, "edited")
+}
