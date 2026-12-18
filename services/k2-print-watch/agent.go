@@ -4,15 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/carmanspb/k2-unlocked-platform-services/internal/moonraker"
+	"fmt"
 	"log"
 	"time"
+
+	"github.com/carmanspb/k2-unlocked-platform-services/internal/moonraker"
 )
 
 type rpcMessage = moonraker.Message
 type agent struct {
 	*moonraker.Client
-	service *service
+	service         *service
+	light           *float64
+	lightRestoreFor *float64
 }
 
 func (a *agent) register(c config) error {
@@ -48,12 +52,47 @@ func (a *agent) respond(id json.RawMessage, value any, err error) error {
 }
 
 func (a *agent) dispatch(c config, msg rpcMessage) error {
+	switch string(msg.ID) {
+	case `"chamber-light-subscribe"`:
+		if len(msg.Error) != 0 {
+			log.Printf("chamber light subscription failed: %s", msg.Error)
+			return nil
+		}
+		var snapshot struct{ Status json.RawMessage }
+		if err := json.Unmarshal(msg.Result, &snapshot); err != nil {
+			return fmt.Errorf("decode chamber light snapshot: %w", err)
+		}
+		return a.updateLight(snapshot.Status)
+	case `"chamber-light-on"`:
+		requestedFor := a.lightRestoreFor
+		a.lightRestoreFor = nil
+		if len(msg.Error) != 0 {
+			log.Printf("chamber light restore failed: %s", msg.Error)
+		} else {
+			log.Print("chamber light restore command accepted")
+			if a.light != requestedFor {
+				return a.restoreLight()
+			}
+		}
+		return nil
+	}
 	if msg.Method == "" {
 		return nil
 	}
 	var value any
 	var err error
 	switch msg.Method {
+	case "notify_klippy_ready":
+		return a.subscribeLight()
+	case "notify_klippy_disconnected", "notify_klippy_shutdown":
+		a.light = nil
+		return nil
+	case "notify_status_update":
+		var params []json.RawMessage
+		if err := json.Unmarshal(msg.Params, &params); err == nil && len(params) != 0 {
+			return a.updateLight(params[0])
+		}
+		return nil
 	case c.StartMethod:
 		var started bool
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -138,13 +177,24 @@ func (a *agent) dispatch(c config, msg rpcMessage) error {
 	if err != nil && len(msg.ID) == 0 {
 		log.Printf("agent method %s failed: %v", msg.Method, err)
 	}
-	return a.respond(msg.ID, value, err)
+	if responseErr := a.respond(msg.ID, value, err); responseErr != nil {
+		return responseErr
+	}
+	if msg.Method == c.StartMethod || msg.Method == c.PrintStartMethod {
+		if result, ok := value.(map[string]bool); ok && result["started"] {
+			return a.restoreLight()
+		}
+	}
+	return nil
 }
 
 func serveAgent(ctx context.Context, c config, s *service) {
 	moonraker.Serve(ctx, c.MoonrakerSocket, func(client *moonraker.Client) error {
-		a := &agent{client, s}
+		a := &agent{Client: client, service: s}
 		if err := a.register(c); err != nil {
+			return err
+		}
+		if err := a.subscribeLight(); err != nil {
 			return err
 		}
 		for {
