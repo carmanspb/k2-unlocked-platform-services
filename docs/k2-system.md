@@ -149,3 +149,10 @@ before a successful response. This flow requires the image's `dosfstools`,
 
 Host tests do not qualify physical USB hotplug, storage transfers, or formatting.
 Use a disposable drive for the on-printer acceptance checks.
+
+### Timelapse
+
+The general socket accepts `timelapse.get` without parameters and
+`timelapse.set` with one boolean `enabled` parameter. Both return the
+persisted `enabled` value. This represents user preference, not camera
+availability. See [the recorder lifecycle](k2-timelapse.md).
