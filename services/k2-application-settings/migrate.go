@@ -86,7 +86,6 @@ func migrateLegacyConfig(config, storage *os.Root) error {
 // Preserve unknown files in the old directories for manual review.
 func migrateServiceConfig(config, storage *os.Root) error {
 	files := []legacyMove{
-		{"camera/camera.json", "k2-unlocked-services/camera.json"},
 		{"creality-bridge/creality-bridge.json", "k2-unlocked-services/creality-bridge.json"},
 	}
 	var moves []legacyMove
@@ -121,7 +120,7 @@ func migrateServiceConfig(config, storage *os.Root) error {
 		return err
 	}
 	defer backups.Close()
-	oldDirs := map[string]bool{"camera": true, "creality-bridge": true}
+	oldDirs := map[string]bool{"creality-bridge": true}
 	if err := backupConfigTreeSelected(config, backups, "service-layout", "config", time.Now(),
 		func(name string) bool { return oldDirs[name] }); err != nil {
 		return fmt.Errorf("back up service settings: %w", err)

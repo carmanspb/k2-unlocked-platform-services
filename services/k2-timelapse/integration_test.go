@@ -30,8 +30,14 @@ func TestNativeCamera(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatal(err, string(out))
 	}
-	config := filepath.Join(r.dir, "camera.json")
-	settings := fmt.Sprintf(`{"listen":"127.0.0.1:%d","rtsp_listen":"127.0.0.1:%d","width":1280,"height":720,"fps":15}`, freePort(t), freePort(t))
+	config := filepath.Join(r.dir, "camera.cfg")
+	settings := fmt.Sprintf(`[camera]
+listen = 127.0.0.1:%d
+rtsp_listen = 127.0.0.1:%d
+width = 1280
+height = 720
+fps = 15
+`, freePort(t), freePort(t))
 	if err := os.WriteFile(config, []byte(settings), 0600); err != nil {
 		t.Fatal(err)
 	}

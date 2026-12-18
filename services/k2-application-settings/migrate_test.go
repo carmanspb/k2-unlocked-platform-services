@@ -27,23 +27,23 @@ func TestMigrateServiceConfigPreservesSettingsAndRejectsCollision(t *testing.T) 
 	writeConfig(t, config, "camera/camera.json", "custom camera")
 	writeConfig(t, config, "creality-bridge/creality-bridge.json", "custom bridge")
 	writeConfig(t, config, "camera/notes.txt", "keep this")
-	writeConfig(t, config, "k2-unlocked-services/camera.json", "newer camera")
+	writeConfig(t, config, "k2-unlocked-services/creality-bridge.json", "newer bridge")
 	if err := migrateServiceConfig(config, storage); err == nil {
 		t.Fatal("accepted conflicting service config")
 	}
-	if err := config.Remove("k2-unlocked-services/camera.json"); err != nil {
+	if err := config.Remove("k2-unlocked-services/creality-bridge.json"); err != nil {
 		t.Fatal(err)
 	}
 	if err := migrateServiceConfig(config, storage); err != nil {
 		t.Fatal(err)
 	}
 	for name, content := range map[string]string{
-		"camera.json":          "custom camera",
 		"creality-bridge.json": "custom bridge",
 	} {
 		expectConfig(t, config, "k2-unlocked-services/"+name, content)
 	}
 	expectConfig(t, config, "camera/notes.txt", "keep this")
+	expectConfig(t, config, "camera/camera.json", "custom camera")
 	if err := migrateServiceConfig(config, storage); err != nil {
 		t.Fatal(err)
 	}

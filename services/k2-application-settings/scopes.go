@@ -36,7 +36,7 @@ func targetInScope(scope, target string) bool {
 	case "touchscreen":
 		return target == "k2-unlocked-services/touchscreen.cfg"
 	case "camera":
-		return target == "k2-unlocked-services/camera.json"
+		return target == "k2-unlocked-services/camera.cfg"
 	case "creality-bridge":
 		return target == "k2-unlocked-services/creality-bridge.cfg" || target == "k2-unlocked-services/creality-bridge.json"
 	case "timelapse":
@@ -156,8 +156,6 @@ func readScopeState(state *os.Root, name string) (map[string]string, error) {
 			flat = strings.TrimPrefix(target, "klipper/")
 		} else if name == "moonraker.json" && target == "moonraker/moonraker.conf" {
 			flat = "moonraker.conf"
-		} else if name == "camera.json" && target == "camera/camera.json" {
-			flat = "k2-unlocked-services/camera.json"
 		} else if name == "creality-bridge.json" && target == "creality-bridge/creality-bridge.json" {
 			flat = "k2-unlocked-services/creality-bridge.json"
 		}
