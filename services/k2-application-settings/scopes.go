@@ -18,7 +18,7 @@ import (
 	"github.com/carmanspb/k2-unlocked-platform-services/internal/bootfile"
 )
 
-var scopes = []string{"printer", "moonraker", "camera", "touchscreen", "creality-bridge", "print-watch"}
+var scopes = []string{"printer", "moonraker", "camera", "touchscreen", "creality-bridge", "print-watch", "timelapse"}
 
 func scopePrefix(scope string) string {
 	if scope == "printer" {
@@ -36,9 +36,11 @@ func targetInScope(scope, target string) bool {
 	case "touchscreen":
 		return target == "k2-unlocked-services/touchscreen.cfg"
 	case "camera":
-		return target == "k2-unlocked-services/camera.json"
+		return target == "k2-unlocked-services/camera.cfg"
 	case "creality-bridge":
 		return target == "k2-unlocked-services/creality-bridge.cfg" || target == "k2-unlocked-services/creality-bridge.json"
+	case "timelapse":
+		return target == "k2-unlocked-services/timelapse.cfg"
 	case "print-watch":
 		return target == "k2-unlocked-services/print-watch.cfg"
 	default:
@@ -154,8 +156,6 @@ func readScopeState(state *os.Root, name string) (map[string]string, error) {
 			flat = strings.TrimPrefix(target, "klipper/")
 		} else if name == "moonraker.json" && target == "moonraker/moonraker.conf" {
 			flat = "moonraker.conf"
-		} else if name == "camera.json" && target == "camera/camera.json" {
-			flat = "k2-unlocked-services/camera.json"
 		} else if name == "creality-bridge.json" && target == "creality-bridge/creality-bridge.json" {
 			flat = "k2-unlocked-services/creality-bridge.json"
 		}
@@ -196,8 +196,8 @@ func changesForScope(target *os.Root, plan []plannedSetting, previous map[string
 	for _, entry := range plan {
 		digest := settingsDigest(entry.content)
 		next[entry.name] = digest
-		// These printer-local files contain user calibration and are not replaceable defaults.
-		preserved := entry.name == "printer-overrides.cfg" || entry.name == "cartographer.cfg"
+		// These printer-local files contain user tuning or calibration and are not replaceable defaults.
+		preserved := entry.name == "k2-unlocked-services/timelapse.cfg" || entry.name == "printer-overrides.cfg" || entry.name == "cartographer.cfg"
 		changed := previous != nil && previous[entry.name] != "" && previous[entry.name] != digest
 		if entry.existing != nil && (preserved || (!changed && !(explicit && previous[entry.name] == ""))) {
 			continue

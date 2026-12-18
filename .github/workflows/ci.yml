@@ -78,6 +78,10 @@ jobs:
       - name: Check formatting and run tests
         if: steps.changes.outputs.build == 'true'
         run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
           test -z "$(gofmt -l .)"
           for script in openrc/*/init; do sh -n "$script"; done
           go vet ./...
@@ -89,6 +93,10 @@ jobs:
           python3 .github/scripts/package-services.py . --cache .service-cache
           tar -xOf k2-platform-services-linux-armv7.tar.gz ./etc/init.d/k2-boot-cleanup \
             | cmp openrc/k2-boot-cleanup/init -
+          tar -xOf k2-platform-services-linux-armv7.tar.gz ./etc/init.d/k2-timelapse | cmp openrc/k2-timelapse/init -
+          tar -xOf k2-platform-services-linux-armv7.tar.gz ./usr/sbin/k2-timelapse > /tmp/k2-timelapse
+          readelf -h /tmp/k2-timelapse | grep -q 'Machine:.*ARM'
+          ! readelf -l /tmp/k2-timelapse | grep -q INTERP
           tar -xOf k2-platform-services-linux-armv7.tar.gz ./usr/lib/k2-unlocked/print-watch/runner \
             > /tmp/k2-print-watch-runner
           readelf -h /tmp/k2-print-watch-runner | grep -q 'Machine:.*ARM'

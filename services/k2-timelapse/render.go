@@ -1,0 +1,112 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// A single consumer serializes remuxes. Only service shutdown or a timeout
+// cancels FFmpeg. New prints own independent scratch directories.
+func (r *recorder) renderer() {
+	for {
+		select {
+		case <-r.ctx.Done():
+			return
+		case <-r.render:
+		}
+		for attempt := 0; attempt < 3; attempt++ {
+			if !r.processQueue() {
+				break
+			}
+			select {
+			case <-r.ctx.Done():
+				return
+			case <-time.After(time.Minute):
+			}
+		}
+	}
+}
+
+func (r *recorder) processQueue() bool {
+	entries, err := os.ReadDir(r.dir)
+	if err != nil {
+		log.Print(err)
+		return true
+	}
+	retry := false
+	for _, entry := range entries {
+		name, ready := strings.CutPrefix(entry.Name(), "ready-")
+		if !entry.IsDir() || !ready || !ownedJob(name) {
+			continue
+		}
+		path := filepath.Join(r.dir, entry.Name())
+		j, err := readJob(path)
+		if err == nil {
+			err = r.finalize(j)
+		}
+		if err != nil {
+			log.Printf("finalization: %v", err)
+			if r.ctx.Err() != nil {
+				return false
+			}
+			info, e := os.Stat(filepath.Join(path, "metadata.json"))
+			if e != nil {
+				info, e = entry.Info()
+			}
+			if e != nil || time.Since(info.ModTime()) < 7*24*time.Hour {
+				retry = true
+				continue
+			}
+		}
+		if err = os.RemoveAll(path); err != nil {
+			log.Print(err)
+		}
+	}
+	return retry
+}
+
+func (r *recorder) finalize(j *job) error {
+	if err := space(j.path, j.Bytes); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(r.ctx, 5*time.Minute)
+	defer cancel()
+	tmp := filepath.Join(j.path, "render.mp4")
+	defer os.Remove(tmp)
+	rate := strconv.Itoa(r.config.fps)
+	timing := "N/(" + rate + "*TB)"
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-y",
+		"-framerate", rate, "-f", "h264", "-i", filepath.Join(j.path, "video.h264"),
+		"-c:v", "copy", "-bsf:v", "setts=pts="+timing+":dts="+timing+":duration=1/("+rate+"*TB)",
+		"-progress", "pipe:1", tmp)
+	out, err := cmd.Output()
+	if err != nil {
+		return fmt.Errorf("remux failed: %w", err)
+	}
+	fields := strings.Split(strings.TrimSpace(string(out)), "\n")
+	frames := ""
+	for _, line := range fields {
+		if strings.HasPrefix(line, "frame=") {
+			frames = strings.TrimSpace(strings.TrimPrefix(line, "frame="))
+		}
+	}
+	if frames != strconv.Itoa(j.Count) || fields[len(fields)-1] != "progress=end" {
+		return fmt.Errorf("incomplete remux: %s of %d frames", frames, j.Count)
+	}
+	if err = os.Chmod(tmp, 0644); err != nil {
+		return err
+	}
+	base := filepath.Base(j.Filename)
+	if len(base) > 120 {
+		base = "print"
+	}
+	name := strings.TrimSuffix(base, filepath.Ext(base)) + "-" + strings.TrimPrefix(filepath.Base(j.path), "ready-job-") + ".mp4"
+	return os.Link(tmp, filepath.Join(r.out, name))
+}
