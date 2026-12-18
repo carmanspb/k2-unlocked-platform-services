@@ -97,6 +97,17 @@ func (p *platform) confirmFirmware(ctx context.Context) {
 		return
 	}
 	defer root.Close()
+	if _, err = root.Lstat(retiredFolder); err == nil {
+		lock, err := p.packageLock()
+		if err != nil {
+			return
+		}
+		err = cleanRetired(root)
+		lock.Close()
+		if err != nil {
+			return
+		}
+	}
 	dir, err := bootfile.OpenDir(root, firmwareFolder)
 	if err != nil {
 		return
@@ -159,34 +170,63 @@ func (p *platform) finishTrial(wait context.Context, trial trialReceipt, dir *os
 	}
 	const tool = "/usr/libexec/k2-unlocked/boot-selection"
 	current, err := command.Run(wait, 1024, tool, "default")
-	if err != nil || strings.TrimSpace(string(current)) != map[string]string{"A": "B", "B": "A"}[trial.Slot] {
+	if err != nil {
 		return false
 	}
-	if trial.Default == trial.Slot {
-		if _, err = command.Run(wait, 1024, tool, "promote", trial.Slot); err != nil {
-			return false
-		}
+	promote, ok := trial.promotion(strings.TrimSpace(string(current)))
+	if ok && promote {
+		_, err = command.Run(wait, 1024, tool, "promote", trial.Slot)
 	}
-	return true
+	return ok && err == nil
 }
 
-// Keep the saved writable layer outside the staging folder. Never recursively
-// remove a user-supplied tree or delete an unrecognized staged entry.
+// A restart may observe the paired selectors already restored.
+func (r trialReceipt) promotion(current string) (needed, valid bool) {
+	fallback := map[string]string{"A": "B", "B": "A"}[r.Slot]
+	if fallback == "" || (r.Default != fallback && r.Default != r.Slot) {
+		return false, false
+	}
+	if current == r.Default {
+		return false, true
+	}
+	return current == fallback, current == fallback
+}
+
+const retiredFolder = firmwareFolder + ".retired"
+
+// Leave the signed stage intact until its backup is safe. Renaming the
+// directory commits confirmation before any receipts are removed.
 func retireFirmware(root, dir *os.Root, id string) error {
+	const source = "previous-writable.ext4"
 	backup := ".k2-previous-" + id + ".ext4"
-	if _, err := root.Lstat(backup); !errors.Is(err, os.ErrNotExist) {
+	src, srcErr := dir.Lstat(source)
+	dst, dstErr := root.Lstat(backup)
+	switch {
+	case srcErr == nil && src.Mode().IsRegular() && errors.Is(dstErr, os.ErrNotExist):
+		if err := root.Rename(firmwareFolder+"/"+source, backup); err != nil {
+			return err
+		}
+	case errors.Is(srcErr, os.ErrNotExist) && dstErr == nil && dst.Mode().IsRegular():
+		// The previous invocation already moved the backup.
+	default:
 		return invalidFirmware
 	}
-	if err := root.Rename(firmwareFolder+"/previous-writable.ext4", backup); err != nil {
+	if err := root.Rename(firmwareFolder, retiredFolder); err != nil {
 		return err
 	}
-	if err := dir.Remove("automatic-packages"); err != nil && !errors.Is(err, os.ErrNotExist) {
+	return cleanRetired(root)
+}
+
+func cleanRetired(root *os.Root) error {
+	dir, err := bootfile.OpenDir(root, retiredFolder)
+	if err != nil {
 		return err
 	}
-	for _, name := range []string{"rootfs.ext4", "boot.img", "firmware.zip", "installer.cpio.gz", "latest.json.sig", "latest.json", "verified.json", "pending.json"} {
-		if err := dir.Remove(name); err != nil {
+	defer dir.Close()
+	for _, name := range []string{"automatic-packages", "rootfs.ext4", "boot.img", "firmware.zip", "installer.cpio.gz", "latest.json.sig", "latest.json", "verified.json", "pending.json"} {
+		if err := dir.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
-	return root.Remove(firmwareFolder)
+	return root.Remove(retiredFolder)
 }

@@ -241,7 +241,12 @@ After a trial boot, K2 System checks the slot, assembly identity, running
 kernel, boot cleanup, Klipper, Moonraker and touchscreen. It restores the
 previous default and automatic package preference, retains the old writable
 layer in `/mnt/UDISK/.k2-previous-<release-id>.ext4` and removes the staged
-files. Failed checks leave the staging folder for recovery. A power loss
+files. If K2 System restarts during confirmation, it checks the current
+boot selection and backup before resuming. It renames the stage to
+`.k2-firmware-update.retired` before deleting files so a restart can
+finish cleanup without the release metadata.
+
+Failed checks leave the staging folder for recovery. A power loss
 during download can leave a partial folder. After a failed write, use the
 Creality fallback. A writable layer alone cannot restore the old system.
 ### Timelapse

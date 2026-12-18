@@ -134,3 +134,55 @@ func TestFirmwareRequiresColdHeaters(t *testing.T) {
 		t.Fatal("rejected zero")
 	}
 }
+
+func TestPromotionRetry(t *testing.T) {
+	for _, tc := range []struct {
+		saved, current string
+		need, valid    bool
+	}{
+		{"B", "A", true, true}, {"B", "B", false, true}, {"A", "A", false, true},
+		{"A", "B", false, false}, {"B", "", false, false},
+	} {
+		r := trialReceipt{Slot: "B", Default: tc.saved}
+		if need, valid := r.promotion(tc.current); need != tc.need || valid != tc.valid {
+			t.Fatalf("%+v got %v %v", tc, need, valid)
+		}
+	}
+}
+
+func TestRetirementRetry(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := root.Mkdir(firmwareFolder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := root.OpenRoot(firmwareFolder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	if err := root.WriteFile(".k2-previous-test.ext4", []byte("saved"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := dir.WriteFile("pending.json", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := retireFirmware(root, dir, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Mkdir(retiredFolder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.WriteFile(retiredFolder+"/verified.json", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanRetired(root); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := root.ReadFile(".k2-previous-test.ext4"); err != nil || string(b) != "saved" {
+		t.Fatal("lost backup", err)
+	}
+}
