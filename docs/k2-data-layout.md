@@ -76,3 +76,10 @@ Set these values in `/etc/conf.d/k2-data-layout`.
 The job requires no socket. Dependent services wait for its OpenRC result.
 For direct invocation, use `-mount`, `-device`, `-attempts`, and
 `-interval` to override mount verification settings.
+
+## Firmware tools
+
+After verifying UDISK, the service restores missing or outdated copies of
+`k2-switch.py` and `k2-cleanup.py` under `.k2-unlocked/tools` from the
+installed image. It rejects unsafe paths and logs failures without blocking
+startup. The copies support manual recovery from either firmware.

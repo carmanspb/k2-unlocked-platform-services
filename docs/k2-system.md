@@ -149,3 +149,12 @@ before a successful response. This flow requires the image's `dosfstools`,
 
 Host tests do not qualify physical USB hotplug, storage transfers, or formatting.
 Use a disposable drive for the on-printer acceptance checks.
+
+## Boot firmware
+
+On the general socket, `boot.get` returns the saved default in `id` and the
+current system in `running`. Both use `unlocked` or `creality`. Send `boot.set`
+with an `id` to change the default for subsequent boots. The service checks
+printer readiness and serializes changes. The root filesystem helper
+`/usr/bin/k2-switch` verifies both slots and reads back the saved selection.
+Neither method reboots. If the reply is lost, call `boot.get` before retrying.
