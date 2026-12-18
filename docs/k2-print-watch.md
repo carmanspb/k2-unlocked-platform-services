@@ -82,8 +82,7 @@ is disabled, without loading weights.
 
 Use Moonraker's `/server/extensions/request` endpoint to request
 `print_watch_camera_probe` and confirm that it returns an image size and
-latency without loading a model. The touchscreen uses K2 System to enable
-debris identification:
+latency without loading a model.
 
 ```sh
 curl -sS -X POST http://127.0.0.1:7125/server/extensions/request \
@@ -91,15 +90,13 @@ curl -sS -X POST http://127.0.0.1:7125/server/extensions/request \
   -d '{"agent":"k2-print-watch","method":"print_watch_camera_probe","arguments":{}}'
 ```
 
-Send `{"version":1,"method":"print_watch.set","params":{"feature":"bed_debris","enabled":true}}`
-to K2 System's `/run/k2-unlocked/system.sock` socket. The same request with
+Send a newline-terminated `{"version":1,"method":"print_watch.set","params":{"feature":"bed_debris","enabled":true}}`
+to `/run/k2-unlocked/print-watch/control.sock`. The same request with
 `enabled:false` stops an active check and unloads the model. Read the current
 toggle state with `{"version":1,"method":"print_watch.get","params":{"feature":"bed_debris"}}`.
-K2 System returns `{"result":{"feature":"bed_debris","available":true,"enabled":true}}`
-when Print Watch responds. Print Watch returns the feature state; K2 System
-relays it unchanged. If the agent cannot be reached, K2 System returns an
-error and the UI should disable the toggle. For `feature:"failed_print"`,
-Print Watch reports availability based on the installed model pair.
+An example response is `{"result":{"feature":"bed_debris","available":true,"enabled":true}}`.
+The OpenRC service creates a runtime directory accessible to the touchscreen
+group and starts the socket before connecting to Moonraker.
 
 Trigger a controlled bed-rise inspection. Request `print_watch_status` using
 the command in the event contract below, and check the service log for model
@@ -144,7 +141,7 @@ reads do not drive monitoring.
 
 ## Feature switches and failed-print monitoring
 
-The touchscreen uses K2 System's local socket API:
+The touchscreen uses Print Watch's local socket API:
 
 | Method | Parameters | Result |
 | --- | --- | --- |
@@ -154,13 +151,14 @@ The touchscreen uses K2 System's local socket API:
 | `print_watch.set` | `feature: "failed_print"`, `enabled` (boolean) | Enables or disables failed-print monitoring while keeping the service running. Enabling without model files leaves it unavailable. |
 
 `enabled` controls bed-debris identification; `failed_print_enabled` controls
-failed-print identification. K2 System's `print_watch.set` changes the running
+failed-print identification. The `print_watch.set` method changes the running
 service and saves the requested value in the live config. If the config cannot
 be saved, the API returns an error and keeps the previous switch value.
 Disabling cancels an active check and unloads
-its model. The touchscreen reads and changes the state through K2 System;
-it does not contact Moonraker or Print Watch directly. Neither operation
-changes the OpenRC service state.
+its model. The socket is ready independently of Moonraker registration.
+Reading a switch or changing its value leaves the OpenRC service running.
+The Moonraker feature methods and K2 System relay continue to serve older
+touchscreen builds.
 
 Print Watch registers the configured `failed_print_start_method`,
 `failed_print_layer_method`, and `failed_print_end_method` with Moonraker.

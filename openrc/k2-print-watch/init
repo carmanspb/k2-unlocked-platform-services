@@ -3,8 +3,9 @@
 description="Monitor K2 bed rise with printer-side inference"
 : "${print_watch_cpu:=1}"
 : "${print_watch_binary:=/usr/sbin/k2-print-watch}"
+control_socket=/run/k2-unlocked/print-watch/control.sock
 command=/usr/bin/taskset
-command_args="-c $print_watch_cpu $print_watch_binary -config ${print_watch_config:-/mnt/UDISK/.k2-unlocked/printer_data/config/k2-unlocked-services/print-watch.cfg}"
+command_args="-c $print_watch_cpu $print_watch_binary -config ${print_watch_config:-/mnt/UDISK/.k2-unlocked/printer_data/config/k2-unlocked-services/print-watch.cfg} -control-socket $control_socket"
 command_background=true
 pidfile=/run/k2-unlocked/print-watch.pid
 output_logger="/usr/bin/logger -t k2-print-watch"
@@ -19,6 +20,9 @@ depend() {
 
 start_pre() {
     checkpath --directory --owner root:root --mode 0755 /run/k2-unlocked
+    local runtime="${control_socket%/*}"
+    checkpath --directory --owner root:touchscreen --mode 0710 "$runtime" || return 1
+    chmod 2710 "$runtime" || return 1
     if [ ! -x "$command" ] || [ ! -x "$print_watch_binary" ]; then
         eerror "Print Watch requires taskset and $print_watch_binary."
         return 1
