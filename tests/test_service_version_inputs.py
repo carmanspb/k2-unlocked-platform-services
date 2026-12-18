@@ -20,6 +20,27 @@ class ServiceVersionInputTests(unittest.TestCase):
             'input_paths': lambda service, files: {Path('services') / service / 'main.go'},
         }
 
+    def test_recorder_has_its_own_initial_version_and_dependency_paths(self):
+        packager = MODULE["PACKAGER"]
+        self.assertIn("k2-timelapse", packager["SERVICES"])
+        versions = {name: "2.3.4" for name in packager["SERVICES"]
+                    if name not in {"k2-dev-wifi", "k2-timelapse"}}
+        original = GLOBALS["subprocess"].check_output
+
+        def isolated_tags(args, **kwargs):
+            return "" if args[0] == "git" else original(args, **kwargs)
+
+        with patch("subprocess.check_output", side_effect=isolated_tags):
+            rows = {r["service"]: r for r in MATRIX({}, versions)["include"]}
+        recorder = rows["k2-timelapse"]
+        self.assertEqual(recorder["initial_version"], "1.0.0")
+        self.assertEqual(rows["k2-print-watch"]["initial_version"], "2.3.4")
+        paths = recorder["paths"].split()
+        self.assertIn("services/k2-timelapse", paths)
+        self.assertIn("openrc/k2-timelapse", paths)
+        self.assertIn("internal/moonraker", paths)
+        self.assertNotIn("services/k2-print-watch", paths)
+
     def test_initial_versions_require_explicit_owner_values(self):
         with patch.dict(GLOBALS, PACKAGER=self.packager), \
                 patch('subprocess.check_output', return_value=''):

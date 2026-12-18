@@ -26,6 +26,7 @@ SERVICES = {
         "services/k2-network/interfaces": "etc/k2-unlocked/network/interfaces",
         "openrc/k2-ssh-prepare/init": "etc/init.d/k2-ssh-prepare",
     },
+    "k2-timelapse": {},
     "k2-print-watch": {
         "services/k2-print-watch/config.cfg": "etc/k2-unlocked/defaults/print-watch/print-watch.cfg",
         "services/k2-print-watch/runner/licenses/ncnn-LICENSE.txt":

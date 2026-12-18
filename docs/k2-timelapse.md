@@ -1,0 +1,66 @@
+# Native timelapse
+
+OpenRC runs `k2-timelapse` as moonraker. K2 System persists the touchscreen
+switch as an empty regular file at `/mnt/UDISK/.k2-unlocked/timelapse.enabled`.
+Absent means off. The recorder checks the switch before requesting and saving
+a sample. Turning it off stops new samples. Already saved frames remain for
+completion. A paused print retains its scratch directory.
+
+## Inputs and timing
+
+The recorder subscribes to Moonraker's Unix socket for print_stats state,
+filename and info, plus virtual_sdcard progress. Reconnect restores a fresh
+snapshot before handling changes. Print Watch uses the same internal client
+with its own connection and remote methods.
+
+At 15 fps the selected layer stride is
+`floor(total / (15 * (factor * 2 + 1))) + 1`. The factor is 2 through 150
+layers, 4 through 900, and 12 above 900. Two seconds is a K2 Unlocked tuning
+choice. Capture on positive multiples of the stride. For missing layer totals,
+sample at up to 75 distinct file-progress steps. Neither strategy queues old
+requests if the camera is busy. A missed update can skip a frame.
+
+Each sample opens /run/k2-unlocked/camera/keyframe.sock and reads one big-endian
+uint32 length followed by up to 2 MiB of Annex B IDR data with SPS and PPS.
+No decoder, JPEG or video container runs for that job during capture.
+The next IDR may arrive after the layer event. No printer motion is requested.
+
+## Completion and recovery
+
+A private job directory in the timelapse scratch root holds video.h264 and an
+atomically replaced metadata.json. On restart a matching current print can
+continue at the last committed offset. Identity uses the filename, so avoid
+restarting the same file with ambiguous print state. Cancellation, standby or
+print error discards unfinished capture. This is not a power-loss guarantee.
+
+Completion moves the directory to the ready queue. A serial worker uses
+FFmpeg stream copy with explicit 15 fps timestamps. A new print leaves earlier
+finalization running. The worker checks FFmpeg completion and frame count,
+publishes the MP4 with a no-overwrite hard link on UDISK, then removes scratch.
+Allow space for both copies plus 64 MiB. A failed remux gets three attempts per
+queue wake. A later idle or completion event retries pending jobs. Failed
+recordings older than seven days expire on a failed retry. Unmatched scratch
+directories older than a day are cleaned during startup.
+
+## Deployment
+
+Deploy the recorder, Camera socket, K2 System, Moonraker, touchscreen and
+printer profiles together. Remove the old [timelapse] section, timelapse.cfg
+include and slicer capture commands from customized setups. Enable recording
+on the touchscreen. To roll back, restore the previous packages and config
+together between prints. Keep existing MP4 files.
+
+For a synthetic integration test set K2_TEST_CAMERA to the absolute path of
+the native Camera host executable and run
+`go test -race -count=1 ./services/k2-timelapse`. FFmpeg and ffprobe are
+required. Printer keyframe cadence, resource usage and interrupted-write
+recovery still need hardware qualification.
+
+## Release packaging
+
+The platform services manifest tracks `k2-timelapse` separately from Print
+Watch and K2 System. Its first base version is `1.0.0`. Release channel
+selection applies the prerelease suffix. Subsequent releases use the
+service's history and the inputs under services/k2-timelapse,
+openrc/k2-timelapse and shared Go dependencies. The package feed installs
+the recorder binary and its OpenRC script as the `k2-timelapse` APK.

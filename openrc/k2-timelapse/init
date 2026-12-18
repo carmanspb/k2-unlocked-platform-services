@@ -1,0 +1,18 @@
+#!/sbin/openrc-run
+
+description="Record selected K2 camera keyframes and finalize completed prints"
+command=/usr/sbin/k2-timelapse
+command_user=moonraker:moonraker
+supervisor=supervise-daemon
+respawn_delay=5
+respawn_max=5
+respawn_period=60
+output_logger="/usr/bin/logger -t k2-timelapse"
+error_logger="$output_logger"
+umask=0027
+
+depend() {
+    need k2-data-layout
+    after k2-camera k2-moonraker
+    use logger
+}

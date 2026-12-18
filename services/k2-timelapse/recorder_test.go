@@ -1,0 +1,192 @@
+package main
+
+import (
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestBands(t *testing.T) {
+	for n, want := range map[int]int{1: 1, 74: 1, 75: 2, 150: 3, 151: 2, 900: 7, 901: 3, 3000: 9} {
+		if got := interval(n); got != want {
+			t.Errorf("%d: got %d want %d", n, got, want)
+		}
+	}
+}
+func TestSubscriptionDeltas(t *testing.T) {
+	var s stats
+	for _, tc := range []struct {
+		raw     string
+		changed bool
+	}{
+		{`{"print_stats":{"filename":"x","state":"printing","info":{"current_layer":null,"total_layer":null}}}`, true},
+		{`{"virtual_sdcard":{"progress":0.1}}`, true},
+		{`{"virtual_sdcard":{"progress":0.101}}`, false},
+		{`{"print_stats":{"info":{"total_layer":300,"current_layer":12}}}`, true},
+		{`{"virtual_sdcard":{"progress":0.3}}`, false},
+		{`{"print_stats":{"state":"paused"}}`, true},
+	} {
+		changed, err := s.merge(json.RawMessage(tc.raw))
+		if err != nil || changed != tc.changed {
+			t.Fatalf("%s: %v %v", tc.raw, changed, err)
+		}
+	}
+	if s.Filename != "x" || s.State != "paused" || s.Info.Current != 12 {
+		t.Fatal(s)
+	}
+}
+func newRecorder(t *testing.T) *recorder {
+	t.Helper()
+	r := &recorder{ctx: context.Background(), dir: t.TempDir(), out: t.TempDir(), socket: filepath.Join(t.TempDir(), "cam"), enabled: func() bool { return true }, render: make(chan struct{}, 1)}
+	t.Cleanup(r.stop)
+	return r
+}
+func camera(t *testing.T, r *recorder, frame []byte) {
+	t.Helper()
+	l, err := net.Listen("unix", r.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			binary.Write(conn, binary.BigEndian, uint32(len(frame)))
+			conn.Write(frame)
+			conn.Close()
+		}
+	}()
+}
+func TestCaptureRetryAndRecovery(t *testing.T) {
+	r := newRecorder(t)
+	s := stats{Filename: "part.gcode", State: "printing", Info: &layers{1, 300}}
+	r.update(s)
+	if r.active != nil {
+		t.Fatal("unexpected first layer capture")
+	}
+	camera(t, r, []byte("frame"))
+	s.Info = &layers{3, 300}
+	r.update(s)
+	<-r.done
+	if r.active.Count != 1 {
+		t.Fatal("capture missing")
+	}
+	r.update(s)
+	if r.cancel != nil {
+		t.Fatal("duplicate")
+	}
+	s.State = "paused"
+	r.update(s)
+	path := r.active.path
+	r.active = nil
+	r.recover()
+	if r.active == nil || r.active.Last != 3 {
+		t.Fatal("recovery failed")
+	}
+	s.State = "cancelled"
+	r.update(s)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("cancel left scratch")
+	}
+}
+func TestOverlappingPrintAndFinalization(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg unavailable")
+	}
+	frame, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=64x64", "-frames:v", "1", "-c:v", "libx264", "-threads", "1", "-f", "h264", "-").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newRecorder(t)
+	camera(t, r, frame)
+	s := stats{Filename: "first.gcode", State: "printing", Progress: 1}
+	r.update(s)
+	<-r.done
+	s.Progress = 2
+	r.update(s)
+	<-r.done
+	s.State = "complete"
+	r.update(s)
+	if len(r.render) != 1 {
+		t.Fatal("missing render request")
+	}
+	done := make(chan bool, 1)
+	go func() { done <- r.processQueue() }()
+	s.Filename = "second.gcode"
+	s.State = "printing"
+	s.Progress = 1
+	r.update(s)
+	<-r.done
+	select {
+	case retry := <-done:
+		if retry {
+			t.Fatal("remux failed")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timeout")
+	}
+	if r.active.Count != 1 {
+		t.Fatal("next recording blocked")
+	}
+	files, _ := filepath.Glob(filepath.Join(r.out, "first-*.mp4"))
+	if len(files) != 1 {
+		t.Fatal(files)
+	}
+	if err := exec.Command("ffmpeg", "-v", "error", "-xerror", "-i", files[0], "-f", "null", "-").Run(); err != nil {
+		t.Fatal(err)
+	}
+	dirs, _ := os.ReadDir(r.dir)
+	if len(dirs) != 1 || dirs[0].Name() != filepath.Base(r.active.path) {
+		t.Fatal("wrong scratch cleanup")
+	}
+}
+
+func TestDisabledAndIncompleteCapture(t *testing.T) {
+	r := newRecorder(t)
+	r.enabled = func() bool { return false }
+	s := stats{Filename: "part", State: "printing", Info: &layers{1, 30}}
+	r.update(s)
+	if r.active != nil {
+		t.Fatal("disabled recorder created a job")
+	}
+	r.enabled = func() bool { return true }
+	r.update(s)
+	<-r.done
+	if r.active.Count != 0 {
+		t.Fatal("missing camera accepted")
+	}
+	s.State = "complete"
+	r.update(s)
+	entries, err := os.ReadDir(r.dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatal("empty job not cleaned", err)
+	}
+}
+
+func TestFailedRenderPreservesInput(t *testing.T) {
+	r := newRecorder(t)
+	dir, err := os.MkdirTemp(r.dir, "ready-job-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := job{path: dir, Filename: "part.gcode"}
+	if err = j.appendFrame(1, []byte("sample")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if !r.processQueue() {
+		t.Fatal("missing retry")
+	}
+	if _, err = readJob(dir); err != nil {
+		t.Fatal("lost source", err)
+	}
+}
