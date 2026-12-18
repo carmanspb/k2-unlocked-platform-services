@@ -33,6 +33,7 @@ type recorder struct {
 	cancel           context.CancelFunc
 	done             chan struct{}
 	render           chan struct{}
+	paused           bool
 }
 
 func (r *recorder) stop() {
@@ -45,35 +46,56 @@ func (r *recorder) stop() {
 
 func (r *recorder) update(s stats) {
 	switch s.State {
-	case "complete":
-		r.stop()
-		if j := r.active; j != nil {
-			if j.Filename != s.Filename || j.Count == 0 {
-				r.discard()
-				return
-			}
-			if err := os.Rename(j.path, filepath.Join(r.dir, "ready-"+filepath.Base(j.path))); err != nil {
-				log.Printf("queue recording: %v", err)
-				return
-			}
-			r.active = nil
+	case "complete", "cancelled", "error":
+		if r.active != nil && r.active.Filename != s.Filename {
+			r.finish("interrupted")
+		} else {
+			r.finish(s.State)
 		}
-		r.queueRender()
-	case "cancelled", "error", "standby":
-		r.discard()
-		r.queueRender()
+	case "standby":
+		r.finish("interrupted")
 	case "paused":
 		r.stop()
+		if r.active != nil && !r.paused {
+			log.Printf("timelapse capture paused for %q", r.active.Filename)
+			r.paused = true
+		}
 	case "printing":
 		if r.active != nil && r.active.Filename != s.Filename {
-			r.discard()
+			r.finish("interrupted")
+			if r.active != nil {
+				return
+			}
 		}
 		if s.Filename != "" && r.enabled() {
+			if r.paused {
+				log.Printf("timelapse capture resumed for %q", s.Filename)
+				r.paused = false
+			}
 			r.schedule(s)
 		}
 	default:
 		r.stop()
 	}
+}
+
+func (r *recorder) finish(reason string) {
+	r.stop()
+	r.paused = false
+	if j := r.active; j != nil {
+		if j.Count == 0 {
+			log.Printf("timelapse ended for %q (%s) without frames", j.Filename, reason)
+			r.discard()
+		} else {
+			if err := os.Rename(j.path, filepath.Join(r.dir, "ready-"+filepath.Base(j.path))); err != nil {
+				log.Printf("queue timelapse for %q (%s): %v", j.Filename, reason, err)
+				return
+			}
+			log.Printf("queued timelapse for %q (%s, %d frames)", j.Filename, reason, j.Count)
+			r.active = nil
+		}
+	}
+	r.queueRender()
 }
 
 func (r *recorder) queueRender() {
@@ -84,12 +106,15 @@ func (r *recorder) queueRender() {
 }
 
 func (r *recorder) schedule(s stats) {
+	if !s.Started {
+		return
+	}
 	l := s.Info
 	fallback := s.withoutLayers()
 	if fallback {
-		l = &layers{Current: s.Progress, Total: r.config.frames(r.config.short)}
+		l = &layers{Current: max(1, s.Progress), Total: r.config.frames(r.config.short)}
 	}
-	if l.Current <= 0 || l.Current > l.Total || (!fallback && l.Current%r.config.interval(l.Total) != 0) {
+	if l.Current <= 0 || l.Current > l.Total || (!fallback && l.Current != 1 && l.Current%r.config.interval(l.Total) != 0) {
 		return
 	}
 	// Never queue stale captures or stall the subscription behind camera I/O.
@@ -128,9 +153,12 @@ func (r *recorder) schedule(s stats) {
 		data, err := keyframe(ctx, r.socket)
 		if err == nil && ctx.Err() == nil && r.enabled() {
 			err = j.appendFrame(l.Current, data)
+			if err == nil && j.Count == 1 {
+				log.Printf("timelapse capture started for %q (file progress fallback=%t)", j.Filename, fallback)
+			}
 		}
 		if err != nil && ctx.Err() == nil {
-			log.Printf("timelapse layer %d: %v", l.Current, err)
+			log.Printf("capture timelapse for %q at sample %d: %v", j.Filename, l.Current, err)
 		}
 	}(r.active, r.done)
 }

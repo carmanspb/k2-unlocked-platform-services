@@ -4,7 +4,8 @@ OpenRC runs `k2-timelapse` as moonraker. K2 System persists the touchscreen
 switch as an empty regular file at `/mnt/UDISK/.k2-unlocked/timelapse.enabled`.
 Absent means off. The recorder checks the switch before requesting and saving
 a sample. Turning it off stops new samples. Already saved frames remain for
-completion. A paused print retains its scratch directory.
+completion. A paused print stops requesting frames and retains its scratch directory.
+Resuming continues the same clip.
 
 ## Editing the recorder
 
@@ -22,15 +23,16 @@ defaults. Invalid input logs a warning and restores all defaults in memory.
 ## Inputs and timing
 
 The recorder subscribes to Moonraker's Unix socket for print_stats state,
-filename and info, plus virtual_sdcard progress. Reconnect restores a fresh
+filename, info and print duration, plus virtual_sdcard progress. Reconnect restores a fresh
 snapshot before handling changes. Print Watch uses the same internal client
 with its own connection and remote methods.
 
 With the default settings the selected layer stride is
 `floor(total / (15 * (factor * 2 + 1))) + 1`. The factor is 2 through 150
 layers, 4 through 900, and 12 above 900. Two seconds is a K2 Unlocked tuning
-choice. Capture on positive multiples of the stride. For missing layer totals,
-sample at up to 75 distinct file-progress steps. Neither strategy queues old
+choice. Wait for positive Klipper print duration (after initial extrusion),
+then capture at layer 1 and positive multiples of the stride. For missing layer
+totals, sample at up to 75 distinct file-progress steps. Neither strategy queues old
 requests if the camera is busy. A missed update can skip a frame.
 
 Each sample opens /run/k2-unlocked/camera/keyframe.sock and reads one big-endian
@@ -43,10 +45,13 @@ The next IDR may arrive after the layer event. No printer motion is requested.
 A private job directory in the timelapse scratch root holds video.h264 and an
 atomically replaced metadata.json. On restart a matching current print can
 continue at the last committed offset. Identity uses the filename, so avoid
-restarting the same file with ambiguous print state. Cancellation, standby or
-print error discards unfinished capture. This is not a power-loss guarantee.
+restarting the same file with ambiguous print state. Cancellation, print errors and interruptions that return Klipper to standby
+queue any saved frames as a partial MP4. Empty captures are discarded. This is not a power-loss guarantee.
 
-Completion moves the directory to the ready queue. A serial worker uses
+Finishing a job moves the directory to the ready queue. OpenRC writes recorder
+startup, camera and rendering diagnostics to the printer system log under
+`k2-timelapse`. The assembled data layout grants the moonraker group read access
+to the top-level `.k2-unlocked` directory for the recorder’s rooted file lookups. A serial worker uses
 FFmpeg stream copy with timestamps at the configured frame rate. A new print leaves earlier
 finalization running. The worker checks FFmpeg completion and frame count,
 publishes the MP4 with a no-overwrite hard link on UDISK, then removes scratch.
