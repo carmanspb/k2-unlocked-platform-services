@@ -4,7 +4,8 @@ import (
 	"bufio"
 	"encoding/json"
 	"net"
-	"strings"
+
+	mrclient "github.com/carmanspb/k2-unlocked-platform-services/internal/moonraker"
 	"testing"
 )
 
@@ -42,19 +43,12 @@ func TestAgentRegistersMethodsWithoutSubscription(t *testing.T) {
 		}
 		done <- nil
 	}()
-	a := &agent{reader: bufio.NewReader(client), conn: client, service: newService(c)}
+	a := &agent{Client: mrclient.New(client), service: newService(c)}
 	if err := a.register(c); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestAgentRejectsOversizedMessage(t *testing.T) {
-	a := &agent{reader: bufio.NewReader(strings.NewReader(strings.Repeat("x", maxAgentMessage+1) + "\x03"))}
-	if _, err := a.read(); err == nil || err.Error() != "Moonraker message too large" {
-		t.Fatalf("oversized message: %v", err)
 	}
 }
 
@@ -64,7 +58,7 @@ func TestAgentFeatureToggle(t *testing.T) {
 	defer moonraker.Close()
 	c := config{EnabledMethod: "print_watch_set_enabled", FeatureMethod: "print_watch_feature_get"}
 	s := newService(c)
-	a := &agent{conn: client, service: s}
+	a := &agent{Client: mrclient.New(client), service: s}
 	for _, test := range []struct {
 		method  string
 		params  string
