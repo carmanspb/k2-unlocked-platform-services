@@ -28,6 +28,7 @@ import (
 )
 
 type platform struct {
+	firmware                                                          firmwareJob
 	lastBrightness                                                    int
 	mount, device                                                     string
 	runtime, etc                                                      string
@@ -73,6 +74,9 @@ func checkedCommand(ctx context.Context, name string, args ...string) ([]byte, e
 }
 
 func (p *platform) register(methods map[string]method) {
+	methods["firmware.check"] = noParams(p.checkFirmware)
+	methods["firmware.stage"] = p.changeMethod(params(p.stageFirmware))
+	methods["firmware.status"] = noParams(p.firmwareStatus)
 	methods["packages.status"] = noParams(p.packageStatus)
 	methods["packages.check"] = noParams(p.checkPackages)
 	methods["packages.start"] = p.changeMethod(params(p.startPackages))

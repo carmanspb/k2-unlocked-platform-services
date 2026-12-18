@@ -190,3 +190,41 @@ interrupted. The automatic setting lives in `/etc/k2-unlocked/automatic-packages
 A power loss can interrupt APK writes. This version does not restore a prior
 filesystem or configuration snapshot. Verify recovery and real OpenRC restart
 behavior on a test printer before deployment.
+
+## Firmware discovery and download
+
+The same K2 System APK can deliver firmware discovery to printers on an
+older compatible feed. The RAM installer belongs to the target release.
+This API stops after download. It does not run the installer, change boot
+selection or write partitions.
+
+| Method | Parameters | Result |
+| --- | --- | --- |
+| `firmware.check` | None | `release` with ID, version, Platform and kernel, or null |
+| `firmware.stage` | `release_id` from the check | Acknowledges the download after verifying the offer, idle printer and UDISK |
+| `firmware.status` | None | Release ID and stage (empty, downloading, staged or failed) |
+
+The publisher must serve `/firmware/latest.json` on k2unlocked.org or
+`/<channel>/firmware/latest.json` on dev.k2unlocked.org for alpha and beta.
+Sign the exact JSON bytes with RSA PKCS#1 v1.5 and SHA-256 using the key
+corresponding to the installed K2 APK public key. Serve the binary signature
+at the same URL with `.sig` appended. The client follows the installed feed's
+channel. Release publishing is still pending.
+
+Use unprefixed `version`, `platform` and full `kernel` strings. Include
+`firmware_sha256` for the existing `k2-unlocked-v<version>.zip` and
+`installer_sha256` for `installer.cpio.gz` on the same GitHub release
+tagged `v<version>`. Use lowercase hex. For printers without
+`/etc/k2-unlocked/firmware-version`, the optional `assemblies` object
+maps existing assembly-inputs.sha256 values to installed release versions.
+Unknown builds cannot stage an update.
+
+Only a newer version that changes Platform or kernel produces an offer.
+The offer ID binds the entire signed document. Staging holds the APK lock,
+checks both downloads and publishes the files together under
+`/mnt/UDISK/.k2-firmware-update`. The download limits are 384 MiB for the ZIP
+and 64 MiB for the installer, with 32 MiB of additional free space required.
+An existing staged folder blocks replacement. A service restart can recover
+the signed download identity. The installer must reverify the files and the
+printer model before use. Interrupted downloads can leave a partial folder
+after power loss. Recovery and post-boot cleanup remain installer work.
