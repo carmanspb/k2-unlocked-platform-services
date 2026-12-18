@@ -61,6 +61,12 @@ in one FFmpeg run. Other resolutions keep the captured video without an opener.
 A new print leaves earlier
 finalization running. The worker checks FFmpeg completion and frame count,
 publishes the MP4 with a no-overwrite hard link on UDISK, then removes scratch.
+It embeds the last captured print frame as the MP4 cover and also saves a
+matching JPEG for clients that read a separate cover. For new recordings the
+recorder decodes only the final captured keyframe and attaches its JPEG in the
+same FFmpeg pass that stream-copies the video. Older recovered recordings use
+a seek near the end and a second stream copy. A preview failure is logged and
+the MP4 is still published.
 Allow space for both copies plus 64 MiB. A failed remux gets three attempts per
 queue wake. A later idle or completion event retries pending jobs. Failed
 recordings older than seven days expire on a failed retry. Unmatched scratch
