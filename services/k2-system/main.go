@@ -208,6 +208,7 @@ func run() error {
 	cache := &identityCache{read: func() (identity, error) { return readFactory(*factory) }}
 	methods := identityMethods(cache, *fallback)
 	platform.register(methods)
+	go platform.confirmFirmware(ctx)
 	go platform.packageSchedule(ctx)
 	serviceMethods := moonrakerServiceMethods(methods, moonrakerServices)
 	methods["service.get"] = serviceScope(methods["service.get"], generalServices)

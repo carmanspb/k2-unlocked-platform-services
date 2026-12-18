@@ -22,6 +22,7 @@ import (
 )
 
 type firmwareRelease struct {
+	Notes     string `json:"notes,omitempty"`
 	Version   string `json:"version"`
 	Platform  string `json:"platform"`
 	Kernel    string `json:"kernel"`
@@ -32,6 +33,7 @@ type firmwareRelease struct {
 }
 
 type firmwareOffer struct {
+	Notes    string `json:"notes,omitempty"`
 	ID       string `json:"id"`
 	Version  string `json:"version"`
 	Platform string `json:"platform"`
@@ -80,7 +82,7 @@ func firmwareMetadata(feed string) (string, string) {
 		return "stable", "https://k2unlocked.org/firmware/latest.json"
 	}
 	channel := strings.Split(strings.TrimPrefix(feed, "https://dev.k2unlocked.org/"), "/")[0]
-	return channel, "https://dev.k2unlocked.org/" + channel + "/firmware/latest.json"
+	return channel, "https://k2unlocked.org/firmware/" + channel + "/latest.json"
 }
 
 func verifyFirmware(raw, sig, key []byte) (firmwareRelease, error) {
@@ -182,6 +184,9 @@ func (p *platform) firmwareCandidate(ctx context.Context) (verifiedFirmware, err
 		return result, err
 	}
 	if offer != nil {
+		if encoded, e := json.Marshal(release.Notes); e == nil && len(encoded) < 48000 {
+			offer.Notes = release.Notes
+		}
 		offer.ID = fmt.Sprintf("%x", sha256.Sum256(raw))
 	}
 	return verifiedFirmware{offer, release, raw, sig}, nil

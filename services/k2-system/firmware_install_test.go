@@ -1,0 +1,136 @@
+package main
+
+import (
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestFirmwareInstallRequiresConfirmation(t *testing.T) {
+	p := platform{runtime: t.TempDir()}
+	methods := map[string]method{}
+	p.register(methods)
+	for _, s := range []string{`{"release_id":"x"}`, `{"confirmed":false}`, `{"confirmed":true,"release_id":"x","path":"/other"}`} {
+		if _, failure := methods["firmware.install"](t.Context(), json.RawMessage(s)); failure == nil || failure.Code != "invalid_params" {
+			t.Fatal(s, failure)
+		}
+	}
+	p.firmware.set("id", "preparing")
+	if !p.firmware.active() {
+		t.Fatal("lost firmware lock")
+	}
+	if _, e := methods["hardware.set"](t.Context(), json.RawMessage("{}")); e == nil || e.Code != "busy" {
+		t.Fatal(e)
+	}
+}
+
+func TestFirmwareTrialIdentity(t *testing.T) {
+	hash := strings.Repeat("a", 64)
+	r := trialReceipt{"B", "B", "6.18", hash}
+	good := "root=/dev/mmcblk0p7 k2_dev_origin=A"
+	if !r.matches(good, hash, "6.18") {
+		t.Fatal("valid firmware trial")
+	}
+	for _, bad := range []string{"", good + " root=/dev/mmcblk0p6", good + " k2_dev_origin=A", strings.Replace(good, "p7", "p6", 1), "root=/dev/mmcblk0p7"} {
+		if r.matches(bad, hash, "6.18") {
+			t.Fatal(bad)
+		}
+	}
+	if r.matches(good, hash, "old") || r.matches(good, strings.Repeat("b", 64), "6.18") {
+		t.Fatal("wrong target")
+	}
+}
+
+func TestHandoffOnlyVerifiedFirstMember(t *testing.T) {
+	const script = "print(123)"
+	var compressed bytes.Buffer
+	z := gzip.NewWriter(&compressed)
+	fmt.Fprintf(z, "070701%08x%08x%032x%08x%032x%08x%08x", 1, 0100600, 0, len(script), 0, 11, 0)
+	z.Write([]byte("handoff.py\x00\x00\x00\x00" + script))
+	if e := z.Close(); e != nil {
+		t.Fatal(e)
+	}
+	verifyInstallerFixture(t, compressed.Bytes(), script)
+}
+
+func TestAssembledInstaller(t *testing.T) {
+	name := os.Getenv("K2_TEST_INSTALLER")
+	if name == "" {
+		t.Skip("provide a local installer.cpio.gz")
+	}
+	data, e := os.ReadFile(name)
+	if e != nil {
+		t.Fatal(e)
+	}
+	verifyInstallerFixture(t, data, "def verify_reservations(")
+}
+
+func verifyInstallerFixture(t *testing.T, data []byte, want string) {
+	root, e := os.OpenRoot(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer root.Close()
+	if e = root.WriteFile("installer.cpio.gz", data, 0600); e != nil {
+		t.Fatal(e)
+	}
+	if prepareInstaller(root, t.TempDir(), strings.Repeat("a", 64)) == nil {
+		t.Fatal("bad hash")
+	}
+	ram := t.TempDir()
+	if e = prepareInstaller(root, ram, fmt.Sprintf("%x", sha256.Sum256(data))); e != nil {
+		t.Fatal(e)
+	}
+	script, e := os.ReadFile(filepath.Join(ram, "handoff.py"))
+	if e != nil || !bytes.Contains(script, []byte(want)) {
+		t.Fatal("script", e)
+	}
+}
+
+func TestRetireFirmwareKeepsBackup(t *testing.T) {
+	root, e := os.OpenRoot(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer root.Close()
+	if e = root.Mkdir(firmwareFolder, 0700); e != nil {
+		t.Fatal(e)
+	}
+	dir, e := root.OpenRoot(firmwareFolder)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer dir.Close()
+	for _, file := range []string{"previous-writable.ext4", "rootfs.ext4", "boot.img", "firmware.zip", "installer.cpio.gz", "latest.json.sig", "latest.json", "verified.json", "pending.json"} {
+		if e = dir.WriteFile(file, []byte(file), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if e = retireFirmware(root, dir, "test"); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = root.Lstat(firmwareFolder); !os.IsNotExist(e) {
+		t.Fatal(e)
+	}
+	if b, e := root.ReadFile(".k2-previous-test.ext4"); e != nil || string(b) != "previous-writable.ext4" {
+		t.Fatal("backup", e)
+	}
+}
+
+func TestFirmwareRequiresColdHeaters(t *testing.T) {
+	var zero, hot = 0.0, 1.0
+	for _, h := range []heaterStatus{{}, {nil, &zero}, {&hot, &zero}, {&zero, &hot}} {
+		if h.off() {
+			t.Fatal("accepted heater", h)
+		}
+	}
+	if !(heaterStatus{&zero, &zero}).off() {
+		t.Fatal("rejected zero")
+	}
+}

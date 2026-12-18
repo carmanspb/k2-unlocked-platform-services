@@ -82,8 +82,10 @@ func (p *platform) stagedFirmware(root *os.Root) (firmwareProgress, error) {
 	return firmwareProgress{ID: fmt.Sprintf("%x", sha256.Sum256(raw)), Stage: "staged"}, nil
 }
 
-// Staging only. No downloaded executable runs under the installed system.
 func (p *platform) stageFirmware(ctx context.Context, req firmwareRequest) (any, error) {
+	return p.beginFirmware(ctx, req, false)
+}
+func (p *platform) beginFirmware(ctx context.Context, req firmwareRequest, install bool) (any, error) {
 	if !firmwareHash.MatchString(req.ID) {
 		return nil, operationError{"invalid_params", "Choose a firmware release."}
 	}
@@ -109,7 +111,8 @@ func (p *platform) stageFirmware(ctx context.Context, req firmwareRequest) (any,
 	if err != nil {
 		return nil, operationError{"storage", "Update storage is unavailable."}
 	}
-	if _, err = root.Lstat(firmwareFolder); !errors.Is(err, os.ErrNotExist) {
+	existing, err := p.stagedFirmware(root)
+	if err != nil || (existing.ID != "" && (!install || existing.ID != req.ID)) {
 		root.Close()
 		return nil, operationError{"storage", "A firmware download already exists."}
 	}
@@ -120,8 +123,17 @@ func (p *platform) stageFirmware(ctx context.Context, req firmwareRequest) (any,
 		defer root.Close()
 		work, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
-		if err := candidate.stage(work, root); err != nil {
-			p.firmware.set(req.ID, "failed")
+		if existing.ID == "" {
+			if err := candidate.stage(work, root); err != nil {
+				p.firmware.set(req.ID, "failed")
+				return
+			}
+		}
+		if install {
+			p.firmware.set(req.ID, "preparing")
+			if err := p.handoff(work, root, candidate); err != nil {
+				p.firmware.set(req.ID, "failed")
+			}
 			return
 		}
 		p.firmware.set(req.ID, "staged")

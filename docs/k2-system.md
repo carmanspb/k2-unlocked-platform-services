@@ -195,21 +195,22 @@ behavior on a test printer before deployment.
 
 The same K2 System APK can deliver firmware discovery to printers on an
 older compatible feed. The RAM installer belongs to the target release.
-This API stops after download. It does not run the installer, change boot
-selection or write partitions.
+Only an explicit `firmware.install` starts the handoff. The automatic
+package setting never starts a firmware installation.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
 | `firmware.check` | None | `release` with ID, version, Platform and kernel, or null |
 | `firmware.stage` | `release_id` from the check | Acknowledges the download after verifying the offer, idle printer and UDISK |
-| `firmware.status` | None | Release ID and stage (empty, downloading, staged or failed) |
+| `firmware.install` | Reviewed `release_id` and `confirmed: true` | Download or reuse matching verified files, then boot the RAM installer |
+| `firmware.status` | None | Release ID and stage (empty, downloading, staged, preparing, restarting, confirming, complete or failed) |
 
 The publisher must serve `/firmware/latest.json` on k2unlocked.org or
-`/<channel>/firmware/latest.json` on dev.k2unlocked.org for alpha and beta.
+`/firmware/<channel>/latest.json` on the same site for alpha and beta.
 Sign the exact JSON bytes with RSA PKCS#1 v1.5 and SHA-256 using the key
 corresponding to the installed K2 APK public key. Serve the binary signature
 at the same URL with `.sig` appended. The client follows the installed feed's
-channel. Release publishing is still pending.
+channel.
 
 Use unprefixed `version`, `platform` and full `kernel` strings. Include
 `firmware_sha256` for the existing `k2-unlocked-v<version>.zip` and
@@ -224,7 +225,16 @@ The offer ID binds the entire signed document. Staging holds the APK lock,
 checks both downloads and publishes the files together under
 `/mnt/UDISK/.k2-firmware-update`. The download limits are 384 MiB for the ZIP
 and 64 MiB for the installer, with 32 MiB of additional free space required.
-An existing staged folder blocks replacement. A service restart can recover
-the signed download identity. The installer must reverify the files and the
-printer model before use. Interrupted downloads can leave a partial folder
-after power loss. Recovery and post-boot cleanup remain installer work.
+A different release cannot replace an existing staged folder. A confirmed
+installation rechecks the matching installer in RAM, verifies the ZIP and
+loads the new kernel. The printer must be idle with all heater targets and
+power at zero. The worker stops Moonraker and checks Klipper again before
+stopping printer services. Failed handoffs attempt to restart those services.
+
+After a trial boot, K2 System checks the slot, assembly identity, running
+kernel, boot cleanup, Klipper, Moonraker and touchscreen. It restores the
+previous default and automatic package preference, retains the old writable
+layer in `/mnt/UDISK/.k2-previous-<release-id>.ext4` and removes the staged
+files. Failed checks leave the staging folder for recovery. A power loss
+during download can leave a partial folder. After a failed write, use the
+Creality fallback. A writable layer alone cannot restore the old system.

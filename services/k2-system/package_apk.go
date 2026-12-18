@@ -292,7 +292,8 @@ func (p *platform) stagePackages(ctx context.Context, s packageState, dir string
 
 // Moonraker is the print submission path. After closing it, ask Klipper
 // directly to catch prints submitted during staging or shutdown.
-func (p *platform) klipperIdle() bool {
+func (p *platform) klipperIdle() bool { return p.klipperReadyForUpdate(false) }
+func (p *platform) klipperReadyForUpdate(firmware bool) bool {
 	c, err := net.DialTimeout("unix", filepath.Join(p.runtime, "klipper/klippy.sock"), 2*time.Second)
 	if err != nil {
 		return false
@@ -301,7 +302,7 @@ func (p *platform) klipperIdle() bool {
 	if c.SetDeadline(time.Now().Add(3*time.Second)) != nil {
 		return false
 	}
-	_, err = io.WriteString(c, `{"id":1,"method":"objects/query","params":{"objects":{"webhooks":["state"],"print_stats":["state"],"idle_timeout":["state"],"motor_control":["motor_ready","is_homing"],"configfile":["save_config_pending"],"k2_cfs":["change_pending","filament_activity"]}}}`+"\x03")
+	_, err = io.WriteString(c, `{"id":1,"method":"objects/query","params":{"objects":{"extruder":["target","power"],"heater_bed":["target","power"],"heater_generic chamber_heater":["target","power"],"webhooks":["state"],"print_stats":["state"],"idle_timeout":["state"],"motor_control":["motor_ready","is_homing"],"configfile":["save_config_pending"],"k2_cfs":["change_pending","filament_activity"]}}}`+"\x03")
 	if err != nil {
 		return false
 	}
@@ -312,7 +313,11 @@ func (p *platform) klipperIdle() bool {
 		n, err := c.Read(b)
 		if end := bytes.IndexByte(b[:n], 3); end >= 0 {
 			buf.Write(b[:end])
-			return json.Unmarshal(buf.Bytes(), &response) == nil && updateIdle(response.Result)
+			if json.Unmarshal(buf.Bytes(), &response) != nil || !updateIdle(response.Result) {
+				return false
+			}
+			s := response.Result.Status
+			return !firmware || (s.Extruder.off() && s.Bed.off() && s.Chamber.off())
 		}
 		if err != nil {
 			return false

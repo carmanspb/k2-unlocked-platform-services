@@ -164,8 +164,17 @@ func (p *platform) moon(ctx context.Context, method, path string, result any) er
 	return json.Unmarshal(raw, &reply)
 }
 
+type heaterStatus struct{ Target, Power *float64 }
+
+func (h heaterStatus) off() bool {
+	return h.Target != nil && h.Power != nil && *h.Target == 0 && *h.Power == 0
+}
+
 type printerStatus struct {
 	Status struct {
+		Extruder heaterStatus
+		Bed      heaterStatus `json:"heater_bed"`
+		Chamber  heaterStatus `json:"heater_generic chamber_heater"`
 		Webhooks struct{ State string }
 		Motor    struct {
 			Ready  bool `json:"motor_ready"`
