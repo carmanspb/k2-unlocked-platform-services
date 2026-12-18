@@ -74,7 +74,12 @@ func (r *recorder) processQueue() bool {
 }
 
 func (r *recorder) finalize(j *job) error {
-	if err := space(j.path, j.Bytes); err != nil {
+	source := filepath.Join(j.path, "video.h264")
+	opener, err := openingFrames(source, r.config.fps)
+	if err != nil {
+		return fmt.Errorf("read timelapse video header: %w", err)
+	}
+	if err := space(j.path, j.Bytes+2*int64(len(opener))); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(r.ctx, 5*time.Minute)
@@ -83,10 +88,28 @@ func (r *recorder) finalize(j *job) error {
 	defer os.Remove(tmp)
 	rate := strconv.Itoa(r.config.fps)
 	timing := "N/(" + rate + "*TB)"
-	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-y",
-		"-framerate", rate, "-f", "h264", "-i", filepath.Join(j.path, "video.h264"),
-		"-c:v", "copy", "-bsf:v", "setts=pts="+timing+":dts="+timing+":duration=1/("+rate+"*TB)",
-		"-progress", "pipe:1", tmp)
+	framesExpected := j.Count
+	var videoTag []string
+	if len(opener) > 0 {
+		openerFile := filepath.Join(j.path, "opening.h264")
+		if err := os.WriteFile(openerFile, opener, 0600); err != nil {
+			return fmt.Errorf("stage timelapse opener: %w", err)
+		}
+		defer os.Remove(openerFile)
+		source = "concat:" + openerFile + "|" + source
+		framesExpected += r.config.fps
+		// avc3 allows each IDR to carry its own parameter sets so the camera
+		// stream can take over from the separately encoded opening card.
+		videoTag = []string{"-tag:v", "avc3"}
+	} else {
+		log.Printf("timelapse opener unavailable for the video format of %q", j.Filename)
+	}
+	args := []string{"-nostdin", "-v", "error", "-y",
+		"-framerate", rate, "-f", "h264", "-i", source,
+		"-c:v", "copy", "-bsf:v", "setts=pts=" + timing + ":dts=" + timing + ":duration=1/(" + rate + "*TB)"}
+	args = append(args, videoTag...)
+	args = append(args, "-progress", "pipe:1", tmp)
+	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	out, err := cmd.Output()
 	if err != nil {
 		var exit *exec.ExitError
@@ -102,8 +125,8 @@ func (r *recorder) finalize(j *job) error {
 			frames = strings.TrimSpace(strings.TrimPrefix(line, "frame="))
 		}
 	}
-	if frames != strconv.Itoa(j.Count) || fields[len(fields)-1] != "progress=end" {
-		return fmt.Errorf("incomplete remux: %s of %d frames", frames, j.Count)
+	if frames != strconv.Itoa(framesExpected) || fields[len(fields)-1] != "progress=end" {
+		return fmt.Errorf("incomplete remux: %s of %d frames", frames, framesExpected)
 	}
 	if err = os.Chmod(tmp, 0644); err != nil {
 		return err

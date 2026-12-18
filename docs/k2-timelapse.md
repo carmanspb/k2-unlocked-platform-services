@@ -52,7 +52,13 @@ Finishing a job moves the directory to the ready queue. OpenRC writes recorder
 startup, camera and rendering diagnostics to the printer system log under
 `k2-timelapse`. The assembled data layout grants the moonraker group read access
 to the top-level `.k2-unlocked` directory for the recorder’s rooted file lookups. A serial worker uses
-FFmpeg stream copy with timestamps at the configured frame rate. A new print leaves earlier
+FFmpeg stream copy with timestamps at the configured frame rate. For 720p and
+1080p captures, it prepends one second of the K2 Unlocked banner and
+`k2unlocked.org`, then cuts straight to the first captured frame. The two
+pre-encoded H.264 assets are embedded in the recorder binary and trimmed to the
+output frame count. The recorder stream-copies both the opener and the capture
+in one FFmpeg run. Other resolutions keep the captured video without an opener.
+A new print leaves earlier
 finalization running. The worker checks FFmpeg completion and frame count,
 publishes the MP4 with a no-overwrite hard link on UDISK, then removes scratch.
 Allow space for both copies plus 64 MiB. A failed remux gets three attempts per
