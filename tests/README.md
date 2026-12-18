@@ -30,3 +30,9 @@ A physical acceptance run must cover startup with a connected drive, insertion,
 ejection without remount, reconnection, touchscreen browsing/import, and explicit
 formatting followed by remounting. Select the matching Platform base and service
 build before claiming this flow works on Alpine.
+
+Run `sh tests/signed-packages.sh` from the repository root with OpenSSL,
+Docker, ARMv7 execution support and a local ARMv7 `alpine:3.25` image.
+The offline container uses a temporary signing key and real APK transactions
+to check upgrades, new K2 packages, nested dependencies, exclusion of an
+unrelated upgrade and rejection of a damaged index.
