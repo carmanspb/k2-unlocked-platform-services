@@ -12,7 +12,7 @@ error_logger="$output_logger"
 umask=0027
 
 depend() {
-    need k2-data-layout
+    need k2-application-settings
     after k2-camera k2-moonraker
     use logger
 }

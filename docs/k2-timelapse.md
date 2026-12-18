@@ -6,6 +6,19 @@ Absent means off. The recorder checks the switch before requesting and saving
 a sample. Turning it off stops new samples. Already saved frames remain for
 completion. A paused print retains its scratch directory.
 
+## Editing the recorder
+
+Open `k2-unlocked-services/timelapse.cfg` in the printer configuration folder.
+The full path is `/mnt/UDISK/.k2-unlocked/printer_data/config/k2-unlocked-services/timelapse.cfg`.
+Application Settings installs the [default file](../services/k2-timelapse/config.cfg)
+when missing and keeps existing edits during updates. Restart `k2-timelapse`
+while idle or reboot to apply changes. Leave the file out of Klipper includes.
+
+The two thresholds are inclusive layer counts between 1 and 1,000,000.
+Each band's target frame count is `output_fps * (minimum_duration * factor + 1)`.
+Prints without layer counts use the short target. Omitted keys use their
+defaults. Invalid input logs a warning and restores all defaults in memory.
+
 ## Inputs and timing
 
 The recorder subscribes to Moonraker's Unix socket for print_stats state,
@@ -13,7 +26,7 @@ filename and info, plus virtual_sdcard progress. Reconnect restores a fresh
 snapshot before handling changes. Print Watch uses the same internal client
 with its own connection and remote methods.
 
-At 15 fps the selected layer stride is
+With the default settings the selected layer stride is
 `floor(total / (15 * (factor * 2 + 1))) + 1`. The factor is 2 through 150
 layers, 4 through 900, and 12 above 900. Two seconds is a K2 Unlocked tuning
 choice. Capture on positive multiples of the stride. For missing layer totals,
@@ -34,7 +47,7 @@ restarting the same file with ambiguous print state. Cancellation, standby or
 print error discards unfinished capture. This is not a power-loss guarantee.
 
 Completion moves the directory to the ready queue. A serial worker uses
-FFmpeg stream copy with explicit 15 fps timestamps. A new print leaves earlier
+FFmpeg stream copy with timestamps at the configured frame rate. A new print leaves earlier
 finalization running. The worker checks FFmpeg completion and frame count,
 publishes the MP4 with a no-overwrite hard link on UDISK, then removes scratch.
 Allow space for both copies plus 64 MiB. A failed remux gets three attempts per
@@ -63,4 +76,4 @@ Watch and K2 System. Its first base version is `1.0.0`. Release channel
 selection applies the prerelease suffix. Subsequent releases use the
 service's history and the inputs under services/k2-timelapse,
 openrc/k2-timelapse and shared Go dependencies. The package feed installs
-the recorder binary and its OpenRC script as the `k2-timelapse` APK.
+the binary, default configuration and OpenRC script as the `k2-timelapse` APK.

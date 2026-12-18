@@ -18,7 +18,7 @@ import (
 	"github.com/carmanspb/k2-unlocked-platform-services/internal/bootfile"
 )
 
-var scopes = []string{"printer", "moonraker", "camera", "touchscreen", "creality-bridge", "print-watch"}
+var scopes = []string{"printer", "moonraker", "camera", "touchscreen", "creality-bridge", "print-watch", "timelapse"}
 
 func scopePrefix(scope string) string {
 	if scope == "printer" {
@@ -39,6 +39,8 @@ func targetInScope(scope, target string) bool {
 		return target == "k2-unlocked-services/camera.json"
 	case "creality-bridge":
 		return target == "k2-unlocked-services/creality-bridge.cfg" || target == "k2-unlocked-services/creality-bridge.json"
+	case "timelapse":
+		return target == "k2-unlocked-services/timelapse.cfg"
 	case "print-watch":
 		return target == "k2-unlocked-services/print-watch.cfg"
 	default:
@@ -196,8 +198,8 @@ func changesForScope(target *os.Root, plan []plannedSetting, previous map[string
 	for _, entry := range plan {
 		digest := settingsDigest(entry.content)
 		next[entry.name] = digest
-		// These printer-local files contain user calibration and are not replaceable defaults.
-		preserved := entry.name == "printer-overrides.cfg" || entry.name == "cartographer.cfg"
+		// These printer-local files contain user tuning or calibration and are not replaceable defaults.
+		preserved := entry.name == "k2-unlocked-services/timelapse.cfg" || entry.name == "printer-overrides.cfg" || entry.name == "cartographer.cfg"
 		changed := previous != nil && previous[entry.name] != "" && previous[entry.name] != digest
 		if entry.existing != nil && (preserved || (!changed && !(explicit && previous[entry.name] == ""))) {
 			continue

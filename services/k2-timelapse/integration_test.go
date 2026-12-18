@@ -45,6 +45,18 @@ func TestNativeCamera(t *testing.T) {
 	}
 	defer func() { cam.Process.Signal(os.Interrupt); cam.Wait() }()
 	waitForFile(t, r.socket)
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := root.MkdirAll(filepath.Dir(configPath), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.WriteFile(configPath, []byte("[timelapse]\noutput_fps=12\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	r.config = loadSettings(root)
 	simulatePrint(t, r)
 	if r.processQueue() {
 		t.Fatal("MP4 finalization failed")
@@ -54,7 +66,7 @@ func TestNativeCamera(t *testing.T) {
 		t.Fatal(clips)
 	}
 	got, err := exec.Command("ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=nb_read_frames,r_frame_rate", "-of", "csv=p=0", clips[0]).Output()
-	if err != nil || string(got) != "15/1,2\n" {
+	if err != nil || string(got) != "12/1,2\n" {
 		t.Fatalf("unexpected video: %s %v", got, err)
 	}
 }

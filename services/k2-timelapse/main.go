@@ -15,24 +15,11 @@ import (
 )
 
 const (
-	cameraSocket   = "/run/k2-unlocked/camera/keyframe.sock"
-	printerSocket  = "/run/k2-unlocked/moonraker/moonraker.sock"
-	scratch        = "/mnt/UDISK/.k2-unlocked/scratch/timelapse"
-	library        = "/mnt/UDISK/printer_data/timelapse"
-	fps            = 15
-	minimumSeconds = 2
+	cameraSocket  = "/run/k2-unlocked/camera/keyframe.sock"
+	printerSocket = "/run/k2-unlocked/moonraker/moonraker.sock"
+	scratch       = "/mnt/UDISK/.k2-unlocked/scratch/timelapse"
+	library       = "/mnt/UDISK/printer_data/timelapse"
 )
-
-// Match the stock three duration bands. Keep the integer +1 even for exact divisors.
-func interval(total int) int {
-	factor := 2
-	if total > 900 {
-		factor = 12
-	} else if total > 150 {
-		factor = 4
-	}
-	return total/(fps*(factor*minimumSeconds+1)) + 1
-}
 
 type layers struct {
 	Current int `json:"current_layer"`
@@ -45,7 +32,7 @@ type stats struct {
 	Progress int
 }
 
-func (s *stats) merge(data json.RawMessage) (bool, error) {
+func (s *stats) merge(data json.RawMessage, config settings) (bool, error) {
 	var update struct {
 		Print json.RawMessage             `json:"print_stats"`
 		SD    struct{ Progress *float64 } `json:"virtual_sdcard"`
@@ -60,9 +47,9 @@ func (s *stats) merge(data json.RawMessage) (bool, error) {
 	}
 	changed := len(update.Print) > 0
 	if progress := update.SD.Progress; progress != nil && *progress >= 0 && *progress <= 1 {
-		// Files without SET_PRINT_STATS_INFO still receive up to five seconds
+		// Files without SET_PRINT_STATS_INFO still receive a short clip
 		// of samples, evenly spaced by G-code progress rather than wall time.
-		bucket := int(*progress * (5 * fps))
+		bucket := int(*progress * float64(config.frames(config.short)))
 		changed = changed || (s.State == "printing" && s.withoutLayers() && bucket != s.Progress)
 		s.Progress = bucket
 	}
@@ -111,7 +98,7 @@ func (r *recorder) listen(client *moonraker.Client) error {
 	}
 	var s stats
 	for {
-		changed, err := s.merge(raw)
+		changed, err := s.merge(raw, r.config)
 		if err != nil {
 			return err
 		}
@@ -152,7 +139,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer root.Close()
-	r := recorder{ctx: ctx, dir: scratch, out: library, socket: cameraSocket, enabled: func() bool {
+	r := recorder{config: loadSettings(root), ctx: ctx, dir: scratch, out: library, socket: cameraSocket, enabled: func() bool {
 		info, err := root.Lstat(".k2-unlocked/timelapse.enabled")
 		return err == nil && info.Mode().IsRegular()
 	}}

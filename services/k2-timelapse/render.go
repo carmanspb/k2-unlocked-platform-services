@@ -80,7 +80,7 @@ func (r *recorder) finalize(j *job) error {
 	defer cancel()
 	tmp := filepath.Join(j.path, "render.mp4")
 	defer os.Remove(tmp)
-	rate := strconv.Itoa(fps)
+	rate := strconv.Itoa(r.config.fps)
 	timing := "N/(" + rate + "*TB)"
 	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-y",
 		"-framerate", rate, "-f", "h264", "-i", filepath.Join(j.path, "video.h264"),

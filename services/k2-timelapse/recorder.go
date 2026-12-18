@@ -25,6 +25,7 @@ type job struct {
 }
 
 type recorder struct {
+	config           settings
 	ctx              context.Context
 	dir, out, socket string
 	enabled          func() bool
@@ -86,9 +87,9 @@ func (r *recorder) schedule(s stats) {
 	l := s.Info
 	fallback := s.withoutLayers()
 	if fallback {
-		l = &layers{Current: s.Progress, Total: 5 * fps}
+		l = &layers{Current: s.Progress, Total: r.config.frames(r.config.short)}
 	}
-	if l.Current <= 0 || l.Current > l.Total || (!fallback && l.Current%interval(l.Total) != 0) {
+	if l.Current <= 0 || l.Current > l.Total || (!fallback && l.Current%r.config.interval(l.Total) != 0) {
 		return
 	}
 	// Never queue stale captures or stall the subscription behind camera I/O.

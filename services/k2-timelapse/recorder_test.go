@@ -14,7 +14,7 @@ import (
 
 func TestBands(t *testing.T) {
 	for n, want := range map[int]int{1: 1, 74: 1, 75: 2, 150: 3, 151: 2, 900: 7, 901: 3, 3000: 9} {
-		if got := interval(n); got != want {
+		if got := defaults.interval(n); got != want {
 			t.Errorf("%d: got %d want %d", n, got, want)
 		}
 	}
@@ -32,7 +32,7 @@ func TestSubscriptionDeltas(t *testing.T) {
 		{`{"virtual_sdcard":{"progress":0.3}}`, false},
 		{`{"print_stats":{"state":"paused"}}`, true},
 	} {
-		changed, err := s.merge(json.RawMessage(tc.raw))
+		changed, err := s.merge(json.RawMessage(tc.raw), defaults)
 		if err != nil || changed != tc.changed {
 			t.Fatalf("%s: %v %v", tc.raw, changed, err)
 		}
@@ -43,7 +43,7 @@ func TestSubscriptionDeltas(t *testing.T) {
 }
 func newRecorder(t *testing.T) *recorder {
 	t.Helper()
-	r := &recorder{ctx: context.Background(), dir: t.TempDir(), out: t.TempDir(), socket: filepath.Join(t.TempDir(), "cam"), enabled: func() bool { return true }, render: make(chan struct{}, 1)}
+	r := &recorder{config: defaults, ctx: context.Background(), dir: t.TempDir(), out: t.TempDir(), socket: filepath.Join(t.TempDir(), "cam"), enabled: func() bool { return true }, render: make(chan struct{}, 1)}
 	t.Cleanup(r.stop)
 	return r
 }
