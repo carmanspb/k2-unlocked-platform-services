@@ -1,0 +1,23 @@
+[
+  {"name":"normal flow","steps":[{"samples":14,"e":5,"cfs":5}],"alerts":0},
+  {"name":"no flow with filament present","steps":[{"samples":24,"e":5}],"alerts":1},
+  {"name":"low flow","steps":[{"samples":24,"e":5,"cfs":1}],"alerts":1},
+  {"name":"retraction and unretraction","steps":[{"samples":5,"cfs":-1},{"samples":5,"cfs":1}],"alerts":0},
+  {"name":"travel","steps":[{"samples":20}],"alerts":0},
+  {"name":"buffer delay and catch-up","steps":[{"samples":6,"e":5},{"samples":2,"e":5,"cfs":20},{"samples":6,"e":5,"cfs":5}],"alerts":0},
+  {"name":"lower edge of tolerated flow","steps":[{"samples":30,"e":5,"cfs":2.6}],"alerts":0},
+  {"name":"counter reset","steps":[{"samples":5,"e":5,"cfs":0.1},{"samples":1,"e":5,"cfs":-20},{"samples":5,"e":5}],"alerts":0},
+  {"name":"counter rollover","steps":[{"samples":5,"e":5},{"samples":1,"e":5,"cfs":65536},{"samples":5,"e":5}],"alerts":0},
+  {"name":"stale data","steps":[{"samples":5,"e":5},{"samples":3,"e":5,"age":8},{"samples":5,"e":5}],"alerts":0},
+  {"name":"missing telemetry","steps":[{"samples":20,"e":5,"state":"unknown"}],"alerts":0},
+  {"name":"unsupported path","steps":[{"samples":20,"e":5,"state":"unavailable"}],"alerts":0},
+  {"name":"pause and resume","steps":[{"samples":5,"e":5},{"samples":1,"state":"unknown"},{"samples":5,"e":5,"generation":1}],"alerts":0},
+  {"name":"cancel and next print","steps":[{"samples":5,"e":5},{"samples":1,"state":"inactive"},{"samples":5,"e":5,"session":2}],"alerts":0},
+  {"name":"tool change","steps":[{"samples":5,"e":5},{"samples":5,"e":5,"slot":5,"epoch":2}],"alerts":0},
+  {"name":"refill retry","steps":[{"samples":5,"e":5},{"samples":1,"state":"unknown"},{"samples":5,"e":5,"generation":1}],"alerts":0},
+  {"name":"purge or manual moves","steps":[{"samples":5,"e":5},{"samples":1,"excluded":1},{"samples":5,"e":5}],"alerts":0},
+  {"name":"purge clears shortfall only","steps":[{"samples":5,"e":5},{"samples":1,"excluded":1,"cfs":80},{"samples":5,"e":5}],"alerts":0},
+  {"name":"purge does not rearm an episode","steps":[{"samples":15,"e":5},{"samples":1,"excluded":1,"cfs":180},{"samples":15,"e":5}],"alerts":1},
+  {"name":"counter reset and return to monitoring","steps":[{"samples":6,"e":5},{"samples":1,"cfs":-50},{"samples":16,"e":5}],"alerts":1},
+  {"name":"healthy flow rearms a later episode","steps":[{"samples":15,"e":5},{"samples":6,"e":5,"cfs":5},{"samples":15,"e":5}],"alerts":2}
+]

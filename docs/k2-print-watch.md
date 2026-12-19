@@ -257,3 +257,101 @@ for script in openrc/*/init; do sh -n "$script"; done
 go vet ./...
 go test -race ./...
 ```
+
+## Suspected no extrusion
+
+The camera-independent detector is off by default. All settings below belong
+in the existing `[print_watch]` service configuration in
+`printer_data/config/k2-unlocked-services/print-watch.cfg`. Changes take
+effect when the service restarts. Once the encoder is qualified, the
+`no_extrusion` feature can be turned on or off live in the touchscreen
+Features → Print Watch submenu, first-run Print Watch step, or the same Print Watch
+`get` and `set` feature controls used for model detection. These controls
+persist `no_extrusion_enabled` and clear comparison evidence on each change.
+Calculation starts with the first comparable sample after Klipper has
+estimated executed deposition following `PRINT_WATCH_START`. Preparation,
+priming and travel alone cannot start a comparison window.
+
+The detector reports through the service log
+and the `no_extrusion` field of `print_watch_status`. A qualified episode
+produces one event. The event includes the zero-based global CFS slot, sample
+age, extrusion source, both distances, and the confirmation span.
+
+| Setting | Default | Meaning |
+| --- | ---: | --- |
+| `no_extrusion_enabled` | false | Enable observation |
+| `no_extrusion_encoder_direction` | 0 | 0 leaves telemetry unavailable, +1 or -1 is the verified feed direction |
+| `no_extrusion_window_seconds` | 8 | Minimum length of each comparison window in seconds |
+| `no_extrusion_confirmation_windows` | 3 | Minimum number of consecutive short windows |
+| `no_extrusion_min_forward_mm` | 12 | Minimum estimated executed deposition extrusion per window, in mm of filament |
+| `no_extrusion_min_deposition_fraction` | 0.35 | Minimum fraction of window time spent depositing |
+| `no_extrusion_slack_mm` | 20 | Fixed buffer and timing allowance in mm, applied once per confirmation span |
+| `no_extrusion_min_travel_ratio` | 0.5 | Minimum measured travel per mm of estimated executed extrusion before slack |
+| `no_extrusion_max_sample_age_seconds` | 3 | Maximum CFS sample age and maximum gap between comparable samples |
+| `no_extrusion_max_reverse_mm` | 3 | Largest plausible reverse encoder change per sample, in mm |
+| `no_extrusion_max_travel_mm_per_second` | 100 | Plausibility limit for forward jumps, with the fixed slack allowed for burst updates |
+
+Each qualifying window adds evidence while measured travel falls below the
+configured fraction of estimated executed extrusion. The accumulated shortfall
+must exceed the slack allowance across the span. A healthy qualifying window
+clears the evidence and re-arms a reported episode. Pauses, ineligible motion,
+and stale or missing samples interrupt the comparison. A purge clears
+accumulated shortfall and starts a fresh baseline so its filament travel
+cannot serve as recovery evidence. Job and tracking
+identity changes and counter discontinuities require a fresh baseline.
+The event cannot identify the physical cause of the shortfall.
+
+The service sends one JSON POST per confirmed episode to
+`http://127.0.0.1:7125/printer/print_watch/no_extrusion` by default. The
+payload includes the event fields, print session and CFS tracking epoch.
+Klipper verifies the current print and tracking identity before scheduling
+the existing PAUSE command and emitting the “Filament may not be extruding”
+dialog. It acknowledges a scheduled pause with `{"result":{"accepted":true}}`.
+The touchscreen shows a dedicated screen with Continue print and Cancel print.
+Failed delivery is recorded in service status. An explicitly empty
+`no_extrusion_result_url` leaves the detector in log-only mode.
+
+### Telemetry and printer qualification
+
+The agent adds `print_watch_motion.sample` to its existing Moonraker
+`printer.objects.subscribe` request and receives `notify_status_update`
+messages. Klipper uses the existing CFS poll cadence of 1 second while tracking
+and 5 seconds while idle. It timestamps the request and response for
+`CMD_ENCODER` (`0x0E`, payload `01`, success payload a big-endian float)
+from the CFS following the verified physical slot. The Klipper host represents
+the value in mm and uses the tracking owner's slot and epoch. The K2 Plus stock
+master-server reads the CFS `measuring_wheel` field. RFID records, spool
+consumption estimates, and CFS motor commands are separate signals.
+
+Klipper's source is the active extruder trajectory clipped to the MCU's
+estimated print time at the midpoint of the CFS request. It includes the
+planned acceleration, cruise and deceleration phases that have elapsed.
+Pressure advance can change instantaneous motor position. The result represents
+estimated executed deposition in mm of filament. The bridge accepts direct
+virtual-SD G0/G1 moves and G2/G3 moves when Klipper's arc module is present.
+It uses the transformed motion so absolute E, relative E, and G92 coordinate
+resets use the same measurement path. Retraction recovery is deducted,
+including G10/G11 with Klipper firmware retraction. TYPE and FEATURE markers
+identify deposition roles from Creality Print, OrcaSlicer, PrusaSlicer and
+Cura. Unrecognized roles, unmarked toolpaths, and streamed or custom motion
+that cannot be attributed to deposition provide no comparable evidence.
+
+Qualification is pending independently for the K2 Plus and K2 Pro. On each
+CFS firmware version, verify that encoder changes track physical filament
+travel even during passive feed, in millimeters, with the measured sign and
+repeatable update timing. Check clean stop, retraction, counter reset or wrap,
+CFS reconnect, and every slot and hub transition used. Leave the direction at
+zero for paths that fail these checks. External spools without measured motion,
+CFS variants without this encoder contract, and extruders without a verifiable
+Klipper motion source are unsupported.
+
+For tuning, record timestamped `print_watch_motion` notifications during healthy
+prints across representative speeds, layer patterns and CFS slots. Replay
+windows and measure the largest healthy value of
+`minimum_travel_ratio × forward_mm − measured_travel_mm`, including normal
+buffer fill cycles and burst updates. Set fixed slack above the healthy
+deficit, choose windows long enough for healthy CFS samples to catch up, and
+check that slow prints still meet the extrusion and deposition minimums.
+Then replay low-flow and no-flow traces and verify detection latency and
+episode behavior for each printer. The bundled numeric values are starting
+points for those traces.

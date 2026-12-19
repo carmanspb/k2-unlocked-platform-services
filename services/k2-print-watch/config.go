@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -56,7 +57,19 @@ type config struct {
 	CaptureIntervalMS  int     `json:"failed_print_capture_interval_ms"`
 	PrintCaptureDir    string  `json:"failed_print_capture_dir"`
 
-	PrintInferenceTimeoutMS int `json:"failed_print_inference_timeout_ms"`
+	PrintInferenceTimeoutMS int     `json:"failed_print_inference_timeout_ms"`
+	NoExtrusionEnabled      bool    `json:"no_extrusion_enabled"`
+	NoExtrusionResultURL    string  `json:"no_extrusion_result_url"`
+	NoExtrusionDirection    int     `json:"no_extrusion_encoder_direction"`
+	NoExtrusionWindow       float64 `json:"no_extrusion_window_seconds"`
+	NoExtrusionWindows      int     `json:"no_extrusion_confirmation_windows"`
+	NoExtrusionMinForward   float64 `json:"no_extrusion_min_forward_mm"`
+	NoExtrusionMinDuty      float64 `json:"no_extrusion_min_deposition_fraction"`
+	NoExtrusionSlack        float64 `json:"no_extrusion_slack_mm"`
+	NoExtrusionRatio        float64 `json:"no_extrusion_min_travel_ratio"`
+	NoExtrusionMaxAge       float64 `json:"no_extrusion_max_sample_age_seconds"`
+	NoExtrusionReverseMM    float64 `json:"no_extrusion_max_reverse_mm"`
+	NoExtrusionMaxRate      float64 `json:"no_extrusion_max_travel_mm_per_second"`
 }
 
 func readConfig(path string) (config, error) {
@@ -81,6 +94,10 @@ func readConfig(path string) (config, error) {
 		PrintEndMethod: "print_watch.print_end", PrintThreshold: 0.75,
 		PrintInferenceTimeoutMS: maxPrintInferenceTimeoutMS,
 		MinLayerMS:              10000, CaptureIntervalMS: 5000,
+		NoExtrusionResultURL: "http://127.0.0.1:7125/printer/print_watch/no_extrusion",
+		NoExtrusionWindow:    8, NoExtrusionWindows: 3, NoExtrusionMinForward: 12,
+		NoExtrusionMinDuty: .35, NoExtrusionSlack: 20, NoExtrusionRatio: .5,
+		NoExtrusionMaxAge: 3, NoExtrusionReverseMM: 3, NoExtrusionMaxRate: 100,
 	}
 	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
 		// Accept an existing JSON file while provisioning moves to CFG.
@@ -93,6 +110,9 @@ func readConfig(path string) (config, error) {
 			return config{}, errors.New("config contains trailing data")
 		}
 	} else if err := decodeCFG(data, &c); err != nil {
+		return config{}, err
+	}
+	if err := c.validateNoExtrusion(); err != nil {
 		return config{}, err
 	}
 	// Existing UDISK configurations retain the old bundled names on upgrade.
@@ -244,4 +264,31 @@ func (c config) resultTimeout() time.Duration {
 }
 func (c config) modelLoadTimeout() time.Duration {
 	return time.Duration(c.ModelLoadTimeoutMS) * time.Millisecond
+}
+
+func (c config) validateNoExtrusion() error {
+	if c.NoExtrusionResultURL != "" {
+		u, err := url.Parse(c.NoExtrusionResultURL)
+		if err != nil || u.Scheme != "http" || u.Host == "" || u.User != nil ||
+			u.Path != "/printer/print_watch/no_extrusion" || u.RawQuery != "" || u.Fragment != "" {
+			return errors.New("no_extrusion_result_url must point to the dedicated HTTP Print Watch event endpoint")
+		}
+	}
+	for _, value := range []float64{c.NoExtrusionWindow, c.NoExtrusionMinForward,
+		c.NoExtrusionMinDuty, c.NoExtrusionSlack, c.NoExtrusionRatio,
+		c.NoExtrusionMaxAge, c.NoExtrusionReverseMM, c.NoExtrusionMaxRate} {
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			return errors.New("non-finite no_extrusion configuration")
+		}
+	}
+	if c.NoExtrusionDirection < -1 || c.NoExtrusionDirection > 1 ||
+		c.NoExtrusionWindows < 2 || c.NoExtrusionWindow <= 0 ||
+		c.NoExtrusionMinForward <= 0 || c.NoExtrusionMinDuty <= 0 ||
+		c.NoExtrusionMinDuty > 1 || c.NoExtrusionSlack < 0 ||
+		c.NoExtrusionRatio <= 0 || c.NoExtrusionRatio > 1 ||
+		c.NoExtrusionMaxAge <= 0 || c.NoExtrusionReverseMM < 0 ||
+		c.NoExtrusionMaxRate <= 0 {
+		return errors.New("invalid no_extrusion configuration")
+	}
+	return nil
 }

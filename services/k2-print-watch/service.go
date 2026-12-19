@@ -16,21 +16,25 @@ import (
 )
 
 type service struct {
-	config       config
-	configPath   string
-	client       *http.Client
-	featureMu    sync.Mutex
-	mu           sync.Mutex
-	enabled      bool
-	active       bool
-	cancel       context.CancelFunc
-	done         chan struct{}
-	lastError    string
-	metrics      metrics
-	startedAt    time.Time
-	printEnabled bool
-	printing     *printSession
-	printLast    failedPrintStatus
+	config        config
+	configPath    string
+	client        *http.Client
+	featureMu     sync.Mutex
+	mu            sync.Mutex
+	enabled       bool
+	active        bool
+	cancel        context.CancelFunc
+	done          chan struct{}
+	lastError     string
+	metrics       metrics
+	startedAt     time.Time
+	printEnabled  bool
+	printing      *printSession
+	printLast     failedPrintStatus
+	noExtrusion   noExtrusionStatus
+	motionSeen    time.Time
+	motion        noExtrusionDetector
+	motionCapable bool
 }
 
 type metrics struct {
@@ -72,7 +76,7 @@ func newService(c config) *service {
 	if c.CPUTicksPerSecond == 0 {
 		c.CPUTicksPerSecond = 100
 	}
-	return &service{config: c, client: &http.Client{}, enabled: c.Enabled, printEnabled: c.PrintEnabled}
+	return &service{config: c, client: &http.Client{}, enabled: c.Enabled, printEnabled: c.PrintEnabled, motion: noExtrusionDetector{config: c}}
 }
 
 func (s *service) start(ctx context.Context) (bool, error) {
@@ -231,14 +235,18 @@ func (s *service) notify(ctx context.Context) error {
 }
 
 func (s *service) notifyURL(ctx context.Context, resultURL string) error {
+	return s.postResult(ctx, s.client, resultURL, strings.NewReader("{}"))
+}
+
+func (s *service) postResult(ctx context.Context, client *http.Client, resultURL string, payload io.Reader) error {
 	requestCtx, cancel := context.WithTimeout(ctx, s.config.resultTimeout())
 	defer cancel()
-	req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, resultURL, strings.NewReader("{}"))
+	req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, resultURL, payload)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	res, err := s.client.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("result delivery: %w", err)
 	}
@@ -266,6 +274,7 @@ type status struct {
 	LastError   string            `json:"last_error,omitempty"`
 	Metrics     metrics           `json:"metrics"`
 	FailedPrint failedPrintStatus `json:"failed_print"`
+	NoExtrusion noExtrusionStatus `json:"no_extrusion"`
 }
 
 func (s *service) status() status {
@@ -284,7 +293,14 @@ func (s *service) status() status {
 	}
 	failed.LastFrames = append([]frameTrace(nil), failed.LastFrames...)
 	failed.PlannedMS = append([]int64(nil), failed.PlannedMS...)
-	return status{Enabled: s.enabled, Active: s.active, LastError: s.lastError, Metrics: s.metrics, FailedPrint: failed}
+	motion := s.noExtrusion
+	if !s.motion.config.NoExtrusionEnabled {
+		motion.State = "disabled"
+	} else if motion.State == "" || (motion.State == "observing" &&
+		time.Since(s.motionSeen).Seconds() > s.config.NoExtrusionMaxAge) {
+		motion.State = "unknown"
+	}
+	return status{NoExtrusion: motion, Enabled: s.enabled, Active: s.active, LastError: s.lastError, Metrics: s.metrics, FailedPrint: failed}
 }
 
 func (s *service) featureState(feature string) (any, error) {
@@ -299,6 +315,11 @@ func (s *service) featureState(feature string) (any, error) {
 		available, enabled := s.failedPrintAvailable(), s.printEnabled
 		s.mu.Unlock()
 		return map[string]any{"feature": feature, "available": available, "enabled": available && enabled}, nil
+	case "no_extrusion":
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return map[string]any{"feature": feature, "available": s.motionCapable,
+			"enabled": s.motion.config.NoExtrusionEnabled}, nil
 	default:
 		return nil, errors.New("unsupported feature")
 	}
@@ -317,6 +338,8 @@ func (s *service) setFeature(ctx context.Context, feature string, enabled bool) 
 		err = s.setEnabled(ctx, enabled)
 	case "failed_print":
 		err = s.setPrintEnabled(ctx, enabled)
+	case "no_extrusion":
+		err = s.setNoExtrusionEnabled(enabled)
 	default:
 		return nil, errors.New("unsupported feature")
 	}

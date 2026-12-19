@@ -8,10 +8,14 @@ import (
 const chamberLight = "output_pin chamber_led"
 
 func (a *agent) subscribeLight() error {
+	objects := map[string][]string{chamberLight: {"value"}}
+	if a.service.config.NoExtrusionDirection != 0 {
+		objects[motionObject] = []string{"sample"}
+	}
 	return a.Write(map[string]any{
 		"jsonrpc": "2.0", "id": "chamber-light-subscribe",
 		"method": "printer.objects.subscribe",
-		"params": map[string]any{"objects": map[string][]string{chamberLight: {"value"}}},
+		"params": map[string]any{"objects": objects},
 	})
 }
 
