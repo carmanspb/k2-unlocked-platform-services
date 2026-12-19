@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -145,6 +147,34 @@ func (p *platform) setPackageAutomatic(_ context.Context, a automaticPackages) (
 	}
 	return p.readPackages()
 }
+
+type updateHTTPError struct {
+	file   string
+	status int
+}
+
+func (e updateHTTPError) Error() string {
+	return fmt.Sprintf("%s returned HTTP %d", e.file, e.status)
+}
+
+// Only show known resource names and status codes. Transport errors may contain URLs.
+func updateCheckError(kind string, err error) operationError {
+	var response updateHTTPError
+	var network *url.Error
+	message := "Could not verify the " + strings.ToLower(kind) + " update."
+	switch {
+	case errors.As(err, &response):
+		if response.status == 404 {
+			message = fmt.Sprintf("%s updates unavailable (HTTP 404)\n%s was not found", kind, response.file)
+		} else {
+			message = fmt.Sprintf("%s updates unavailable (HTTP %d)\n%s", kind, response.status, response.file)
+		}
+	case errors.As(err, &network):
+		message = "Could not reach the " + strings.ToLower(kind) + " update server. Check your connection."
+	}
+	return operationError{"check_failed", message}
+}
+
 func (p *platform) checkPackages(ctx context.Context) (any, error) {
 	f, err := p.packageLock()
 	if err != nil {
@@ -153,7 +183,7 @@ func (p *platform) checkPackages(ctx context.Context) (any, error) {
 	defer f.Close()
 	changes, index, err := p.packagePlan(ctx)
 	if err != nil {
-		return nil, operationError{"check_failed", "Could not verify the package feed. Check your connection and try again."}
+		return nil, updateCheckError("Package", err)
 	}
 	s := packageState{Packages: changes, Automatic: p.automaticPackages(), Checked: time.Now().Unix()}
 	if len(changes) > 0 {

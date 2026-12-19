@@ -80,7 +80,7 @@ func download(ctx context.Context, url, dest string, limit int64) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return errors.New("feed file unavailable")
+		return updateHTTPError{filepath.Base(req.URL.Path), resp.StatusCode}
 	}
 	f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
