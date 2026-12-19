@@ -302,7 +302,13 @@ func (p *platform) klipperReadyForUpdate(firmware bool) bool {
 	if c.SetDeadline(time.Now().Add(3*time.Second)) != nil {
 		return false
 	}
-	_, err = io.WriteString(c, `{"id":1,"method":"objects/query","params":{"objects":{"extruder":["target","power"],"heater_bed":["target","power"],"heater_generic chamber_heater":["target","power"],"webhooks":["state"],"print_stats":["state"],"idle_timeout":["state"],"motor_control":["motor_ready","is_homing"],"configfile":["save_config_pending"],"k2_cfs":["change_pending","filament_activity"]}}}`+"\x03")
+	objects := `"extruder":["target","power"],"heater_bed":["target","power"],"heater_generic chamber_heater":["target","power"],
+		"webhooks":["state"],"print_stats":["state"],"idle_timeout":["state"],"motor_control":["motor_ready","is_homing"],
+		"configfile":["save_config_pending"],"k2_cfs":["change_pending","filament_activity"]`
+	if firmware {
+		objects += `,"filament_switch_sensor filament_sensor":["filament_detected"],"box":["operation"],"box_api":["active_request_id"]`
+	}
+	_, err = io.WriteString(c, `{"id":1,"method":"objects/query","params":{"objects":{`+objects+`}}}`+"\x03")
 	if err != nil {
 		return false
 	}
@@ -317,7 +323,7 @@ func (p *platform) klipperReadyForUpdate(firmware bool) bool {
 				return false
 			}
 			s := response.Result.Status
-			return !firmware || (s.Extruder.off() && s.Bed.off() && s.Chamber.off())
+			return !firmware || (firmwareFilamentCheck(response.Result) == nil && s.Extruder.off() && s.Bed.off() && s.Chamber.off())
 		}
 		if err != nil {
 			return false

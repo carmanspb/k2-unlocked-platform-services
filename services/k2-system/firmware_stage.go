@@ -99,9 +99,14 @@ func (p *platform) beginFirmware(ctx context.Context, req firmwareRequest, insta
 			lock.Close()
 		}
 	}()
-	status, err := p.printer(ctx)
+	status, err := p.queryPrinter(ctx, install)
 	if err != nil || !updateIdle(status) || p.activeHardwareDraft() != nil {
 		return nil, operationError{"printer_busy", "Wait until the printer is ready and idle."}
+	}
+	if install {
+		if err := firmwareFilamentCheck(status); err != nil {
+			return nil, err
+		}
 	}
 	candidate, err := p.firmwareCandidate(ctx)
 	if err != nil || candidate.offer == nil || candidate.offer.ID != req.ID {

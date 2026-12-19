@@ -232,8 +232,17 @@ The offer ID binds the entire signed document. Staging holds the APK lock,
 checks both downloads and publishes the files together under
 `/mnt/UDISK/.k2-firmware-update`. The download limits are 384 MiB for the ZIP
 and 64 MiB for the installer, with 32 MiB of additional free space required.
-A different release cannot replace an existing staged folder. A confirmed
-installation rechecks the matching installer in RAM, verifies the ZIP and
+A different release cannot replace an existing staged folder.
+
+Before accepting `firmware.install`, K2 System checks the printhead switch
+and requires an idle filament path. If the API returns `filament_loaded`,
+unload the filament and retry. For `filament_unknown`, wait for a valid
+sensor reading. A running CFS operation returns `printer_busy` even if the
+switch has already cleared. The worker repeats these checks directly with
+Klipper before loading the kernel and before stopping Klipper. These
+checks do not require a connected CFS or affect APK updates.
+
+A confirmed installation rechecks the matching installer in RAM, verifies the ZIP and
 loads the new kernel. The printer must be idle with all heater targets and
 power at zero. The worker stops Moonraker and checks Klipper again before
 stopping printer services. Failed handoffs attempt to restart those services.
