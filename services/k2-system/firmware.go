@@ -113,7 +113,7 @@ func fetchMetadata(ctx context.Context, url string, limit int64) ([]byte, error)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, invalidFirmware
+		return nil, updateHTTPError{filepath.Base(req.URL.Path), resp.StatusCode}
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil || int64(len(b)) > limit {
@@ -197,7 +197,7 @@ func (p *platform) checkFirmware(ctx context.Context) (any, error) {
 	defer cancel()
 	verified, err := p.firmwareCandidate(ctx)
 	if err != nil {
-		return nil, operationError{"check_failed", "Could not verify the firmware release."}
+		return nil, updateCheckError("Firmware", err)
 	}
 	return map[string]any{"release": verified.offer}, nil
 }
