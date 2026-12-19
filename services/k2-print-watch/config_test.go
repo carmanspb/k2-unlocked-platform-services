@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -35,6 +36,9 @@ func TestConfigurableEndpoints(t *testing.T) {
 	if c.CameraNV12URL == "" || c.PrintCameraNV12URL == "" {
 		t.Fatalf("legacy config did not receive NV12 defaults: %+v", c)
 	}
+	if c.InferenceTimeoutMS != 2000 || c.PrintInferenceTimeoutMS != 5000 {
+		t.Fatalf("legacy config deadlines: bed debris = %d, failed print = %d", c.InferenceTimeoutMS, c.PrintInferenceTimeoutMS)
+	}
 	input["camera_nv12_url"] = ""
 	input["failed_print_camera_nv12_url"] = ""
 	data, _ = json.Marshal(input)
@@ -60,7 +64,8 @@ func TestCFGDefaultAndValidation(t *testing.T) {
 	if err != nil || c.FeatureMethod != "print_watch_feature_get" || c.Threshold != 0.75 ||
 		c.PrintStartMethod != "print_watch.print_start" || c.LayerStartMethod != "print_watch.layer_start" ||
 		c.PrintEndMethod != "print_watch.print_end" || c.MinLayerMS != 10000 || c.CaptureIntervalMS != 5000 || c.PrintEnabled ||
-		c.CameraNV12URL == "" || c.PrintCameraNV12URL == "" {
+		c.CameraNV12URL == "" || c.PrintCameraNV12URL == "" ||
+		c.InferenceTimeoutMS != 2000 || c.PrintInferenceTimeoutMS != 5000 {
 		t.Fatalf("packaged CFG = %+v, %v", c, err)
 	}
 	path := filepath.Join(t.TempDir(), "invalid.cfg")
@@ -69,6 +74,22 @@ func TestCFGDefaultAndValidation(t *testing.T) {
 	}
 	if _, err := readConfig(path); err == nil {
 		t.Fatal("accepted invalid CFG boolean")
+	}
+}
+
+func TestFailedPrintInferenceTimeoutCannotExceedFiveSeconds(t *testing.T) {
+	data, err := os.ReadFile("config.cfg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "print-watch.cfg")
+	data = []byte(strings.Replace(string(data), "failed_print_inference_timeout_ms=5000",
+		"failed_print_inference_timeout_ms=5001", 1))
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readConfig(path); err == nil || !strings.Contains(err.Error(), "failed_print_inference_timeout_ms") {
+		t.Fatalf("readConfig error = %v, want failed-print timeout validation error", err)
 	}
 }
 

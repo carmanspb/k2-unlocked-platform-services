@@ -16,6 +16,8 @@ import (
 	"time"
 )
 
+const maxPrintInferenceTimeoutMS = 5000
+
 type config struct {
 	MoonrakerSocket    string  `json:"moonraker_socket"`
 	AgentName          string  `json:"agent_name"`
@@ -53,6 +55,8 @@ type config struct {
 	MinLayerMS         int     `json:"failed_print_min_layer_ms"`
 	CaptureIntervalMS  int     `json:"failed_print_capture_interval_ms"`
 	PrintCaptureDir    string  `json:"failed_print_capture_dir"`
+
+	PrintInferenceTimeoutMS int `json:"failed_print_inference_timeout_ms"`
 }
 
 func readConfig(path string) (config, error) {
@@ -75,7 +79,8 @@ func readConfig(path string) (config, error) {
 		CaptureMaxFrames: 512, CPUTicksPerSecond: 100,
 		PrintStartMethod: "print_watch.print_start", LayerStartMethod: "print_watch.layer_start",
 		PrintEndMethod: "print_watch.print_end", PrintThreshold: 0.75,
-		MinLayerMS: 10000, CaptureIntervalMS: 5000,
+		PrintInferenceTimeoutMS: maxPrintInferenceTimeoutMS,
+		MinLayerMS:              10000, CaptureIntervalMS: 5000,
 	}
 	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
 		// Accept an existing JSON file while provisioning moves to CFG.
@@ -152,6 +157,9 @@ func readConfig(path string) (config, error) {
 		c.PrintThreshold <= 0 || c.PrintThreshold >= 1 ||
 		c.MinLayerMS < 1000 || c.CaptureIntervalMS < 1000 || c.CaptureIntervalMS > c.MinLayerMS {
 		return config{}, errors.New("invalid agent name, threshold, or timeout")
+	}
+	if c.PrintInferenceTimeoutMS < 100 || c.PrintInferenceTimeoutMS > maxPrintInferenceTimeoutMS {
+		return config{}, fmt.Errorf("failed_print_inference_timeout_ms must be between 100 and %d", maxPrintInferenceTimeoutMS)
 	}
 	return c, nil
 }
