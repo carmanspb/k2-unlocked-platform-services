@@ -163,6 +163,28 @@ package names, service names or shell commands.
 | `packages.start` | `package_id` from the reviewed plan | Accepted job with `package_updating` set |
 | `packages.automatic` | Boolean `enabled` | Save the preference and return the current state |
 
+Each item in `packages.check` and `packages.status` can include a `notes`
+string. Display it as plain text with links and markup disabled. A check
+with proposed changes looks for `release-notes.json` beside the verified
+`Packages.adb` in the installed K2 feed. The optional document looks like this.
+
+```json
+{
+  "index_sha256": "<lowercase SHA-256 of Packages.adb>",
+  "packages": [
+    {"name": "k2-system", "version": "2-r0", "notes": "Fixed startup after an update."}
+  ]
+}
+```
+
+The digest ties the text to this index revision. The notes themselves are
+unsigned. K2 System only returns exact package name and target version
+matches in the proposed transaction. Notes never affect the transaction ID,
+solver checks or installation. Status reuses the saved text. The optional
+download has a two-second timeout and a 256 KiB limit. Missing, invalid or
+stale notes are ignored. Each note can contain up to 1 KiB of UTF-8 text.
+The service omits notes that would exceed the control socket response budget.
+
 After a start request, read `packages.status` even if the connection closed
 before the reply. Never replay a start on a timeout. The job ID identifies
 the same transaction across service restarts. Wait for `package_updating`
