@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -52,7 +53,7 @@ func (r *recorder) processQueue() bool {
 			err = r.finalize(j)
 		}
 		if err != nil {
-			log.Printf("finalization: %v", err)
+			log.Printf("finalize timelapse %s: %v", entry.Name(), err)
 			if r.ctx.Err() != nil {
 				return false
 			}
@@ -88,6 +89,10 @@ func (r *recorder) finalize(j *job) error {
 		"-progress", "pipe:1", tmp)
 	out, err := cmd.Output()
 	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return fmt.Errorf("remux failed: %w: %s", err, strings.TrimSpace(string(exit.Stderr)))
+		}
 		return fmt.Errorf("remux failed: %w", err)
 	}
 	fields := strings.Split(strings.TrimSpace(string(out)), "\n")
@@ -108,5 +113,9 @@ func (r *recorder) finalize(j *job) error {
 		base = "print"
 	}
 	name := strings.TrimSuffix(base, filepath.Ext(base)) + "-" + strings.TrimPrefix(filepath.Base(j.path), "ready-job-") + ".mp4"
-	return os.Link(tmp, filepath.Join(r.out, name))
+	if err := os.Link(tmp, filepath.Join(r.out, name)); err != nil {
+		return err
+	}
+	log.Printf("saved timelapse %q (%d frames)", name, j.Count)
+	return nil
 }

@@ -249,6 +249,13 @@ func TestAssembledBridgeDirectoriesAreOptional(t *testing.T) {
 	bridgeCount := 0
 	for _, dir := range source.Directories {
 		if dir.Path == managedRoot {
+			if dir.Mode != "0751" || dir.Group != "moonraker" || dir.User != "root" {
+				t.Fatalf("assembled root must be readable by the timelapse recorder: %+v", dir)
+			}
+			// The printer package provisions the moonraker account. Use a numeric
+			// stand-in so this test needs no host service accounts.
+			moonrakerGID := 411
+			dir.Group, dir.GID = "", &moonrakerGID
 			isolated.Directories = append(isolated.Directories, dir)
 		}
 		if dir.User == "creality-bridge" || dir.Group == "creality-bridge" {

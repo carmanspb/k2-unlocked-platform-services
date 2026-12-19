@@ -2,9 +2,9 @@
   "directories": [
     {
       "path": ".k2-unlocked",
-      "mode": "0711",
+      "mode": "0751",
       "user": "root",
-      "group": "root"
+      "group": "moonraker"
     },
     {
       "path": ".k2-unlocked/printer_data",
