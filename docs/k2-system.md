@@ -156,3 +156,12 @@ The general socket accepts `timelapse.get` without parameters and
 `timelapse.set` with one boolean `enabled` parameter. Both return the
 persisted `enabled` value. This represents user preference, not camera
 availability. See [the recorder lifecycle](k2-timelapse.md).
+
+## Boot firmware
+
+On the general socket, `boot.get` returns the saved default in `id` and the
+current system in `running`. Both use `unlocked` or `creality`. Send `boot.set`
+with an `id` to change the default for subsequent boots. The service checks
+printer readiness and serializes changes. The root filesystem helper
+`/usr/bin/k2-switch` verifies both slots and reads back the saved selection.
+Neither method reboots. If the reply is lost, call `boot.get` before retrying.

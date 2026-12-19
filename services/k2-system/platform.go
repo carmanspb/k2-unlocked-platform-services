@@ -87,6 +87,8 @@ func (p *platform) register(methods map[string]method) {
 	methods["wifi.connect"] = wifiConnectMessages(p.changeMethod(params(p.wifiConnect)))
 	methods["ethernet.status"] = noParams(func(_ context.Context) (any, error) { return networkStatus(p.ethernet) })
 	methods["internet.check"] = noParams(p.internetCheck)
+	methods["boot.get"] = noParams(p.bootGet)
+	methods["boot.set"] = p.changeMethod(params(p.bootSet))
 	methods["web.get"] = noParams(p.webGet)
 	methods["web.set"] = p.changeMethod(params(p.webSet))
 	methods["service.get"] = params(p.serviceGet)
