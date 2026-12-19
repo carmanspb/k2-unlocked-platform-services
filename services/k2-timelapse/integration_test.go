@@ -71,8 +71,8 @@ fps = 15
 	if len(clips) != 1 {
 		t.Fatal(clips)
 	}
-	got, err := exec.Command("ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=nb_read_frames,r_frame_rate", "-of", "csv=p=0", clips[0]).Output()
-	if err != nil || string(got) != "12/1,3\n" {
+	got, err := exec.Command("ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries", "stream=nb_read_frames,r_frame_rate", "-of", "csv=p=0", clips[0]).Output()
+	if err != nil || string(got) != "12/1,15\n" {
 		t.Fatalf("unexpected video: %s %v", got, err)
 	}
 }

@@ -17,11 +17,12 @@ import (
 )
 
 type job struct {
-	Filename    string
-	Last, Count int
-	ByProgress  bool
-	Bytes       int64
-	path        string
+	Filename       string
+	Last, Count    int
+	ByProgress     bool
+	Bytes          int64
+	LastFrameBytes int64 `json:",omitempty"`
+	path           string
 }
 
 type recorder struct {
@@ -215,7 +216,8 @@ func (j *job) appendFrame(layer int, data []byte) error {
 	next := *j
 	next.Last = layer
 	next.Count++
-	next.Bytes += int64(len(data))
+	next.LastFrameBytes = int64(len(data))
+	next.Bytes += next.LastFrameBytes
 	b, err := json.Marshal(next)
 	if err != nil {
 		return err
@@ -228,7 +230,7 @@ func (j *job) appendFrame(layer int, data []byte) error {
 		return err
 	}
 	// Filename and path remain immutable while the subscription checks job identity.
-	j.Last, j.Count, j.Bytes = next.Last, next.Count, next.Bytes
+	j.Last, j.Count, j.Bytes, j.LastFrameBytes = next.Last, next.Count, next.Bytes, next.LastFrameBytes
 	return nil
 }
 
