@@ -34,6 +34,7 @@ type noExtrusionEvent struct {
 	Title         string  `json:"title"`
 	Session       int64   `json:"print_session"`
 	Epoch         int64   `json:"tracking_epoch"`
+	Generation    int64   `json:"telemetry_generation"`
 	Slot          int     `json:"slot"`
 	Source        string  `json:"extrusion_source"`
 	ForwardMM     float64 `json:"estimated_executed_forward_mm"`
@@ -164,7 +165,7 @@ func (d *noExtrusionDetector) finishWindow(s motionSample, age float64) *noExtru
 	d.reported = true
 	return &noExtrusionEvent{
 		Message: "suspected no extrusion", Title: "Filament may not be extruding", Slot: *s.Slot, Source: s.Source,
-		Session: s.Session, Epoch: s.Epoch,
+		Session: s.Session, Epoch: s.Epoch, Generation: s.Generation,
 		ForwardMM: totalForward, TravelMM: totalTravel, SampleAge: age,
 		WindowSeconds: s.Time - d.first.Time, Windows: d.windows,
 	}

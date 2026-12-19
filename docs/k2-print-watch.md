@@ -303,7 +303,8 @@ The event cannot identify the physical cause of the shortfall.
 
 The service sends one JSON POST per confirmed episode to
 `http://127.0.0.1:7125/printer/print_watch/no_extrusion` by default. The
-payload includes the event fields, print session and CFS tracking epoch.
+payload includes the event fields, print session, CFS tracking epoch and
+telemetry generation.
 Klipper verifies the current print and tracking identity before scheduling
 the existing PAUSE command and emitting the “Filament may not be extruding”
 dialog. It acknowledges a scheduled pause with `{"result":{"accepted":true}}`.

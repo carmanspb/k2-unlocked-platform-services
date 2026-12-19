@@ -253,7 +253,7 @@ func TestNoExtrusionPublishesDedicatedEventOnce(t *testing.T) {
 		if req.Method != "POST" || req.URL.Path != "/printer/print_watch/no_extrusion" ||
 			event.Message != "suspected no extrusion" ||
 			event.Title != "Filament may not be extruding" || event.Slot != 2 ||
-			event.Session != 1 || event.Epoch != 1 {
+			event.Session != 1 || event.Epoch != 1 || event.Generation != 3 {
 			t.Fatalf("unexpected result request: %s %s %+v", req.Method, req.URL, event)
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(
@@ -263,7 +263,7 @@ func TestNoExtrusionPublishesDedicatedEventOnce(t *testing.T) {
 	for i := range 24 {
 		at := float64(i + 1)
 		sample := motionSample{State: "waiting_for_deposition",
-			Sequence: int64(i + 1), Session: 1, Slot: &slot, Epoch: 1,
+			Sequence: int64(i + 1), Session: 1, Slot: &slot, Epoch: 1, Generation: 3,
 			Time: at, Request: at - .1, Encoder: &encoder, Source: "test trajectory"}
 		if i >= 8 {
 			sample.State = "sample"
