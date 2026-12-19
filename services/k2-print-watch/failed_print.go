@@ -141,12 +141,13 @@ func (s *service) startPrintRunner(session *printSession) error {
 		return nil
 	}
 	s.mu.Unlock()
+	// An inference timeout cancels only the runner. Ending the print cancels both.
 	ctx, cancel := context.WithCancel(context.Background())
-	c := s.config
-	c.ModelPath = c.PrintModelPath
+	runnerCtx, cancelRunner := context.WithCancel(ctx)
 	started := time.Now()
-	runner, err := startRunner(ctx, c)
+	runner, err := s.loadPrintRunner(runnerCtx)
 	if err != nil {
+		cancelRunner()
 		cancel()
 		s.mu.Lock()
 		session.status.LastError = err.Error()
@@ -156,6 +157,7 @@ func (s *service) startPrintRunner(session *printSession) error {
 	s.mu.Lock()
 	if s.printing != session || session.closing || s.active || !s.printEnabled {
 		s.mu.Unlock()
+		cancelRunner()
 		cancel()
 		runner.stop()
 		return nil
@@ -165,8 +167,14 @@ func (s *service) startPrintRunner(session *printSession) error {
 	done := session.done
 	s.mu.Unlock()
 	log.Printf("failed print model loaded: load_ms=%d", time.Since(started).Milliseconds())
-	go s.monitorPrint(ctx, session, runner, done)
+	go s.monitorPrint(ctx, session, runner, cancelRunner, done)
 	return nil
+}
+
+func (s *service) loadPrintRunner(ctx context.Context) (*modelRunner, error) {
+	c := s.config
+	c.ModelPath = c.PrintModelPath
+	return startRunner(ctx, c)
 }
 
 func (s *service) layerStart() bool {
@@ -316,9 +324,12 @@ func nextFallback(now, due time.Time, layer layerEvent, minimum, interval time.D
 	return next
 }
 
-func (s *service) monitorPrint(ctx context.Context, session *printSession, runner *modelRunner, done chan struct{}) {
+func (s *service) monitorPrint(ctx context.Context, session *printSession, runner *modelRunner, cancelRunner context.CancelFunc, done chan struct{}) {
 	defer func() {
-		runner.stop()
+		cancelRunner()
+		if runner != nil {
+			runner.stop()
+		}
 		s.mu.Lock()
 		if session.done == done {
 			session.done, session.cancel = nil, nil
@@ -340,6 +351,62 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 	if session.capture != nil {
 		state.previousRunner, _ = sampleProcess(runner.cmd.Process.Pid)
 		state.previousService, _ = sampleProcess(os.Getpid())
+	}
+	restarted := false
+	recoverFrame := func(phase string, err error) bool {
+		timedOut := errors.Is(err, errInferenceTimeout)
+		if ctx.Err() != nil {
+			return false
+		}
+		s.mu.Lock()
+		session.status.LastError = err.Error()
+		s.mu.Unlock()
+		log.Printf("failed print %s failed: number=%d error=%v", phase, frameNumber, err)
+		if !timedOut {
+			return false
+		}
+		if restarted {
+			log.Printf("failed print monitoring stopped: replacement runner timed out before processing a frame")
+			return false
+		}
+
+		restarted = true
+		cancelRunner()
+		runner.stop()
+		runner = nil
+		if ctx.Err() != nil {
+			return false
+		}
+		log.Printf("failed print restarting runner after inference timeout: frame=%d", frameNumber)
+		runnerCtx, cancel := context.WithCancel(ctx)
+		cancelRunner = cancel
+		started := time.Now()
+		runner, err = s.loadPrintRunner(runnerCtx)
+		if ctx.Err() != nil {
+			return false
+		}
+		if err != nil {
+			err = fmt.Errorf("restart runner after inference timeout: %w", err)
+			s.mu.Lock()
+			session.status.LastError = err.Error()
+			s.mu.Unlock()
+			log.Printf("failed print monitoring stopped: %v", err)
+			return false
+		}
+
+		loadMS := time.Since(started).Milliseconds()
+		s.mu.Lock()
+		session.status.LoadMS = loadMS
+		s.mu.Unlock()
+		if state.capture != nil {
+			state.previousRunner, _ = sampleProcess(runner.cmd.Process.Pid)
+			state.previousService, _ = sampleProcess(os.Getpid())
+			state.previousAt = time.Now()
+		}
+		log.Printf("failed print runner restarted: load_ms=%d", loadMS)
+		due = time.Now()
+		timer.Reset(0)
+		return true
 	}
 	applyLayer := func(event layerEvent) {
 		current = event
@@ -376,18 +443,16 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 			}
 			if due.Equal(current.started) || time.Since(due) < interval {
 				frameNumber++
-				frame, err := s.printFrame(ctx, session, runner, state, frameNumber)
+				frame, err := s.printFrame(ctx, session, runner, cancelRunner, state, frameNumber)
 				if err != nil {
-					if ctx.Err() == nil {
-						s.mu.Lock()
-						session.status.LastError = err.Error()
-						s.mu.Unlock()
-						log.Printf("failed print frame failed: %v", err)
+					if recoverFrame("frame", err) {
+						continue
 					}
 					if !errors.Is(err, errCameraFrame) {
 						return
 					}
 				} else {
+					restarted = false
 					select {
 					case event := <-session.events:
 						applyLayer(event)
@@ -397,10 +462,10 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 				}
 				if err == nil && frame.Score >= s.config.PrintThreshold {
 					frameNumber++
-					confirm, err := s.printFrame(ctx, session, runner, state, frameNumber)
+					confirm, err := s.printFrame(ctx, session, runner, cancelRunner, state, frameNumber)
 					if err != nil {
-						if ctx.Err() == nil {
-							log.Printf("failed print confirmation failed: %v", err)
+						if recoverFrame("confirmation", err) {
+							continue
 						}
 						if !errors.Is(err, errCameraFrame) {
 							return
@@ -428,14 +493,14 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 
 var errCameraFrame = errors.New("camera frame unavailable")
 
-func (s *service) printFrame(ctx context.Context, session *printSession, runner *modelRunner, state *monitorState, number int) (frameTrace, error) {
+func (s *service) printFrame(ctx context.Context, session *printSession, runner *modelRunner, cancelRunner context.CancelFunc, state *monitorState, number int) (frameTrace, error) {
 	frameData, nv12, requestedAt, receivedAt, err := s.nextFrame(ctx, session.capture != nil,
 		s.config.PrintCameraURL, s.config.PrintCameraNV12URL)
 	if err != nil {
 		return frameTrace{}, fmt.Errorf("%w: %v", errCameraFrame, err)
 	}
-	frame, err := s.processFrame(session.cancel, runner, state, number, frameData, nv12,
-		requestedAt, receivedAt)
+	frame, err := s.processFrame(cancelRunner, runner, state, number, frameData, nv12,
+		requestedAt, receivedAt, time.Duration(s.config.PrintInferenceTimeoutMS)*time.Millisecond)
 	if err != nil {
 		return frame, err
 	}

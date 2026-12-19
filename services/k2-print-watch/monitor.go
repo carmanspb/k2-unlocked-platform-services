@@ -35,7 +35,7 @@ func (s *service) monitor(ctx context.Context, cancel context.CancelFunc, done c
 			return
 		}
 		frame, err := s.processFrame(cancel, runner, &state, number, frameData, nv12,
-			requestedAt, receivedAt)
+			requestedAt, receivedAt, s.config.inferenceTimeout())
 		if err != nil {
 			if ctx.Err() == nil || errors.Is(err, errInferenceTimeout) {
 				loopErr = err
@@ -74,7 +74,7 @@ func (s *service) nextFrame(ctx context.Context, captureJPEG bool, jpegURL, nv12
 
 var errInferenceTimeout = errors.New("inference timed out")
 
-func (s *service) processFrame(cancel context.CancelFunc, runner *modelRunner, state *monitorState, number int, frameData []byte, nv12 bool, requestedAt, receivedAt time.Time) (frameTrace, error) {
+func (s *service) processFrame(cancel context.CancelFunc, runner *modelRunner, state *monitorState, number int, frameData []byte, nv12 bool, requestedAt, receivedAt time.Time, timeout time.Duration) (frameTrace, error) {
 	format := "jpeg"
 	jpegBytes := len(frameData)
 	if nv12 {
@@ -103,11 +103,13 @@ func (s *service) processFrame(cancel context.CancelFunc, runner *modelRunner, s
 	}
 	inferStart := time.Now()
 	var timedOut atomic.Bool
-	timer := time.AfterFunc(s.config.inferenceTimeout(), func() { timedOut.Store(true); cancel() })
+	// Cancel the runner to unblock its pipe I/O if it stops responding.
+	timer := time.AfterFunc(timeout, func() { timedOut.Store(true); cancel() })
 	result, err := runner.infer(frameData, nv12)
 	timer.Stop()
 	if timedOut.Load() {
-		return frame, errInferenceTimeout
+		return frame, fmt.Errorf("%w: frame=%d timeout_ms=%d elapsed_ms=%d",
+			errInferenceTimeout, number, timeout.Milliseconds(), time.Since(inferStart).Milliseconds())
 	}
 	if err != nil {
 		return frame, fmt.Errorf("infer: %w", err)

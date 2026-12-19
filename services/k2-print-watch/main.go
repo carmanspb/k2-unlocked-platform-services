@@ -17,6 +17,8 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	log.Printf("Print Watch inference deadlines: bed_debris_ms=%d failed_print_ms=%d",
+		c.InferenceTimeoutMS, c.PrintInferenceTimeoutMS)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	s := newService(c)
