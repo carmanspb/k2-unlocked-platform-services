@@ -28,6 +28,7 @@ import (
 )
 
 type platform struct {
+	firmware                                                          firmwareJob
 	lastBrightness                                                    int
 	mount, device                                                     string
 	runtime, etc                                                      string
@@ -73,14 +74,22 @@ func checkedCommand(ctx context.Context, name string, args ...string) ([]byte, e
 }
 
 func (p *platform) register(methods map[string]method) {
+	methods["firmware.check"] = noParams(p.checkFirmware)
+	methods["firmware.install"] = p.changeMethod(params(p.installFirmware))
+	methods["firmware.stage"] = p.changeMethod(params(p.stageFirmware))
+	methods["firmware.status"] = noParams(p.firmwareStatus)
+	methods["packages.status"] = noParams(p.packageStatus)
+	methods["packages.check"] = noParams(p.checkPackages)
+	methods["packages.start"] = p.changeMethod(params(p.startPackages))
+	methods["packages.automatic"] = p.changeMethod(params(p.setPackageAutomatic))
 	methods["usb.get"] = noParams(p.usbGet)
 	methods["usb.mount"] = p.changeMethod(params(p.usbMountSelected))
 	methods["usb.eject"] = p.changeMethod(params(p.usbEject))
 	methods["usb.format"] = p.changeMethod(params(p.usbFormat))
 	methods["usb.export"] = p.changeMethod(params(p.usbExport))
 	methods["hardware.get"] = params(p.hardwareGet)
-	methods["hardware.set"] = p.changeMethod(params(p.hardwareSet))
-	methods["hardware.patch"] = p.changeMethod(params(p.hardwarePatch))
+	methods["hardware.set"] = p.changeMethod(p.outsidePackageUpdate(params(p.hardwareSet)))
+	methods["hardware.patch"] = p.changeMethod(p.outsidePackageUpdate(params(p.hardwarePatch)))
 	methods["hardware.discard"] = p.changeMethod(params(p.hardwareDiscard))
 	methods["wifi.status"] = noParams(p.wifiStatus)
 	methods["wifi.scan"] = p.changeMethod(noParams(p.wifiScan))
@@ -92,9 +101,9 @@ func (p *platform) register(methods map[string]method) {
 	methods["web.get"] = noParams(p.webGet)
 	methods["web.set"] = p.changeMethod(params(p.webSet))
 	methods["service.get"] = params(p.serviceGet)
-	methods["service.set"] = p.changeMethod(params(p.serviceSet))
+	methods["service.set"] = p.changeMethod(p.outsidePackageUpdate(params(p.serviceSet)))
 	methods["timelapse.get"] = noParams(p.timelapseGet)
-	methods["timelapse.set"] = p.changeMethod(params(p.timelapseSet))
+	methods["timelapse.set"] = p.changeMethod(p.outsidePackageUpdate(params(p.timelapseSet)))
 	methods["print_watch.get"] = params(p.printWatchGet)
 	methods["print_watch.set"] = p.changeMethod(params(p.printWatchSet))
 	methods["timezone.get"] = noParams(p.timezoneGet)

@@ -170,6 +170,7 @@ func run() error {
 	factory := flag.String("factory-device", "/dev/mmcblk0", "factory eMMC block device")
 	fallback := flag.String("hostname-file", "/etc/hostname", "hostname fallback file")
 	var platform platform
+	worker := flag.Bool("package-worker", false, "apply an accepted K2 package transaction")
 	flag.StringVar(&platform.usbMount, "usb-mount", "/mnt/exUDISK", "managed USB mount point")
 	flag.StringVar(&platform.mount, "mount", udisk.Mount, "UDISK mount")
 	flag.StringVar(&platform.device, "udisk-device", udisk.Device, "expected UDISK device")
@@ -187,6 +188,9 @@ func run() error {
 	approved := flag.String("services", "", "comma-separated services on the system API")
 	moonrakerApproved := flag.String("moonraker-services", "", "comma-separated services on the Moonraker API")
 	flag.Parse()
+	if *worker {
+		return platform.packageWorker()
+	}
 	generalServices := strings.Split(*approved, ",")
 	moonrakerServices := strings.Split(*moonrakerApproved, ",")
 	platform.approvedServices = append(generalServices, moonrakerServices...)
@@ -204,6 +208,8 @@ func run() error {
 	cache := &identityCache{read: func() (identity, error) { return readFactory(*factory) }}
 	methods := identityMethods(cache, *fallback)
 	platform.register(methods)
+	go platform.confirmFirmware(ctx)
+	go platform.packageSchedule(ctx)
 	serviceMethods := moonrakerServiceMethods(methods, moonrakerServices)
 	methods["service.get"] = serviceScope(methods["service.get"], generalServices)
 	methods["service.set"] = serviceScope(methods["service.set"], generalServices)

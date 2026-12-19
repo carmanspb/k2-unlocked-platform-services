@@ -150,6 +150,105 @@ before a successful response. This flow requires the image's `dosfstools`,
 Host tests do not qualify physical USB hotplug, storage transfers, or formatting.
 Use a disposable drive for the on-printer acceptance checks.
 
+## Package updates
+
+K2 System owns package discovery and installation. Only the general system
+socket exposes these methods. The client never supplies repository URLs,
+package names, service names or shell commands.
+
+| Method | Parameters | Response |
+| --- | --- | --- |
+| `packages.status` | None | Current plan, automatic setting, active job and last result |
+| `packages.check` | None | Refresh the signed feed and return APK's complete upgrade plan |
+| `packages.start` | `package_id` from the reviewed plan | Accepted job with `package_updating` set |
+| `packages.automatic` | Boolean `enabled` | Save the preference and return the current state |
+
+After a start request, read `packages.status` even if the connection closed
+before the reply. Never replay a start on a timeout. The job ID identifies
+the same transaction across service restarts. Wait for `package_updating`
+to clear and read `package_result`. An empty plan means there is nothing
+to install. A check replaces the previous plan and result.
+
+The daemon checks 30 seconds after startup, then every 24 hours following
+a successful check. It retries an unavailable feed or a busy printer every
+five minutes. Automatic installation defaults to off. It uses the same
+worker as a manual update and never installs a full firmware image.
+
+Manual and automatic updates select every `k2-*` package in the signed feed
+for the installed platform, including newly published packages. APK resolves
+the group in one transaction. A package outside that namespace can change
+only if it is a named dependency of a K2 package, directly or transitively,
+and its version matches the signed feed. Other Alpine repositories are
+disabled. An empty K2 selection skips installation.
+
+The installed repository file selects the K2 feed. APK verifies the index
+and packages with the K2 signing key. The worker stages the reviewed files
+on verified UDISK and solves the transaction again offline. It checks space
+for the uncompressed packages and leaves 16 MiB of headroom. Before committing
+it pauses Moonraker and checks Klipper directly for a print or motion.
+APK triggers restart affected services. The worker starts Moonraker again
+and checks installed versions, running services, K2 System and Klipper.
+
+The worker runs in its own session with an inherited lock. It continues if
+OpenRC replaces K2 System or the touchscreen. State lives under
+`/run/k2-unlocked/packages` for this boot. An abandoned job is reported as
+interrupted. The automatic setting lives in `/etc/k2-unlocked/automatic-packages`.
+A power loss can interrupt APK writes. This version does not restore a prior
+filesystem or configuration snapshot. Verify recovery and real OpenRC restart
+behavior on a test printer before deployment.
+
+## Firmware discovery and download
+
+The same K2 System APK can deliver firmware discovery to printers on an
+older compatible feed. The RAM installer belongs to the target release.
+Only an explicit `firmware.install` starts the handoff. The automatic
+package setting never starts a firmware installation.
+
+| Method | Parameters | Result |
+| --- | --- | --- |
+| `firmware.check` | None | `release` with ID, version, Platform and kernel, or null |
+| `firmware.stage` | `release_id` from the check | Acknowledges the download after verifying the offer, idle printer and UDISK |
+| `firmware.install` | Reviewed `release_id` and `confirmed: true` | Download or reuse matching verified files, then boot the RAM installer |
+| `firmware.status` | None | Release ID and stage (empty, downloading, staged, preparing, restarting, confirming, complete or failed) |
+
+The publisher must serve `/firmware/latest.json` on k2unlocked.org or
+`/firmware/<channel>/latest.json` on the same site for alpha and beta.
+Sign the exact JSON bytes with RSA PKCS#1 v1.5 and SHA-256 using the key
+corresponding to the installed K2 APK public key. Serve the binary signature
+at the same URL with `.sig` appended. The client follows the installed feed's
+channel.
+
+Use unprefixed `version`, `platform` and full `kernel` strings. Include
+`firmware_sha256` for the existing `k2-unlocked-v<version>.zip` and
+`installer_sha256` for `installer.cpio.gz` on the same GitHub release
+tagged `v<version>`. Use lowercase hex. For printers without
+`/etc/k2-unlocked/firmware-version`, the optional `assemblies` object
+maps existing assembly-inputs.sha256 values to installed release versions.
+Unknown builds cannot stage an update.
+
+Only a newer version that changes Platform or kernel produces an offer.
+The offer ID binds the entire signed document. Staging holds the APK lock,
+checks both downloads and publishes the files together under
+`/mnt/UDISK/.k2-firmware-update`. The download limits are 384 MiB for the ZIP
+and 64 MiB for the installer, with 32 MiB of additional free space required.
+A different release cannot replace an existing staged folder. A confirmed
+installation rechecks the matching installer in RAM, verifies the ZIP and
+loads the new kernel. The printer must be idle with all heater targets and
+power at zero. The worker stops Moonraker and checks Klipper again before
+stopping printer services. Failed handoffs attempt to restart those services.
+
+After a trial boot, K2 System checks the slot, assembly identity, running
+kernel, boot cleanup, Klipper, Moonraker and touchscreen. It restores the
+previous default and automatic package preference, retains the old writable
+layer in `/mnt/UDISK/.k2-previous-<release-id>.ext4` and removes the staged
+files. If K2 System restarts during confirmation, it checks the current
+boot selection and backup before resuming. It renames the stage to
+`.k2-firmware-update.retired` before deleting files so a restart can
+finish cleanup without the release metadata.
+
+Failed checks leave the staging folder for recovery. A power loss
+during download can leave a partial folder. After a failed write, use the
+Creality fallback. A writable layer alone cannot restore the old system.
 ### Timelapse
 
 The general socket accepts `timelapse.get` without parameters and
