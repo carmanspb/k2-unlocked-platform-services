@@ -168,7 +168,8 @@ func (v verifiedFirmware) stage(ctx context.Context, root *os.Root) error {
 	if err = downloadFirmware(ctx, dir, base+"k2-unlocked-v"+v.release.Version+".zip", "firmware.zip", v.release.Firmware, 384<<20); err != nil {
 		return err
 	}
-	if err = downloadFirmware(ctx, dir, base+"installer.cpio.gz", "installer.cpio.gz", v.release.Installer, 64<<20); err != nil {
+	// The Platform handoff still expects installer.cpio.gz inside the staging directory.
+	if err = downloadFirmware(ctx, dir, base+"updater.cpio.gz", "installer.cpio.gz", v.release.Installer, 64<<20); err != nil {
 		return err
 	}
 	if err = bootfile.Publish(dir, "latest.json.sig", v.sig, 0600, false); err != nil {
