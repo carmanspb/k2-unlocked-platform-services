@@ -77,9 +77,18 @@ service succeeds.
 
 The service does not create destination directories. Before provisioning
 native service settings in `config/k2-unlocked-services/`, it verifies a backup
-and moves known files from the former `touchscreen/`, `camera/`, and
+and moves known files from the former `touchscreen/` and
 `creality-bridge/` directories. A conflicting destination stops migration;
 unknown files remain in their old directories for review.
+
+The camera package provides `camera/K2Plus.cfg` and `camera/K2Pro.cfg`.
+The installer selects the factory model and writes
+`k2-unlocked-services/camera.cfg`. It leaves old camera JSON files untouched.
+The package manifest `manifests/camera.json` still uses JSON for the mapping.
+
+The recorder package provides `timelapse/timelapse.cfg`. The installer creates
+`k2-unlocked-services/timelapse.cfg` only when missing and preserves existing
+edits across updates. See [Native timelapse](k2-timelapse.md) for tuning.
 
 Use `udisk_device` in `/etc/conf.d/k2-application-settings` to select a
 different block device. For direct invocation, `-defaults`, `-socket`,
