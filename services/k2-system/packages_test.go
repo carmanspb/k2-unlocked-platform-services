@@ -196,3 +196,26 @@ func TestK2UpgradeScope(t *testing.T) {
 		t.Fatal(targets, err)
 	}
 }
+
+func TestMissingUpdateFiles(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	for _, file := range []string{"Packages.adb", "latest.json", "latest.json.sig"} {
+		address := server.URL + "/" + file
+		kind := "Firmware"
+		var err error
+		if file == indexName {
+			kind = "Package"
+			err = download(t.Context(), address, filepath.Join(t.TempDir(), file), 1024)
+		} else {
+			_, err = fetchMetadata(t.Context(), address, 1024)
+		}
+		reported := updateCheckError(kind, err)
+		if reported.code != "check_failed" || !strings.Contains(reported.message, file) || !strings.Contains(reported.message, "HTTP 404") || strings.Contains(reported.message, server.URL) {
+			t.Fatal(reported)
+		}
+	}
+	if strings.Contains(updateCheckError("Package", errors.New("bad signature")).message, "connection") {
+		t.Fatal("verification error misreported as network outage")
+	}
+}
