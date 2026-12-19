@@ -220,8 +220,9 @@ channel.
 
 Use unprefixed `version`, `platform` and full `kernel` strings. Include
 `firmware_sha256` for the existing `k2-unlocked-v<version>.zip` and
-`installer_sha256` for `installer.cpio.gz` on the same GitHub release
-tagged `v<version>`. Use lowercase hex. For printers without
+`installer_sha256` for `updater.cpio.gz` on the same GitHub release
+tagged `v<version>`. The verified updater is staged as `installer.cpio.gz`
+for the Platform handoff. Use lowercase hex. For printers without
 `/etc/k2-unlocked/firmware-version`, the optional `assemblies` object
 maps existing assembly-inputs.sha256 values to installed release versions.
 Unknown builds cannot stage an update.
