@@ -164,11 +164,10 @@ only the contents of `printer_data/config/` and verify the archive
 before replacing the directory. Include calibration values stored in those
 settings files and exclude any one-time registration keys.
 
-`printer_data/backups/` can already contain archives from previous
-repairs. Keep those archives as separate files and add the new archive
-alongside them. If the parent config directory must be rebuilt, preserve the
-previous archives separately and restore them to `backups/` after the rebuild.
-Create `backups/` when there is an archive to store.
+Store archives in `printer_data/config/backups/` so users can download them
+from Moonraker. Exclude this directory from new archives and preserve it
+when rebuilding the config directory. K2 Application Settings migrates
+older archives from the sibling `printer_data/backups/` directory.
 
 ### Web selection
 

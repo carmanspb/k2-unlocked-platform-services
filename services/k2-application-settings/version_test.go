@@ -343,3 +343,33 @@ func TestWritableBackupDirectoryRejectsConfigUpgrade(t *testing.T) {
 		t.Fatal("published backup in unsafe directory")
 	}
 }
+
+func TestConfigArchiveOmitsBackupsAndSecrets(t *testing.T) {
+	f := newVersionFixture(t)
+	for _, dir := range []string{"backups", "legacy"} {
+		if err := f.target.MkdirAll(dir, 0750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"backups/previous.tar.gz", "legacy/key.TK", "moonraker.secrets", ".moonraker.secrets"} {
+		writeConfig(t, f.target, name, "private")
+	}
+	writeConfig(t, f.target, "printer.cfg", "saved")
+	if err := backupPrinterConfigs(f.target, f.backups, "previous", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	matches, err := filepath.Glob(filepath.Join(f.backups.Name(), "config-vprevious-*.tar.gz"))
+	if err != nil || len(matches) != 1 {
+		t.Fatal(matches, err)
+	}
+	files := readArchive(t, matches[0])
+	if len(files) != 1 || string(files["config/printer.cfg"]) != "saved" {
+		t.Fatal("unexpected archive", files)
+	}
+	if err := f.target.Link("legacy/key.TK", "public.cfg"); err != nil {
+		t.Fatal(err)
+	}
+	if err := backupPrinterConfigs(f.target, f.backups, "next", time.Now()); err == nil {
+		t.Fatal("archived a hard link")
+	}
+}

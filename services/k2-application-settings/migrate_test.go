@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -74,13 +75,13 @@ func TestMigrateLegacyConfigPreservesLocalSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer config.Close()
-	if err := config.Mkdir("backups", 0750); err != nil {
+	if err := storage.MkdirAll(".k2-unlocked/printer_data/backups", 0750); err != nil {
 		t.Fatal(err)
 	}
 	if err := config.MkdirAll("printer/klipper/macros", 0770); err != nil {
 		t.Fatal(err)
 	}
-	writeConfig(t, config, "backups/old.tar.gz", "older backup")
+	writeConfig(t, storage, ".k2-unlocked/printer_data/backups/old.tar.gz", "older backup")
 	for name, value := range map[string]string{
 		"printer/klipper/printer.cfg":                  "#*# saved calibration",
 		"printer/klipper/custom.cfg":                   "local macro",
@@ -109,7 +110,7 @@ func TestMigrateLegacyConfigPreservesLocalSettings(t *testing.T) {
 	if _, err := config.Lstat("printer"); !os.IsNotExist(err) {
 		t.Fatalf("legacy tree remains: %v", err)
 	}
-	if _, err := config.Lstat("backups"); !os.IsNotExist(err) {
+	if _, err := storage.Lstat(".k2-unlocked/printer_data/backups/old.tar.gz"); !os.IsNotExist(err) {
 		t.Fatalf("legacy backups remain: %v", err)
 	}
 	expectConfig(t, storage, backupDir+"/old.tar.gz", "older backup")
@@ -157,4 +158,108 @@ func TestMigrateLegacyConfigRejectsCollisionWithoutMovingFiles(t *testing.T) {
 	}
 	expectConfig(t, config, "printer/klipper/printer.cfg", "saved calibration")
 	expectConfig(t, config, "printer.cfg", "different local settings")
+}
+
+func TestUpgradePreparesBackupsBeforeLayoutRestart(t *testing.T) {
+	f := newVersionFixture(t)
+	if err := f.target.Chmod(".", os.ModeSetgid|0770); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.target.Remove("backups"); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	const old = ".k2-unlocked/printer_data/backups"
+	if err := f.storage.MkdirAll(old, 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.storage.WriteFile(old+"/old.tar.gz", []byte("earlier"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	writeConfig(t, f.storage, old+"/registration.tk", "private")
+	writeConfig(t, f.target, "moonraker.conf", "my settings")
+	writeConfig(t, f.target, "printer.cfg", "my printer")
+	if err := migrateLegacyConfig(f.target, f.storage); err != nil {
+		t.Fatal(err)
+	}
+	if err := updateScope(f.defaults, f.target, f.storage, f.state, "K2Plus", "moonraker", []setting{{Source: "common.cfg", Target: "moonraker.conf"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	expectConfig(t, f.target, "backups/old.tar.gz", "earlier")
+	expectConfig(t, f.storage, old+"/registration.tk", "private")
+	matches, err := filepath.Glob(filepath.Join(f.target.Name(), "backups/config-vmoonraker-*.tar.gz"))
+	if err != nil || len(matches) != 1 {
+		t.Fatal(matches, err)
+	}
+	checkBackupPermissions(t, f, filepath.Base(matches[0]))
+	files := readArchive(t, matches[0])
+	if len(files) != 1 || string(files["config/moonraker.conf"]) != "my settings" {
+		t.Fatal("unexpected scope", files)
+	}
+}
+
+func checkBackupPermissions(t *testing.T, f versionFixture, current string) {
+	t.Helper()
+	parent, err := f.target.Stat(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := readDirectory(f.target, "backups")
+	if err != nil || len(entries) != 2 {
+		t.Fatal(entries, err)
+	}
+	for _, name := range []string{"backups", "backups/old.tar.gz", "backups/" + current} {
+		info, err := f.target.Lstat(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stat := info.Sys().(*syscall.Stat_t)
+		want := os.FileMode(0640)
+		if name == "backups" {
+			want = 0750
+		}
+		if int(stat.Uid) != os.Geteuid() || stat.Gid != parent.Sys().(*syscall.Stat_t).Gid || info.Mode().Perm() != want {
+			t.Fatal("wrong backup ownership or mode", name, info)
+		}
+	}
+}
+
+func TestBackupMigrationRejectsUnsafePaths(t *testing.T) {
+	const old = ".k2-unlocked/printer_data/backups"
+	for _, kind := range []string{"destination symlink", "group writable", "source symlink", "collision"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newVersionFixture(t)
+			if err := f.storage.MkdirAll(old, 0750); err != nil {
+				t.Fatal(err)
+			}
+			writeConfig(t, f.storage, old+"/a.tar.gz", "old")
+			switch kind {
+			case "destination symlink":
+				if err := f.target.Remove("backups"); err != nil {
+					t.Fatal(err)
+				}
+				if err := f.target.Symlink(".", "backups"); err != nil {
+					t.Fatal(err)
+				}
+			case "group writable":
+				if err := f.target.Chmod("backups", 0770); err != nil {
+					t.Fatal(err)
+				}
+			case "source symlink":
+				if err := f.storage.Symlink("a.tar.gz", old+"/b.tar.gz"); err != nil {
+					t.Fatal(err)
+				}
+			case "collision":
+				writeConfig(t, f.target, "backups/b.tar.gz", "current")
+				writeConfig(t, f.storage, old+"/b.tar.gz", "previous")
+			}
+			if err := migrateLegacyConfig(f.target, f.storage); err == nil {
+				t.Fatal("accepted unsafe backup migration")
+			}
+			expectConfig(t, f.storage, old+"/a.tar.gz", "old")
+			if kind == "collision" {
+				expectConfig(t, f.target, "backups/b.tar.gz", "current")
+				expectConfig(t, f.storage, old+"/b.tar.gz", "previous")
+			}
+		})
+	}
 }

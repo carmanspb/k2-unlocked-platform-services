@@ -35,8 +35,9 @@ func archiveTree(root *os.Root, prefix string, writer *tar.Writer, contents map[
 		if prefix == "config" && entry.Name() == "backups" {
 			continue
 		}
-		// Whole-tree backups can reach the exported key before registration.
-		if prefix == "config/k2-unlocked-services" && strings.HasSuffix(strings.ToLower(entry.Name()), ".tk") {
+		// Legacy trees can contain a registration key before the bridge imports it.
+		lower := strings.ToLower(entry.Name())
+		if strings.HasSuffix(lower, ".tk") || lower == "moonraker.secrets" || lower == ".moonraker.secrets" {
 			continue
 		}
 		if include != nil && !include(entry.Name()) {
@@ -98,7 +99,7 @@ func archiveFile(root *os.Root, child, name string, writer *tar.Writer, expected
 	}
 	defer file.Close()
 	info, err := file.Stat()
-	if err != nil || !sameSetting(expected, info) {
+	if err != nil || !sameSetting(expected, info) || info.Sys().(*syscall.Stat_t).Nlink != 1 {
 		return digest, fmt.Errorf("printer config %q changed during backup", name)
 	}
 	header, err := tar.FileInfoHeader(info, "")
