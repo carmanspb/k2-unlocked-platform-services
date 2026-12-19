@@ -194,23 +194,22 @@ func (r trialReceipt) promotion(current string) (needed, valid bool) {
 
 const retiredFolder = firmwareFolder + ".retired"
 
-// Leave the signed stage intact until its backup is safe. Renaming the
-// directory commits confirmation before any receipts are removed.
+// Older RAM installers left a writable image in the stage. Preserve it
+// when present, but new installs and retries need only the signed stage.
 func retireFirmware(root, dir *os.Root, id string) error {
 	const source = "previous-writable.ext4"
-	backup := ".k2-previous-" + id + ".ext4"
-	src, srcErr := dir.Lstat(source)
-	dst, dstErr := root.Lstat(backup)
-	switch {
-	case srcErr == nil && src.Mode().IsRegular() && errors.Is(dstErr, os.ErrNotExist):
+	if src, err := dir.Lstat(source); err == nil {
+		backup := ".k2-previous-" + id + ".ext4"
+		if _, err := root.Lstat(backup); !src.Mode().IsRegular() || !errors.Is(err, os.ErrNotExist) {
+			return invalidFirmware
+		}
 		if err := root.Rename(firmwareFolder+"/"+source, backup); err != nil {
 			return err
 		}
-	case errors.Is(srcErr, os.ErrNotExist) && dstErr == nil && dst.Mode().IsRegular():
-		// The previous invocation already moved the backup.
-	default:
-		return invalidFirmware
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
+	// Commit confirmation before removing any receipts.
 	if err := root.Rename(firmwareFolder, retiredFolder); err != nil {
 		return err
 	}

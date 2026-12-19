@@ -93,12 +93,60 @@ func verifyInstallerFixture(t *testing.T, data []byte, want string) {
 	}
 }
 
-func TestRetireFirmwareKeepsBackup(t *testing.T) {
+func TestRetireFirmwareWithoutBackup(t *testing.T) {
+	root, dir := firmwareStageForRetirement(t)
+	if err := retireFirmware(root, dir, "test"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{firmwareFolder, retiredFolder, ".k2-previous-test.ext4"} {
+		if _, err := root.Lstat(name); !os.IsNotExist(err) {
+			t.Fatal("unexpected file after retirement", name, err)
+		}
+	}
+}
+
+func TestRetireFirmwareKeepsLegacyBackup(t *testing.T) {
+	root, dir := firmwareStageForRetirement(t)
+	if err := dir.WriteFile("previous-writable.ext4", []byte("legacy"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := retireFirmware(root, dir, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := root.ReadFile(".k2-previous-test.ext4"); err != nil || string(b) != "legacy" {
+		t.Fatal("lost legacy backup", err)
+	}
+}
+
+func TestRetireFirmwarePreservesConflictingBackups(t *testing.T) {
+	root, dir := firmwareStageForRetirement(t)
+	if err := dir.WriteFile("previous-writable.ext4", []byte("legacy"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.WriteFile(".k2-previous-test.ext4", []byte("saved"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := retireFirmware(root, dir, "test"); err == nil {
+		t.Fatal("accepted conflicting backups")
+	}
+	for path, want := range map[string]string{
+		".k2-previous-test.ext4":                   "saved",
+		firmwareFolder + "/previous-writable.ext4": "legacy",
+		firmwareFolder + "/pending.json":           "pending.json",
+	} {
+		if b, err := root.ReadFile(path); err != nil || string(b) != want {
+			t.Fatal("changed", path, err)
+		}
+	}
+}
+
+func firmwareStageForRetirement(t *testing.T) (*os.Root, *os.Root) {
+	t.Helper()
 	root, e := os.OpenRoot(t.TempDir())
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer root.Close()
+	t.Cleanup(func() { root.Close() })
 	if e = root.Mkdir(firmwareFolder, 0700); e != nil {
 		t.Fatal(e)
 	}
@@ -106,21 +154,13 @@ func TestRetireFirmwareKeepsBackup(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer dir.Close()
-	for _, file := range []string{"previous-writable.ext4", "rootfs.ext4", "boot.img", "firmware.zip", "installer.cpio.gz", "latest.json.sig", "latest.json", "verified.json", "pending.json"} {
+	t.Cleanup(func() { dir.Close() })
+	for _, file := range []string{"automatic-packages", "rootfs.ext4", "boot.img", "firmware.zip", "installer.cpio.gz", "latest.json.sig", "latest.json", "verified.json", "pending.json"} {
 		if e = dir.WriteFile(file, []byte(file), 0600); e != nil {
 			t.Fatal(e)
 		}
 	}
-	if e = retireFirmware(root, dir, "test"); e != nil {
-		t.Fatal(e)
-	}
-	if _, e = root.Lstat(firmwareFolder); !os.IsNotExist(e) {
-		t.Fatal(e)
-	}
-	if b, e := root.ReadFile(".k2-previous-test.ext4"); e != nil || string(b) != "previous-writable.ext4" {
-		t.Fatal("backup", e)
-	}
+	return root, dir
 }
 
 func TestFirmwareRequiresColdHeaters(t *testing.T) {
@@ -151,19 +191,7 @@ func TestPromotionRetry(t *testing.T) {
 }
 
 func TestRetirementRetry(t *testing.T) {
-	root, err := os.OpenRoot(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
-	if err := root.Mkdir(firmwareFolder, 0700); err != nil {
-		t.Fatal(err)
-	}
-	dir, err := root.OpenRoot(firmwareFolder)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer dir.Close()
+	root, dir := firmwareStageForRetirement(t)
 	if err := root.WriteFile(".k2-previous-test.ext4", []byte("saved"), 0600); err != nil {
 		t.Fatal(err)
 	}
