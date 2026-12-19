@@ -50,6 +50,21 @@ credentials, publishes the key at
 `/run/k2-unlocked/ssh/dropbear_ed25519_host_key`, and bind mounts a private
 runtime shadow file over `/etc/shadow`.
 
+## RAM updater
+
+Run `/usr/sbin/k2-network -maintenance` alone after mounting UDISK. The
+helper verifies the mount and reads the saved Ed25519 host key, root
+password hash, installed Wi-Fi radio bundle and saved supplicant profile.
+It leaves UDISK unchanged and needs neither OpenRC nor the K2 System API.
+Missing credentials, radio files or Wi-Fi settings cause a nonzero exit.
+Only normal boot can create missing credentials.
+
+The helper prepares the radio, writes the loopback and Wi-Fi interfaces
+and `wpa_supplicant.conf` under `/run/k2-unlocked`, stages the host key
+under `/run/k2-unlocked/ssh` and mounts the runtime shadow file read-only
+over `/etc/shadow`. The RAM updater starts Wi-Fi, DHCP and Dropbear only
+after the helper succeeds. A successful exit does not guarantee a connection.
+
 ## Profile and command line
 
 Set `persistent_profile=true` in `/etc/conf.d/k2-network` to read
@@ -62,6 +77,6 @@ The `k2-network` OpenRC job also supports combined preparation through
 result. Developer Boot uses this setting. The assembled trial image uses
 the separate job described above.
 
-Network preparation requires the system API socket. Start `k2-system` before
+Normal network preparation requires the system API socket. Start `k2-system` before
 manually starting `k2-network` if the API is stopped. SSH-only preparation
 uses verified UDISK directly. Run `k2-network -help` for path overrides.

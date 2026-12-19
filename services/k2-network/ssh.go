@@ -17,6 +17,7 @@ import (
 	"github.com/carmanspb/k2-unlocked-platform-services/internal/udisk"
 )
 
+const sshStorage = ".k2-unlocked/system/platform/private"
 const hostKey = "dropbear_ed25519_host_key"
 const hashFile = "root-password.sha512"
 
@@ -52,10 +53,10 @@ func seedPasswordHash(secrets *os.Root, bundled string) error {
 	return nil
 }
 
-func loadHash(secrets *os.Root, bundled string) (string, error) {
+func loadHash(secrets *os.Root, seed func() error) (string, error) {
 	saved, err := readOrSeedCredential(
 		func() ([]byte, error) { return bootfile.Read(secrets, hashFile, 256, true) },
-		func() error { return seedPasswordHash(secrets, bundled) },
+		seed,
 	)
 	if err != nil {
 		return "", fmt.Errorf("prepare persistent password hash: %w", err)
@@ -114,7 +115,7 @@ func seedHostKey(secrets *os.Root, runtimePath string) error {
 
 func readOrSeedCredential(read func() ([]byte, error), seed func() error) ([]byte, error) {
 	data, err := read()
-	if !errors.Is(err, os.ErrNotExist) {
+	if seed == nil || !errors.Is(err, os.ErrNotExist) {
 		return data, err
 	}
 	if err := seed(); err != nil {
@@ -123,7 +124,12 @@ func readOrSeedCredential(read func() ([]byte, error), seed func() error) ([]byt
 	return read()
 }
 
-func prepareSSH(secrets, runtime *os.Root, bundled, runtimePath string) error {
+// Only normal boot supplies callbacks to create missing credentials.
+type sshSeeds struct {
+	key, hash func() error
+}
+
+func prepareSSH(secrets, runtime *os.Root, runtimePath string, seeds sshSeeds) error {
 	info, err := secrets.Stat(".")
 	if err != nil {
 		return err
@@ -148,7 +154,7 @@ func prepareSSH(secrets, runtime *os.Root, bundled, runtimePath string) error {
 	}
 	key, err := readOrSeedCredential(
 		func() ([]byte, error) { return bootfile.Read(secrets, hostKey, 8192, true) },
-		func() error { return seedHostKey(secrets, runtimePath) },
+		seeds.key,
 	)
 	if err != nil {
 		return fmt.Errorf("prepare persistent SSH host key: %w", err)
@@ -162,10 +168,14 @@ func prepareSSH(secrets, runtime *os.Root, bundled, runtimePath string) error {
 	if err := dropbearKey("-y", "-f", filepath.Join(runtimePath, hostKey)); err != nil {
 		return fmt.Errorf("check runtime host key: %w", err)
 	}
-	hash, err := loadHash(secrets, bundled)
+	hash, err := loadHash(secrets, seeds.hash)
 	if err != nil {
 		return err
 	}
+	return installShadow(ssh, runtimePath, hash)
+}
+
+func installShadow(ssh *os.Root, runtimePath, hash string) error {
 	etc, err := os.OpenRoot("/etc")
 	if err != nil {
 		return err
@@ -207,13 +217,16 @@ func prepareSSH(secrets, runtime *os.Root, bundled, runtimePath string) error {
 }
 
 func prepareStoredSSH(storage, runtime *os.Root, bundled, runtimePath string, report bool) error {
-	const directory = ".k2-unlocked/system/platform/private"
-	secrets, err := bootfile.OpenDir(storage, directory)
+	secrets, err := bootfile.OpenDir(storage, sshStorage)
 	if err != nil {
-		return fmt.Errorf("open SSH storage directory %s: %w", directory, err)
+		return fmt.Errorf("open SSH storage directory %s: %w", sshStorage, err)
 	}
 	defer secrets.Close()
-	result := prepareSSH(secrets, runtime, bundled, filepath.Join(runtimePath, "ssh"))
+	sshPath := filepath.Join(runtimePath, "ssh")
+	result := prepareSSH(secrets, runtime, sshPath, sshSeeds{
+		key:  func() error { return seedHostKey(secrets, sshPath) },
+		hash: func() error { return seedPasswordHash(secrets, bundled) },
+	})
 	if report {
 		info, err := secrets.Stat(".")
 		if err == nil && info.Mode().Perm() == 0700 && info.Sys().(*syscall.Stat_t).Uid == 0 {

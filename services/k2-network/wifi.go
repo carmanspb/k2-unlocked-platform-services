@@ -22,9 +22,18 @@ const wifiInterfaces = "\nauto wlan0\niface wlan0 inet dhcp\n    wifi-config-pat
 var radioCountry = regexp.MustCompile(`^(00|[A-Z]{2})$`)
 var radioMAC = regexp.MustCompile(`^([0-9a-f]{2}:){5}[0-9a-f]{2}$`)
 
-func runtimeWiFiProfile(storage *os.Root, country string) ([]byte, error) {
-	saved, err := bootfile.Read(storage, savedWiFiProfile, 64<<10, true)
-	if errors.Is(err, os.ErrNotExist) {
+func readSavedWiFi(storage *os.Root) ([]byte, error) {
+	dir, err := bootfile.OpenDir(storage, filepath.Dir(savedWiFiProfile))
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return bootfile.Read(dir, filepath.Base(savedWiFiProfile), 64<<10, true)
+}
+
+func runtimeWiFiProfile(storage *os.Root, country string, required bool) ([]byte, error) {
+	saved, err := readSavedWiFi(storage)
+	if !required && errors.Is(err, os.ErrNotExist) {
 		return []byte("ctrl_interface=/run/wpa_supplicant\nupdate_config=1\ncountry=" + country + "\n"), nil
 	}
 	if err != nil {
@@ -88,9 +97,9 @@ func activateRadio(installed *os.Root, runtime, country, mac string) error {
 	return radio.Ensure(ctx, sys, temp, country, mac, expected, radio.RunCommand)
 }
 
-func prepareWiFi(storage, dst *os.Root, runtime string) error {
+func prepareWiFi(storage, dst *os.Root, runtime string, required bool) error {
 	installed, err := bootfile.OpenDir(storage, installedRadioPath)
-	if errors.Is(err, os.ErrNotExist) {
+	if !required && errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
@@ -116,7 +125,7 @@ func prepareWiFi(storage, dst *os.Root, runtime string) error {
 	if !radioCountry.MatchString(country) || !radioMAC.MatchString(mac) {
 		return errors.New("invalid installed Wi-Fi radio country or MAC address")
 	}
-	profile, err := runtimeWiFiProfile(storage, country)
+	profile, err := runtimeWiFiProfile(storage, country, required)
 	if err != nil {
 		return err
 	}

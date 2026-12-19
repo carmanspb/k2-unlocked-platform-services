@@ -13,7 +13,7 @@ func TestFirstBootWiFiProfileHasNoSavedNetworks(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	profile, err := runtimeWiFiProfile(root, "US")
+	profile, err := runtimeWiFiProfile(root, "US", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestWiFiProfileReusesSavedSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	profile, err := runtimeWiFiProfile(root, "US")
+	profile, err := runtimeWiFiProfile(root, "US", false)
 	if os.Geteuid() != 0 {
 		if err == nil {
 			t.Fatal("saved profile must be root-owned")

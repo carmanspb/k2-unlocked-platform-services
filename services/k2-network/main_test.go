@@ -15,7 +15,7 @@ func TestMissingPackagedSSHPasswordNamesFailingInput(t *testing.T) {
 	}
 	defer secrets.Close()
 	path := filepath.Join(t.TempDir(), "root-password.sha512")
-	_, err = loadHash(secrets, path)
+	_, err = loadHash(secrets, func() error { return seedPasswordHash(secrets, path) })
 	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "read packaged password hash "+path) {
 		t.Fatalf("incorrect diagnostic for missing packaged password: %v", err)
 	}
@@ -51,7 +51,7 @@ func TestFreshPasswordHashIsReadAfterSeeding(t *testing.T) {
 	if err := os.WriteFile(bundled, []byte(hash+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	saved, err := loadHash(secrets, bundled)
+	saved, err := loadHash(secrets, func() error { return seedPasswordHash(secrets, bundled) })
 	if err != nil || saved != hash {
 		t.Fatalf("fresh password hash could not be loaded: %v", err)
 	}
