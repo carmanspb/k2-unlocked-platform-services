@@ -58,6 +58,7 @@ func run() error {
 	profile := flag.String("profile", "/etc/k2-unlocked/network", "bundled network profile directory")
 	persistent := flag.Bool("persistent", false, "read the network profile from verified UDISK")
 	wifi := flag.Bool("wifi", false, "prepare Wi-Fi from the installed radio bundle")
+	maintenance := flag.Bool("maintenance", false, "prepare saved SSH and Wi-Fi settings for the RAM updater")
 	ssh := flag.Bool("ssh", false, "prepare persistent Dropbear credentials")
 	sshOnly := flag.Bool("ssh-only", false, "prepare Dropbear credentials without configuring networking")
 	sshReport := flag.Bool("ssh-report", false, "record the SSH preparation result on verified UDISK")
@@ -65,6 +66,12 @@ func run() error {
 	passwordHash := flag.String("password-hash", "/etc/k2-unlocked/root-password.sha512", "packaged initial root password hash")
 	flag.Parse()
 
+	if *maintenance {
+		if flag.NFlag() != 1 || flag.NArg() != 0 {
+			return errors.New("-maintenance must be used alone")
+		}
+		return runMaintenance()
+	}
 	if *sshOnly {
 		return runSSH(*mount, *device, *passwordHash, *runtime, *sshReport)
 	}

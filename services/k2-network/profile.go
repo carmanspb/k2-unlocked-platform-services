@@ -23,7 +23,7 @@ func prepareConfiguredProfile(storage, dst *os.Root, profile, runtime string, pe
 	defer src.Close()
 	var prepareRadio func(*os.Root) error
 	if wifi {
-		prepareRadio = func(staged *os.Root) error { return prepareWiFi(storage, staged, runtime) }
+		prepareRadio = func(staged *os.Root) error { return prepareWiFi(storage, staged, runtime, false) }
 	}
 	return prepareNetworkProfile(src, dst, runtime, persistent, prepareRadio)
 }
