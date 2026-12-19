@@ -32,6 +32,22 @@ func (j *firmwareJob) active() bool {
 	return false
 }
 
+// The printhead switch can clear before the CFS finishes retracting.
+// External spools use the same switch and need no CFS connection.
+func firmwareFilamentCheck(status printerStatus) error {
+	s := status.Status
+	if s.Box.Operation.State == "running" || s.BoxAPI.Active != "" {
+		return operationError{"printer_busy", "Wait for the filament operation to finish."}
+	}
+	if s.Filament.Detected == nil {
+		return operationError{"filament_unknown", "Wait for the filament sensor before updating the firmware."}
+	}
+	if *s.Filament.Detected {
+		return operationError{"filament_loaded", "Unload the filament before updating the firmware."}
+	}
+	return nil
+}
+
 func (p *platform) installFirmware(ctx context.Context, r installRequest) (any, error) {
 	if !r.Confirmed {
 		return nil, operationError{"invalid_params", "Confirm installation on the printer."}

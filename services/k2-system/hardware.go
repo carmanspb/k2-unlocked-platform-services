@@ -186,6 +186,15 @@ type printerStatus struct {
 			Settings map[string]map[string]json.RawMessage
 			Pending  bool `json:"save_config_pending"`
 		} `json:"configfile"`
+		Filament struct {
+			Detected *bool `json:"filament_detected"`
+		} `json:"filament_switch_sensor filament_sensor"`
+		Box struct {
+			Operation struct{ State string }
+		}
+		BoxAPI struct {
+			Active string `json:"active_request_id"`
+		} `json:"box_api"`
 		CFS struct {
 			Pending  bool                    `json:"change_pending"`
 			Activity struct{ Action string } `json:"filament_activity"`
@@ -194,8 +203,16 @@ type printerStatus struct {
 }
 
 func (p *platform) printer(ctx context.Context) (printerStatus, error) {
+	return p.queryPrinter(ctx, false)
+}
+
+func (p *platform) queryPrinter(ctx context.Context, firmwareInstall bool) (printerStatus, error) {
 	var result printerStatus
-	err := p.moon(ctx, http.MethodGet, "/printer/objects/query?webhooks&print_stats&idle_timeout&motor_control=motor_ready,is_homing&configfile=settings,save_config_pending&k2_cfs", &result)
+	path := "/printer/objects/query?webhooks&print_stats&idle_timeout&motor_control=motor_ready,is_homing&configfile=settings,save_config_pending&k2_cfs"
+	if firmwareInstall {
+		path += "&filament_switch_sensor%20filament_sensor=filament_detected&box=operation&box_api=active_request_id"
+	}
+	err := p.moon(ctx, http.MethodGet, path, &result)
 	return result, err
 }
 
