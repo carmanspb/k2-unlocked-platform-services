@@ -11,6 +11,32 @@ import (
 	"testing"
 )
 
+func TestAssembledConfigBackupsGroup(t *testing.T) {
+	file, err := os.ReadFile("layout-assembled.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan manifest
+	if err := json.Unmarshal(file, &plan); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, entry := range plan.Directories {
+		switch entry.Path {
+		case managedRoot + "/printer_data/backups":
+			t.Fatal("obsolete sibling backup directory")
+		case managedRoot + "/printer_data/config/backups":
+			if entry.User != "root" || entry.Group != "k2-config" || entry.Mode != "0750" {
+				t.Fatalf("unsafe assembled backup directory: %+v", entry)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("missing config backups directory")
+	}
+}
+
 func TestLayoutResolvesNamedOwners(t *testing.T) {
 	plan, err := parseLayout([]byte(`{"directories":[
 		{"path":".k2-unlocked","mode":"0711","user":"root","group":"root"}
@@ -54,6 +80,9 @@ func TestRepairPreservesData(t *testing.T) {
 		if err := repair(root, mount, os.Geteuid(), os.Getegid(), plan); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if info, err := root.Lstat(managedRoot + "/printer_data/config/backups"); err != nil || !info.IsDir() || info.Mode().Perm() != 0750 {
+		t.Fatalf("config backups = %v, %v", info, err)
 	}
 	content, err := root.ReadFile(cfg)
 	if err != nil || string(content) != "calibrated" {

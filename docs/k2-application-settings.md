@@ -15,7 +15,7 @@ replaced.
 | Bundled default files | `/etc/k2-unlocked/defaults/` | Resolve each `source` relative to this directory. Replace `{model}` in the source with `K2Plus` or `K2Pro` from the system API. Sources without the placeholder apply to either model. |
 | Bundled version | `/etc/k2-unlocked/defaults/config-version` | Optional Config APK source version, without the APK packaging revision. When absent, the service only seeds missing files. |
 | Applied version | `/var/lib/k2-unlocked/application-settings/config-version` | Last successfully applied config version, stored privately on the writable rootfs. |
-| Backup directory | `/mnt/UDISK/.k2-unlocked/printer_data/backups/` | Persistent archives of live settings and the former `config/printer/` tree. |
+| Backup directory | `/mnt/UDISK/.k2-unlocked/printer_data/config/backups/` | Persistent archives of live settings and the former `config/printer/` tree. |
 | Factory model | `/run/k2-unlocked/system.sock` | Connect as a client and send the version 1 `factory.model` request. This socket is required on every run, even if no source uses `{model}`. The job listens on no socket. |
 | Destination directory | `/mnt/UDISK/.k2-unlocked/printer_data/config/` | Resolve each `target` relative to this fixed directory on verified UDISK. Include the destination parent directories in the data layout manifest. |
 
@@ -32,8 +32,10 @@ On a K2 Plus, the first row copies
 `/etc/k2-unlocked/defaults/klipper/K2Plus.cfg` to
 `/mnt/UDISK/.k2-unlocked/printer_data/config/printer.cfg`
 if that destination is missing. Before provisioning, the service archives and
-moves existing files from the former `config/printer/` tree. It also moves
-existing archives from `config/backups/` to `printer_data/backups/`.
+moves existing files from the former `config/printer/` tree. On startup or
+an APK settings hook, it moves published `.tar.gz` archives from the former
+`printer_data/backups/` directory into `printer_data/config/backups/`. It
+checks all names for conflicts first and leaves unrelated files in place.
 If an old file and its new destination both exist, migration stops before
 moving any config files. Resolve the conflict using the archived and live
 copies, then restart the settings service.
@@ -59,11 +61,25 @@ The model changes only the source.
    model's bundled profile.
 6. It records the applied version on rootfs after every mapped file is installed.
 
-Each backup has a UTC timestamp, the previous version (or `unrecorded`), and a
-unique suffix. Its `.tar.gz` archive contains paths relative to the config
-directory, such as `config/printer.cfg`. The backup is group-readable
-by the configured config group and remains available over SSH. The service does not follow symbolic links when backing up or
-replacing files; a conflicting or unsupported entry aborts the update.
+## Configuration backups
+
+Open the `backups/` folder under Moonraker's `config` root to download archives.
+Each archive name includes the scope or previous version, a UTC timestamp and a
+unique suffix. Package hooks invoke the settings service with `-scope`
+when applying new defaults. The service backs up the relevant settings before
+replacing an existing file.
+
+| Scope | Archive contents |
+| --- | --- |
+| Printer | Top-level `.cfg` files |
+| Moonraker | `moonraker.conf` |
+| Other service | The affected file under `k2-unlocked-services/` |
+
+The older version-based installer archives the whole configuration tree.
+Archives exclude `config/backups/`, registration keys (`.tk`) and
+`moonraker.secrets` or `.moonraker.secrets`. Symbolic links and hard-linked
+files stop the backup. Only root writes to `backups/`. Verified archives
+are readable by the `k2-config` group.
 
 An update stops before any replacement if input validation or backup fails.
 If a file changes during replacement or a later write fails, the completed
@@ -75,10 +91,10 @@ calibration or macros. Run configuration upgrades only in an idle printer
 maintenance window, and restart dependent applications after the settings
 service succeeds.
 
-The service does not create destination directories. Before provisioning
-native service settings in `config/k2-unlocked-services/`, it verifies a backup
-and moves known files from the former `touchscreen/` and
-`creality-bridge/` directories. A conflicting destination stops migration;
+The service can create the backup directory before the first reboot after
+an APK upgrade. Other destination directories must already exist. When
+migrating the older Creality Bridge settings to `config/k2-unlocked-services/`,
+the service verifies a backup before moving the previous JSON file. A conflicting destination stops migration;
 unknown files remain in their old directories for review.
 
 The camera package provides `camera/K2Plus.cfg` and `camera/K2Pro.cfg`.

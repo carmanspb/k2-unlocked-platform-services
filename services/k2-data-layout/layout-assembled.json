@@ -84,7 +84,7 @@
       "group": "moonraker"
     },
     {
-      "path": ".k2-unlocked/printer_data/backups",
+      "path": ".k2-unlocked/printer_data/config/backups",
       "mode": "0750",
       "user": "root",
       "group": "k2-config"
