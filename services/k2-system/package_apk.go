@@ -166,7 +166,7 @@ func (p *platform) solveK2(ctx context.Context, dir string) ([]packageChange, []
 
 func (p *platform) commitK2(ctx context.Context, dir string, reviewed []packageChange) error {
 	plan, args, err := p.solveK2(ctx, dir)
-	if err != nil || len(args) == 0 || len(plan) == 0 || !slices.Equal(plan, reviewed) {
+	if err != nil || len(args) == 0 || len(plan) == 0 || !slices.Equal(plan, installItems(reviewed)) {
 		return errors.New("K2 package plan changed")
 	}
 	// Run exactly the simulated targets. A client timeout must not interrupt APK.
@@ -174,11 +174,7 @@ func (p *platform) commitK2(ctx context.Context, dir string, reviewed []packageC
 	return err
 }
 
-func (p *platform) packagePlan(ctx context.Context) ([]packageChange, []byte, error) {
-	url, err := p.feed()
-	if err != nil {
-		return nil, nil, err
-	}
+func (p *platform) packagePlan(ctx context.Context, url string) ([]packageChange, []byte, error) {
 	key, err := os.ReadFile(filepath.Join(p.etc, "apk/keys/k2-unlocked.rsa.pub"))
 	if err != nil {
 		return nil, nil, err
@@ -263,7 +259,8 @@ func (p *platform) stagePackages(ctx context.Context, s packageState, dir string
 	if err != nil {
 		return err
 	}
-	data, _ := json.Marshal(s.Packages)
+	planItems := installItems(s.Packages)
+	data, _ := json.Marshal(planItems)
 	if fmt.Sprintf("%x", sha256.Sum256(append(index, data...))) != s.ID {
 		return errors.New("changed index")
 	}
@@ -284,7 +281,7 @@ func (p *platform) stagePackages(ctx context.Context, s packageState, dir string
 		}
 	}
 	plan, _, err := p.solveK2(ctx, dir)
-	if err != nil || !slices.Equal(plan, s.Packages) {
+	if err != nil || !slices.Equal(plan, planItems) {
 		return errors.New("changed transaction")
 	}
 	return nil

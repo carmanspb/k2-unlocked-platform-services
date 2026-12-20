@@ -20,7 +20,7 @@ func TestAPKPlan(t *testing.T) {
 	allowed := map[string]string{"k2-lib": "1-r0", "k2-system": "2-r0"}
 	valid := "(1/2) Installing k2-lib (1-r0)\n(2/2) Upgrading k2-system (1-r0 -> 2-r0)\nOK: 5322 KiB in 18 packages\n"
 	plan, err := parseChanges([]byte(valid), allowed)
-	if err != nil || len(plan) != 2 || plan[0].Installed != "" || plan[1] != (packageChange{"k2-system", "1-r0", "2-r0"}) {
+	if err != nil || len(plan) != 2 || plan[0].Installed != "" || plan[1] != (packageChange{Name: "k2-system", Installed: "1-r0", Version: "2-r0"}) {
 		t.Fatalf("%v %v", plan, err)
 	}
 	empty, err := parseChanges([]byte("OK: 5322 KiB in 18 packages\n"), allowed)

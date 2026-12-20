@@ -25,6 +25,7 @@ type packageChange struct {
 	Name      string `json:"name"`
 	Installed string `json:"installed"`
 	Version   string `json:"version"`
+	Notes     string `json:"notes,omitempty"`
 }
 type packageState struct {
 	ID        string          `json:"package_id,omitempty"`
@@ -181,7 +182,11 @@ func (p *platform) checkPackages(ctx context.Context) (any, error) {
 		return nil, err
 	}
 	defer f.Close()
-	changes, index, err := p.packagePlan(ctx)
+	url, err := p.feed()
+	if err != nil {
+		return nil, updateCheckError("Package", err)
+	}
+	changes, index, err := p.packagePlan(ctx, url)
 	if err != nil {
 		return nil, updateCheckError("Package", err)
 	}
@@ -189,6 +194,7 @@ func (p *platform) checkPackages(ctx context.Context) (any, error) {
 	if len(changes) > 0 {
 		data, _ := json.Marshal(changes)
 		s.ID = fmt.Sprintf("%x", sha256.Sum256(append(index, data...)))
+		s.addReleaseNotes(ctx, url, index, p.packageDir())
 	}
 	return s, p.savePackages(s)
 }

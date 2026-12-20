@@ -3,6 +3,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -45,6 +47,31 @@ func TestDisposableSignedContainer(t *testing.T) {
 	s := state.(packageState)
 	if len(s.Packages) != 13 {
 		t.Fatal(s)
+	}
+	index, err := os.ReadFile("/testfeed/Packages.adb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := fmt.Sprintf(`{"index_sha256":"%x","packages":[{"name":"k2-system","version":"2-r0","notes":"Updated service"}]}`, sha256.Sum256(index))
+	if err := os.WriteFile("/testfeed/release-notes.json", []byte(doc), 0600); err != nil {
+		t.Fatal(err)
+	}
+	refreshed, err := p.checkPackages(ctx)
+	if err != nil || refreshed.(packageState).ID != s.ID {
+		t.Fatal("notes changed the reviewed transaction", err)
+	}
+	s, err = p.readPackages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, item := range s.Packages {
+		if item.Name == "k2-system" && item.Notes == "Updated service" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("missing notes for k2-system")
 	}
 	dir := t.TempDir()
 	if err = p.stagePackages(ctx, s, dir); err != nil {
