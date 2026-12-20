@@ -60,7 +60,7 @@ func attachRecoveredPreview(ctx context.Context, video, cover string) error {
 	defer os.Remove(staged)
 	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-y",
 		"-i", video, "-i", cover, "-map", "0:v:0", "-map", "1:v:0",
-		"-c", "copy", "-disposition:v:1", "attached_pic", staged)
+		"-c", "copy", "-disposition:v:1", "attached_pic", "-movflags", "+faststart", staged)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("attach cover: %w: %s", err, strings.TrimSpace(string(output)))
 	}

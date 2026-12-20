@@ -52,22 +52,24 @@ Finishing a job moves the directory to the ready queue. OpenRC writes recorder
 startup, camera and rendering diagnostics to the printer system log under
 `k2-timelapse`. The assembled data layout grants the moonraker group read access
 to the top-level `.k2-unlocked` directory for the recorder’s rooted file lookups. A serial worker uses
-FFmpeg stream copy with timestamps at the configured frame rate. For 720p and
+FFmpeg to write H.264 MP4 files at the configured frame rate. For 720p and
 1080p captures, it prepends one second of the K2 Unlocked banner and
 `k2unlocked.org`, then cuts straight to the first captured frame. The two
 pre-encoded H.264 assets are embedded in the recorder binary and trimmed to the
-output frame count. The recorder stream-copies both the opener and the capture
-in one FFmpeg run. Other resolutions keep the captured video without an opener.
+output frame count. FFmpeg encodes the opener and capture together into a
+single `avc1` video stream with `yuv420p` for phone playback. Other resolutions
+keep the captured video through stream copy. Both paths put the MP4 index at
+the front for playback before the download completes.
 A new print leaves earlier
 finalization running. The worker checks FFmpeg completion and frame count,
 publishes the MP4 with a no-overwrite hard link on UDISK, then removes scratch.
 It embeds the last captured print frame as the MP4 cover and also saves a
 matching JPEG for clients that read a separate cover. For new recordings the
 recorder decodes only the final captured keyframe and attaches its JPEG in the
-same FFmpeg pass that stream-copies the video. Older recovered recordings use
-a seek near the end and a second stream copy. A preview failure is logged and
+same FFmpeg pass that writes the video. Older recovered recordings use a seek
+near the end and a second stream copy. A preview failure is logged and
 the MP4 is still published.
-Allow space for both copies plus 64 MiB. A failed remux gets three attempts per
+Allow space for both copies plus 64 MiB. A failed render gets three attempts per
 queue wake. A later idle or completion event retries pending jobs. Failed
 recordings older than seven days expire on a failed retry. Unmatched scratch
 directories older than a day are cleaned during startup.

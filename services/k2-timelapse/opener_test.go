@@ -49,18 +49,32 @@ func TestPackagedOpenerCutsToOriginalFrameAtOneSecond(t *testing.T) {
 			if len(timestamps) != tc.fps+1 || strings.TrimSuffix(timestamps[tc.fps], ",") != "1.000000" {
 				t.Fatalf("expected %d opener frames before the print at 1 second, got %q", tc.fps, pts)
 			}
-			hash := func(path string, selection int) string {
-				t.Helper()
-				out, err := exec.Command("ffmpeg", "-v", "error", "-xerror", "-i", path,
-					"-vf", "select=eq(n\\,"+strconv.Itoa(selection)+")", "-frames:v", "1", "-f", "md5", "-").Output()
-				if err != nil {
-					t.Fatal(err)
-				}
-				return string(out)
+			format, err := exec.Command("ffprobe", "-v", "error", "-select_streams", "v:0",
+				"-show_entries", "stream=codec_tag_string,pix_fmt", "-of", "csv=p=0", clip).Output()
+			if err != nil || strings.TrimSpace(string(format)) != "avc1,yuv420p" {
+				t.Fatalf("expected avc1/yuv420p, got %q: %v", format, err)
 			}
-			want := hash(filepath.Join(jobDir, "video.h264"), 0)
-			if first, after := hash(clip, 0), hash(clip, tc.fps); first == want || after != want {
-				t.Fatalf("expected the original print frame only after the opener, got %q then %q, want %q", first, after, want)
+			luma := func(path string, selection int) []byte {
+				t.Helper()
+				filter := "select=eq(n\\," + strconv.Itoa(selection) + "),scale=64:36,format=gray"
+				out, err := exec.Command("ffmpeg", "-v", "error", "-xerror", "-i", path,
+					"-vf", filter, "-frames:v", "1", "-f", "rawvideo", "-").Output()
+				if err != nil || len(out) != 64*36 {
+					t.Fatalf("extract frame %d: got %d bytes: %v", selection, len(out), err)
+				}
+				return out
+			}
+			want := luma(filepath.Join(jobDir, "video.h264"), 0)
+			difference := func(frame []byte) float64 {
+				sum := 0
+				for i, pixel := range frame {
+					delta := int(pixel) - int(want[i])
+					sum += max(delta, -delta)
+				}
+				return float64(sum) / float64(len(frame))
+			}
+			if before, after := difference(luma(clip, 0)), difference(luma(clip, tc.fps)); before < 15 || after > 3 {
+				t.Fatalf("expected the print frame after the opener: mean luma differences before=%f, after=%f", before, after)
 			}
 		})
 	}
