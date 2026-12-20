@@ -28,13 +28,14 @@ type packageChange struct {
 	Notes     string `json:"notes,omitempty"`
 }
 type packageState struct {
-	ID        string          `json:"package_id,omitempty"`
-	Packages  []packageChange `json:"packages,omitempty"`
-	Updating  bool            `json:"package_updating"`
-	Automatic bool            `json:"automatic"`
-	Job       string          `json:"package_job,omitempty"`
-	Result    string          `json:"package_result,omitempty"`
-	Checked   int64           `json:"checked,omitempty"`
+	Releases  []packageRelease `json:"releases,omitempty"`
+	ID        string           `json:"package_id,omitempty"`
+	Packages  []packageChange  `json:"packages,omitempty"`
+	Updating  bool             `json:"package_updating"`
+	Automatic bool             `json:"automatic"`
+	Job       string           `json:"package_job,omitempty"`
+	Result    string           `json:"package_result,omitempty"`
+	Checked   int64            `json:"checked,omitempty"`
 }
 type startPackages struct {
 	ID string `json:"package_id"`
@@ -116,6 +117,7 @@ func (p *platform) currentPackages() (packageState, error) {
 		s.Updating = false
 		s.Result = "Package update interrupted. Check the printer before trying again."
 		s.Packages = nil
+		s.Releases = nil
 		s.ID = ""
 		err = p.savePackages(s)
 	}
@@ -261,6 +263,7 @@ func (p *platform) packageWorker() error {
 	s.Result = p.applyPackages(s)
 	s.Updating = false
 	s.Packages = nil
+	s.Releases = nil
 	s.ID = ""
 	return p.savePackages(s)
 }

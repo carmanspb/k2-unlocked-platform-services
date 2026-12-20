@@ -177,12 +177,18 @@ with proposed changes looks for `release-notes.json` beside the verified
 }
 ```
 
+When multiple APKs share a source repository and tag, the document also
+supports a `releases` array. Each entry has `repository`, `tag`, one plain
+text `notes` field (up to 8 KiB), and a `packages` list of name/version
+pairs. The response includes only members in the proposed update. The
+top-level package list remains the complete install plan.
+
 The digest ties the text to this index revision. The notes themselves are
 unsigned. K2 System only returns exact package name and target version
 matches in the proposed transaction. Notes never affect the transaction ID,
 solver checks or installation. Status reuses the saved text. The optional
 download has a two-second timeout and a 256 KiB limit. Missing, invalid or
-stale notes are ignored. Each note can contain up to 1 KiB of UTF-8 text.
+stale notes are ignored. Each individual package note can contain up to 1 KiB of UTF-8 text.
 The service omits notes that would exceed the control socket response budget.
 
 After a start request, read `packages.status` even if the connection closed

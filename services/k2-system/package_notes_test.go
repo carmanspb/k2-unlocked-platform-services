@@ -91,3 +91,31 @@ func TestPackageNotesResponseLimit(t *testing.T) {
 		t.Fatalf("unexpected response size: %d, %v", len(wire), err)
 	}
 }
+
+func TestSharedReleaseMatchesOnlyProposedVersions(t *testing.T) {
+	s := packageState{Packages: []packageChange{
+		{Name: "k2-system", Version: "2-r0"}, {Name: "k2-network", Version: "3-r0"},
+		{Name: "k2-data-layout", Version: "4-r1"},
+	}}
+	before, _ := json.Marshal(s.Packages)
+	release := packageRelease{Repository: "carmanspb/k2-unlocked-platform-services", Tag: "v2.1.0", Notes: strings.Repeat("a", 3000),
+		Packages: []packageTarget{{"k2-system", "2-r0"}, {"k2-network", "3-r0"}, {"k2-data-layout", "4-r0"}, {"k2-print-watch", "1-r0"}}}
+	doc := func(entries ...packageRelease) string {
+		data, _ := json.Marshal(map[string]any{"index_sha256": fmt.Sprintf("%x", sha256.Sum256([]byte("index"))), "releases": entries})
+		return string(data)
+	}
+	addTestNotes(t, &s, doc(release))
+	after, _ := json.Marshal(s.Packages)
+	if string(before) != string(after) || len(s.Releases) != 1 || s.Releases[0].Notes != release.Notes || len(s.Releases[0].Packages) != 2 {
+		t.Fatal("incorrect group or changed transaction")
+	}
+	s.Releases = nil
+	addTestNotes(t, &s, doc(release, release))
+	if len(s.Releases) != 0 {
+		t.Fatal("ambiguous groups accepted")
+	}
+	s.matchReleases([]packageRelease{release}, nil, 100)
+	if len(s.Releases) != 0 {
+		t.Fatal("response budget exceeded")
+	}
+}
