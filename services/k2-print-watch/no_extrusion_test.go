@@ -170,13 +170,18 @@ func TestNoExtrusionUsesExistingSubscription(t *testing.T) {
 
 func TestNoExtrusionSettingsInPrintWatchCFG(t *testing.T) {
 	c, err := readConfig("config.cfg")
-	if err != nil || c.NoExtrusionEnabled || c.LegacyEncoderDirection != 0 ||
+	if err != nil || c.NoExtrusionEnabled || c.PrintObserveOnly || c.LegacyEncoderDirection != 0 ||
 		c.NoExtrusionWindows < 2 || c.NoExtrusionSlack <= 0 {
 		t.Fatalf("bundled config: %+v, %v", c, err)
 	}
 	raw, err := os.ReadFile("config.cfg")
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, optional := range []string{"failed_print_observe_only", "no_extrusion_encoder_direction"} {
+		if strings.Contains(string(raw), optional) {
+			t.Fatalf("optional setting %s is listed in the shipped config", optional)
+		}
 	}
 	body := strings.ReplaceAll(string(raw), "no_extrusion_enabled = false", "no_extrusion_enabled = true")
 	body += "\nno_extrusion_encoder_direction = -1\n"
