@@ -198,6 +198,8 @@ func (s *service) frame(ctx context.Context) ([]byte, error) {
 	return frame, err
 }
 
+var errCameraUnavailable = errors.New("camera returned 503")
+
 func (s *service) frameURL(ctx context.Context, cameraURL string, nv12 bool) ([]byte, error) {
 	requestCtx, cancel := context.WithTimeout(ctx, s.config.cameraTimeout())
 	defer cancel()
@@ -210,6 +212,9 @@ func (s *service) frameURL(ctx context.Context, cameraURL string, nv12 bool) ([]
 		return nil, fmt.Errorf("camera: %w", err)
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusServiceUnavailable {
+		return nil, errCameraUnavailable
+	}
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("camera returned %d", res.StatusCode)
 	}

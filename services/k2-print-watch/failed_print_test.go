@@ -231,13 +231,11 @@ func TestBedRiseTemporarilyReplacesPrintModel(t *testing.T) {
 	}
 }
 
-func TestFailedPrintRecoversAtNextLayerAfterCameraError(t *testing.T) {
-	first := make(chan struct{}, 1)
+func TestFailedPrintRetriesCamera503InSameSlot(t *testing.T) {
 	var requests atomic.Int32
 	camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if requests.Add(1) == 1 {
 			w.WriteHeader(http.StatusServiceUnavailable)
-			first <- struct{}{}
 			return
 		}
 		w.Header().Set("Content-Type", "application/octet-stream")
@@ -272,15 +270,9 @@ func TestFailedPrintRecoversAtNextLayerAfterCameraError(t *testing.T) {
 	defer func() { _ = s.printEnd(context.Background()) }()
 	s.layerStart()
 	select {
-	case <-first:
-	case <-time.After(time.Second):
-		t.Fatal("first camera request missing")
-	}
-	s.layerStart()
-	select {
 	case <-alert:
 	case <-time.After(2 * time.Second):
-		t.Fatal("monitor did not recover on the next layer")
+		t.Fatal("monitor did not recover before the next scheduled capture")
 	}
 	if requests.Load() != 3 {
 		t.Fatalf("camera requests = %d, want failed request and two confirmation frames", requests.Load())

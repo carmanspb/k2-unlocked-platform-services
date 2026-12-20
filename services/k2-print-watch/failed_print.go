@@ -494,8 +494,16 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 var errCameraFrame = errors.New("camera frame unavailable")
 
 func (s *service) printFrame(ctx context.Context, session *printSession, runner *modelRunner, cancelRunner context.CancelFunc, state *monitorState, number int) (frameTrace, error) {
-	frameData, nv12, requestedAt, receivedAt, err := s.nextFrame(ctx, session.capture != nil,
+	// A snapshot decoder can return 503 for an incomplete frame. Try one
+	// fresh frame within the original capture budget before skipping this slot.
+	captureCtx, cancelCapture := context.WithTimeout(ctx, s.config.cameraTimeout())
+	frameData, nv12, requestedAt, receivedAt, err := s.nextFrame(captureCtx, session.capture != nil,
 		s.config.PrintCameraURL, s.config.PrintCameraNV12URL)
+	if errors.Is(err, errCameraUnavailable) && captureCtx.Err() == nil {
+		frameData, nv12, requestedAt, receivedAt, err = s.nextFrame(captureCtx, session.capture != nil,
+			s.config.PrintCameraURL, s.config.PrintCameraNV12URL)
+	}
+	cancelCapture()
 	if err != nil {
 		return frameTrace{}, fmt.Errorf("%w: %v", errCameraFrame, err)
 	}
