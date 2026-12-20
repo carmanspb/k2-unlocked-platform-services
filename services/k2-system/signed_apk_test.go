@@ -52,7 +52,7 @@ func TestDisposableSignedContainer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc := fmt.Sprintf(`{"index_sha256":"%x","packages":[{"name":"k2-system","version":"2-r0","notes":"Updated service"}]}`, sha256.Sum256(index))
+	doc := fmt.Sprintf(`{"index_sha256":"%x","packages":[{"name":"k2-system","version":"2-r0","notes":"Updated service"}],"releases":[{"repository":"carmanspb/k2-unlocked-platform-services","tag":"v2.0.0","notes":"Shared changes","packages":[{"name":"k2-new-1","version":"1-r0"},{"name":"k2-new-2","version":"1-r0"}]}]}`, sha256.Sum256(index))
 	if err := os.WriteFile("/testfeed/release-notes.json", []byte(doc), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -69,6 +69,9 @@ func TestDisposableSignedContainer(t *testing.T) {
 		if item.Name == "k2-system" && item.Notes == "Updated service" {
 			found = true
 		}
+	}
+	if len(s.Releases) != 1 || len(s.Releases[0].Packages) != 2 {
+		t.Fatal("missing shared release")
 	}
 	if !found {
 		t.Fatal("missing notes for k2-system")
