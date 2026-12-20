@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"log"
 	"math"
 	"net/http"
@@ -12,6 +11,13 @@ import (
 )
 
 const motionObject = "print_watch_motion"
+const defaultEncoderDirection = -1
+
+type encoderDirectionProbe struct {
+	prev, start *motionSample
+	windows     int
+	candidate   int
+}
 
 type motionSample struct {
 	State      string   `json:"state"`
@@ -57,6 +63,8 @@ type noExtrusionDetector struct {
 	identity           *motionSample
 	windows            int
 	reported           bool
+	direction          int
+	probe              encoderDirectionProbe
 }
 
 func (d *noExtrusionDetector) resetEvidence() {
@@ -69,10 +77,6 @@ func (d *noExtrusionDetector) observe(s motionSample, now float64) *noExtrusionE
 		d.state = "disabled"
 		return nil
 	}
-	if c.NoExtrusionDirection == 0 {
-		d.state = "unavailable"
-		return nil
-	}
 	if s.State != "sample" {
 		switch s.State {
 		case "inactive", "unavailable", "waiting_for_deposition":
@@ -81,6 +85,7 @@ func (d *noExtrusionDetector) observe(s motionSample, now float64) *noExtrusionE
 			d.state = "unknown"
 		}
 		d.resetEvidence()
+		d.probe = encoderDirectionProbe{}
 		if s.State == "inactive" || s.State == "unavailable" {
 			d.reported = false
 		}
@@ -91,15 +96,24 @@ func (d *noExtrusionDetector) observe(s motionSample, now float64) *noExtrusionE
 		s.Time < s.Request || now < s.Time || age > c.NoExtrusionMaxAge {
 		d.state = "unknown"
 		d.resetEvidence()
+		d.probe = encoderDirectionProbe{}
 		return nil
 	}
 	d.state = "observing"
 	if identity := d.identity; identity != nil && (s.Session != identity.Session ||
 		s.Epoch != identity.Epoch || *s.Slot != *identity.Slot) {
 		d.reported = false
+		d.direction = 0
+		d.probe = encoderDirectionProbe{}
 		d.resetEvidence()
 	}
 	d.identity = &s
+	d.learnDirection(s)
+	if d.probe.candidate != 0 && float64(d.probe.candidate) != d.encoderDirection() {
+		// Give a plausible opposite direction time to confirm before alerting.
+		d.resetEvidence()
+		return nil
+	}
 	if prev := d.prev; prev != nil {
 		if s.Sequence == prev.Sequence {
 			return nil
@@ -119,20 +133,86 @@ func (d *noExtrusionDetector) observe(s motionSample, now float64) *noExtrusionE
 	return d.finishWindow(s, age)
 }
 
-func (d *noExtrusionDetector) comparable(prev, s motionSample) bool {
-	c := d.config
+func (d *noExtrusionDetector) encoderDirection() float64 {
+	if d.direction != 0 {
+		return float64(d.direction)
+	}
+	return defaultEncoderDirection
+}
+
+func (d *noExtrusionDetector) continuous(prev, s motionSample) bool {
 	dt := s.Time - prev.Time
-	if s.Sequence != prev.Sequence+1 || dt <= 0 || dt > c.NoExtrusionMaxAge ||
-		s.Generation != prev.Generation || s.Excluded != prev.Excluded ||
-		s.Forward < prev.Forward || s.Deposition < prev.Deposition || s.Source != prev.Source {
+	return s.Sequence == prev.Sequence+1 && dt > 0 && dt <= d.config.NoExtrusionMaxAge &&
+		s.Generation == prev.Generation && s.Excluded == prev.Excluded &&
+		s.Forward >= prev.Forward && s.Deposition >= prev.Deposition && s.Source == prev.Source
+}
+
+func (d *noExtrusionDetector) plausibleTravel(prev, s motionSample) bool {
+	c := d.config
+	return math.Abs(*s.Encoder-*prev.Encoder) <= c.NoExtrusionMaxRate*(s.Time-prev.Time)+c.NoExtrusionSlack
+}
+
+func (d *noExtrusionDetector) comparable(prev, s motionSample) bool {
+	if !d.continuous(prev, s) {
 		return false
 	}
-	delta := (*s.Encoder - *prev.Encoder) * float64(c.NoExtrusionDirection)
-	if delta < -c.NoExtrusionReverseMM || delta > c.NoExtrusionMaxRate*dt+c.NoExtrusionSlack {
+	delta := (*s.Encoder - *prev.Encoder) * d.encoderDirection()
+	if delta < -d.config.NoExtrusionReverseMM || !d.plausibleTravel(prev, s) {
 		d.reported = false
 		return false
 	}
 	return true
+}
+
+// Use comparable deposition windows to distinguish direction from a single
+// reset, retraction or delayed reading. Keep the result for this tracking path.
+func (d *noExtrusionDetector) learnDirection(s motionSample) {
+	if d.direction != 0 {
+		return
+	}
+	p := &d.probe
+	if p.prev != nil && s.Sequence == p.prev.Sequence {
+		return
+	}
+	if p.prev == nil || !d.continuous(*p.prev, s) || !d.plausibleTravel(*p.prev, s) {
+		*p = encoderDirectionProbe{prev: &s, start: &s}
+		return
+	}
+	p.prev = &s
+	if s.Time-p.start.Time < d.config.NoExtrusionWindow {
+		return
+	}
+	start := *p.start
+	p.start = &s
+	forward := s.Forward - start.Forward
+	delta := *s.Encoder - *start.Encoder
+	travel := math.Abs(delta)
+	if !d.sustained(start, s) || travel < d.config.NoExtrusionRatio*forward ||
+		travel > 2*forward+d.config.NoExtrusionSlack {
+		p.windows, p.candidate = 0, 0
+		return
+	}
+	direction := 1
+	if delta < 0 {
+		direction = -1
+	}
+	if p.candidate != direction {
+		p.candidate, p.windows = direction, 0
+	}
+	p.windows++
+	if p.windows == 2 {
+		changed := float64(direction) != d.encoderDirection()
+		d.direction = direction
+		d.probe = encoderDirectionProbe{}
+		if changed {
+			d.resetEvidence()
+		}
+	}
+}
+
+func (d *noExtrusionDetector) sustained(start, s motionSample) bool {
+	return s.Forward-start.Forward >= d.config.NoExtrusionMinForward &&
+		s.Deposition-start.Deposition >= (s.Time-start.Time)*d.config.NoExtrusionMinDuty
 }
 
 func (d *noExtrusionDetector) finishWindow(s motionSample, age float64) *noExtrusionEvent {
@@ -140,18 +220,16 @@ func (d *noExtrusionDetector) finishWindow(s motionSample, age float64) *noExtru
 	start := *d.start
 	d.start = &s
 	forward := s.Forward - start.Forward
-	duration := s.Time - start.Time
-	if forward < c.NoExtrusionMinForward ||
-		s.Deposition-start.Deposition < duration*c.NoExtrusionMinDuty {
+	if !d.sustained(start, s) {
 		d.first, d.windows = nil, 0
 		return nil
 	}
-	travel := (*s.Encoder - *start.Encoder) * float64(c.NoExtrusionDirection)
+	travel := (*s.Encoder - *start.Encoder) * d.encoderDirection()
 	if d.first == nil {
 		d.first = &start
 	}
 	totalForward := s.Forward - d.first.Forward
-	totalTravel := math.Max(0, (*s.Encoder-*d.first.Encoder)*float64(c.NoExtrusionDirection))
+	totalTravel := math.Max(0, (*s.Encoder-*d.first.Encoder)*d.encoderDirection())
 	deficit := c.NoExtrusionRatio*totalForward - totalTravel
 	if travel >= c.NoExtrusionRatio*forward || deficit <= 0 {
 		d.first, d.windows = nil, 0
@@ -173,9 +251,6 @@ func (d *noExtrusionDetector) finishWindow(s motionSample, age float64) *noExtru
 
 func (a *agent) updateMotion(raw json.RawMessage, eventtime float64, snapshot bool) {
 	s := a.service
-	if s.config.NoExtrusionDirection == 0 {
-		return
-	}
 	var objects map[string]struct {
 		Sample *motionSample `json:"sample"`
 	}
@@ -198,7 +273,7 @@ func (a *agent) updateMotion(raw json.RawMessage, eventtime float64, snapshot bo
 func (s *service) observeMotion(sample motionSample, eventtime float64) *noExtrusionEvent {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.motionCapable = true
+	s.motionCapable = sample.State != "unavailable"
 	if !s.motion.config.NoExtrusionEnabled {
 		return nil
 	}
@@ -245,9 +320,6 @@ func (a *agent) resetMotion(state string) {
 	defer s.mu.Unlock()
 	s.motionCapable = false
 	s.motion = noExtrusionDetector{config: s.motion.config}
-	if s.config.NoExtrusionDirection == 0 {
-		state = "unavailable"
-	}
 	s.noExtrusion.State = state
 }
 
@@ -257,9 +329,6 @@ func (s *service) setNoExtrusionEnabled(enabled bool) error {
 	c := s.motion.config
 	if c.NoExtrusionEnabled == enabled {
 		return nil
-	}
-	if enabled && c.NoExtrusionDirection == 0 {
-		return errors.New("no extrusion encoder direction is unqualified")
 	}
 	if err := saveFeatureSwitch(s.configPath, "no_extrusion_enabled", enabled); err != nil {
 		return err

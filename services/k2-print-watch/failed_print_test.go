@@ -48,7 +48,7 @@ func TestFailedPrintUnavailableWithoutModelPair(t *testing.T) {
 	}
 }
 
-func TestFailedPrintConfirmsFreshFrameAndUnloads(t *testing.T) {
+func TestFailedPrintRecoversActiveJobFromKlipperStatus(t *testing.T) {
 	var frames atomic.Int32
 	camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		frames.Add(1)
@@ -82,14 +82,26 @@ func TestFailedPrintConfirmsFreshFrameAndUnloads(t *testing.T) {
 		PrintResultURL: result.URL, PrintThreshold: 0.75, PrintEnabled: true,
 		PrintCaptureDir: filepath.Join(dir, "captures"), CaptureMaxFrames: 10,
 		CameraTimeoutMS: 1000, PrintInferenceTimeoutMS: 1000, ResultTimeoutMS: 1000,
-		ModelLoadTimeoutMS: 1000, MinLayerMS: 10000, CaptureIntervalMS: 5000}
+		ModelLoadTimeoutMS: 1000, MinLayerMS: 10000, CaptureIntervalMS: 30}
 	s := newService(c)
-	started, err := s.printStart()
-	if err != nil || !started {
-		t.Fatalf("print start = %v, %v", started, err)
+	a := &agent{service: s}
+	preparing := rpcMessage{ID: []byte(`"chamber-light-subscribe"`),
+		Result: []byte(`{"status":{"print_watch":{"print_active":false},"print_stats":{"state":"printing"}}}`)}
+	if err := a.dispatch(c, preparing); err != nil || s.status().FailedPrint.Active {
+		t.Fatalf("started during preparation: %v", err)
 	}
-	if !s.layerStart() {
-		t.Fatal("layer start rejected")
+	paused := rpcMessage{ID: []byte(`"chamber-light-subscribe"`),
+		Result: []byte(`{"status":{"print_watch":{"print_active":true},"print_stats":{"state":"paused"}}}`)}
+	if err := a.dispatch(c, paused); err != nil || s.status().FailedPrint.Active {
+		t.Fatalf("started while paused: %v", err)
+	}
+	resumed := rpcMessage{Method: "notify_status_update",
+		Params: []byte(`[{"print_stats":{"state":"printing"}},5]`)}
+	if err := a.dispatch(c, resumed); err != nil || !s.status().FailedPrint.Monitoring {
+		t.Fatalf("did not reattach to printing job: %v", err)
+	}
+	if err := a.dispatch(c, resumed); err != nil {
+		t.Fatalf("duplicate update: %v", err)
 	}
 	select {
 	case <-alert:
@@ -103,9 +115,9 @@ func TestFailedPrintConfirmsFreshFrameAndUnloads(t *testing.T) {
 	for !s.status().FailedPrint.NotifyAccepted && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	if err := s.printEnd(ctx); err != nil {
+	complete := rpcMessage{Method: "notify_status_update",
+		Params: []byte(`[{"print_stats":{"state":"complete"}},10]`)}
+	if err := a.dispatch(c, complete); err != nil {
 		t.Fatal(err)
 	}
 	got := s.status().FailedPrint
