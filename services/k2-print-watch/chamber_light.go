@@ -9,8 +9,10 @@ const chamberLight = "output_pin chamber_led"
 
 func (a *agent) subscribeLight() error {
 	objects := map[string][]string{
-		chamberLight: {"value"},
-		motionObject: {"sample"},
+		chamberLight:  {"value"},
+		motionObject:  {"sample"},
+		"print_watch": {"print_active"},
+		"print_stats": {"state"},
 	}
 	return a.Write(map[string]any{
 		"jsonrpc": "2.0", "id": "chamber-light-subscribe",

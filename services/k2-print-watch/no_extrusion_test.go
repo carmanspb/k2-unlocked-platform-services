@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -17,7 +18,7 @@ import (
 )
 
 func replayConfig() config {
-	return config{NoExtrusionEnabled: true, NoExtrusionDirection: 1,
+	return config{NoExtrusionEnabled: true,
 		NoExtrusionWindow: 3, NoExtrusionWindows: 2, NoExtrusionMinForward: 8,
 		NoExtrusionRatio: .5, NoExtrusionSlack: 12, NoExtrusionMinDuty: .5,
 		NoExtrusionMaxAge: 2.5, NoExtrusionReverseMM: 2, NoExtrusionMaxRate: 100}
@@ -82,7 +83,7 @@ func TestNoExtrusionReplay(t *testing.T) {
 					if step.E > 0 {
 						s.Deposition++
 					}
-					travel += step.CFS
+					travel -= step.CFS
 					// Keep each sample's pointer values immutable.
 					slotNow, travelNow := slot, travel
 					s.Slot, s.Encoder = &slotNow, &travelNow
@@ -169,7 +170,7 @@ func TestNoExtrusionUsesExistingSubscription(t *testing.T) {
 
 func TestNoExtrusionSettingsInPrintWatchCFG(t *testing.T) {
 	c, err := readConfig("config.cfg")
-	if err != nil || c.NoExtrusionEnabled || c.NoExtrusionDirection != 1 ||
+	if err != nil || c.NoExtrusionEnabled || c.LegacyEncoderDirection != 0 ||
 		c.NoExtrusionWindows < 2 || c.NoExtrusionSlack <= 0 {
 		t.Fatalf("bundled config: %+v, %v", c, err)
 	}
@@ -184,7 +185,7 @@ func TestNoExtrusionSettingsInPrintWatchCFG(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, err = readConfig(path)
-	if err != nil || !c.NoExtrusionEnabled || c.NoExtrusionDirection != -1 {
+	if err != nil || !c.NoExtrusionEnabled || c.LegacyEncoderDirection != -1 {
 		t.Fatalf("configured tuning: %+v, %v", c, err)
 	}
 }
@@ -224,7 +225,7 @@ func TestNoExtrusionFeatureTogglePersistsAndClearsEvidence(t *testing.T) {
 			t.Fatalf("toggle %t did not apply: %+v", want, reply)
 		}
 		saved, err := readConfig(s.configPath)
-		if err != nil || saved.NoExtrusionEnabled != want || saved.NoExtrusionDirection != 1 ||
+		if err != nil || saved.NoExtrusionEnabled != want || saved.LegacyEncoderDirection != 0 ||
 			saved.Enabled || saved.PrintEnabled {
 			t.Fatalf("unexpected persistent config: %+v, %v", saved, err)
 		}
@@ -279,5 +280,76 @@ func TestNoExtrusionPublishesDedicatedEventOnce(t *testing.T) {
 	}
 	if calls != 1 || a.service.status().NoExtrusion.Delivery != "accepted" {
 		t.Fatalf("got %d events, status %+v", calls, a.service.status().NoExtrusion)
+	}
+}
+
+func TestNoExtrusionLearnsDirectionFromDeposition(t *testing.T) {
+	for _, sign := range []int{-1, 1} {
+		t.Run(fmt.Sprint(sign), func(t *testing.T) {
+			c := replayConfig()
+			c.LegacyEncoderDirection = -sign // An installed setting cannot override live evidence.
+			d := noExtrusionDetector{config: c}
+			slot := 1
+			s := motionSample{State: "sample", Session: 1, Epoch: 1, Source: "test", Slot: &slot}
+			encoder := 100.
+			step := func(feed float64) *noExtrusionEvent {
+				s.Sequence++
+				s.Time++
+				s.Request = s.Time
+				s.Forward += 5
+				s.Deposition++
+				encoder += feed
+				value := encoder
+				s.Encoder = &value
+				return d.observe(s, s.Time)
+			}
+			if got := d.encoderDirection(); got != -1 {
+				t.Fatalf("default direction = %v, want -1", got)
+			}
+			for range 10 {
+				if event := step(float64(sign) * 5); event != nil {
+					t.Fatalf("healthy feed was reported: %+v", event)
+				}
+			}
+			if d.direction != sign {
+				t.Fatalf("learned direction = %d, want %d", d.direction, sign)
+			}
+			events := 0
+			for range 12 {
+				if step(0) != nil {
+					events++
+				}
+			}
+			if events != 1 {
+				t.Fatalf("zero-flow episodes = %d, want 1", events)
+			}
+			s.Epoch++
+			step(0)
+			if d.direction != 0 || d.encoderDirection() != -1 {
+				t.Fatal("new tracking epoch retained learned direction")
+			}
+		})
+	}
+}
+
+func TestNoExtrusionDoesNotLearnFromSingleCounterJump(t *testing.T) {
+	d := noExtrusionDetector{config: replayConfig()}
+	slot := 1
+	s := motionSample{State: "sample", Session: 1, Epoch: 1, Source: "test", Slot: &slot}
+	for i := range 10 {
+		s.Sequence++
+		s.Time++
+		s.Request = s.Time
+		s.Forward += 5
+		s.Deposition++
+		value := 100.
+		if i >= 3 {
+			value = 112.
+		}
+		s.Encoder = &value
+		d.observe(s, s.Time)
+	}
+	if d.direction != 0 || d.encoderDirection() != -1 {
+		t.Fatal("a single encoder jump changed the default direction")
 	}
 }

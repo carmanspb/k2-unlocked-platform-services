@@ -60,7 +60,7 @@ type config struct {
 	PrintInferenceTimeoutMS int     `json:"failed_print_inference_timeout_ms"`
 	NoExtrusionEnabled      bool    `json:"no_extrusion_enabled"`
 	NoExtrusionResultURL    string  `json:"no_extrusion_result_url"`
-	NoExtrusionDirection    int     `json:"no_extrusion_encoder_direction"`
+	LegacyEncoderDirection  int     `json:"no_extrusion_encoder_direction"`
 	NoExtrusionWindow       float64 `json:"no_extrusion_window_seconds"`
 	NoExtrusionWindows      int     `json:"no_extrusion_confirmation_windows"`
 	NoExtrusionMinForward   float64 `json:"no_extrusion_min_forward_mm"`
@@ -114,10 +114,6 @@ func readConfig(path string) (config, error) {
 	}
 	if err := c.validateNoExtrusion(); err != nil {
 		return config{}, err
-	}
-	// Existing installs may contain the former unconfigured value.
-	if c.NoExtrusionDirection == 0 {
-		c.NoExtrusionDirection = 1
 	}
 	// Existing UDISK configurations retain the old bundled names on upgrade.
 	if c.PrintStartMethod == "print_watch.print_started" {
@@ -285,7 +281,7 @@ func (c config) validateNoExtrusion() error {
 			return errors.New("non-finite no_extrusion configuration")
 		}
 	}
-	if c.NoExtrusionDirection < -1 || c.NoExtrusionDirection > 1 ||
+	if c.LegacyEncoderDirection < -1 || c.LegacyEncoderDirection > 1 ||
 		c.NoExtrusionWindows < 2 || c.NoExtrusionWindow <= 0 ||
 		c.NoExtrusionMinForward <= 0 || c.NoExtrusionMinDuty <= 0 ||
 		c.NoExtrusionMinDuty > 1 || c.NoExtrusionSlack < 0 ||

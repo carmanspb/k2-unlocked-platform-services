@@ -272,6 +272,10 @@ Calculation starts with the first comparable sample after Klipper has
 estimated executed deposition following `PRINT_WATCH_START`. Preparation,
 priming and travel alone cannot start a comparison window.
 
+The agent also subscribes to Klipper's print state. After a service restart,
+camera monitoring resumes for a print that has finished preparation. If the
+print is paused when the service starts, monitoring begins after it resumes.
+
 The detector reports through the service log
 and the `no_extrusion` field of `print_watch_status`. A qualified episode
 produces one event. The event includes the zero-based global CFS slot, sample
@@ -338,8 +342,10 @@ that cannot be attributed to deposition provide no comparable evidence.
 
 For hardware verification, compare encoder samples with physical filament
 travel on the K2 Plus and K2 Pro. Verify timing, resets, reconnects, and slot
-transitions on each supported CFS firmware version. The shared CFS protocol
-uses increasing encoder values for forward feed. External spools and paths
+transitions on each supported CFS firmware version. Print Watch defaults to decreasing encoder values for forward feed, matching
+the live CFS trace. It learns the opposite direction from two consecutive
+healthy deposition windows and keeps the result for the current tracking
+path. The service does not write the learned direction to the printer config. External spools and paths
 without comparable encoder and Klipper motion telemetry are unsupported.
 
 For tuning, record timestamped `print_watch_motion` notifications during healthy

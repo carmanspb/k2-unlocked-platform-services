@@ -14,9 +14,11 @@ import (
 type rpcMessage = moonraker.Message
 type agent struct {
 	*moonraker.Client
-	service         *service
-	light           *float64
-	lightRestoreFor *float64
+	service          *service
+	light            *float64
+	lightRestoreFor  *float64
+	printWatchActive *bool
+	printState       *string
 }
 
 func (a *agent) register(c config) error {
@@ -66,7 +68,7 @@ func (a *agent) dispatch(c config, msg rpcMessage) error {
 			return fmt.Errorf("decode chamber light snapshot: %w", err)
 		}
 		a.updateMotion(snapshot.Status, snapshot.Eventtime, true)
-		return a.updateLight(snapshot.Status)
+		return a.updateSubscribedPrint(snapshot.Status, true)
 	case `"chamber-light-on"`:
 		requestedFor := a.lightRestoreFor
 		a.lightRestoreFor = nil
@@ -92,7 +94,8 @@ func (a *agent) dispatch(c config, msg rpcMessage) error {
 	case "notify_klippy_disconnected", "notify_klippy_shutdown":
 		a.light = nil
 		a.resetMotion("unknown")
-		return nil
+		a.printWatchActive, a.printState = nil, nil
+		return a.endSubscribedPrint()
 	case "notify_status_update":
 		var params []json.RawMessage
 		if err := json.Unmarshal(msg.Params, &params); err == nil && len(params) != 0 {
@@ -100,7 +103,7 @@ func (a *agent) dispatch(c config, msg rpcMessage) error {
 			if len(params) == 2 && json.Unmarshal(params[1], &eventtime) == nil {
 				a.updateMotion(params[0], eventtime, false)
 			}
-			return a.updateLight(params[0])
+			return a.updateSubscribedPrint(params[0], false)
 		}
 		return nil
 	case c.StartMethod:
@@ -196,6 +199,57 @@ func (a *agent) dispatch(c config, msg rpcMessage) error {
 		}
 	}
 	return nil
+}
+
+// Klipper's print_active flag becomes true after preparation. The
+// snapshot also covers a print that started before this agent connected.
+func (a *agent) updateSubscribedPrint(raw json.RawMessage, snapshot bool) error {
+	if err := a.updateLight(raw); err != nil {
+		return err
+	}
+	var status struct {
+		Watch struct {
+			Active *bool `json:"print_active"`
+		} `json:"print_watch"`
+		Stats struct {
+			State *string `json:"state"`
+		} `json:"print_stats"`
+	}
+	if json.Unmarshal(raw, &status) != nil {
+		return nil
+	}
+	if snapshot {
+		a.printWatchActive, a.printState = nil, nil
+	}
+	if status.Watch.Active != nil {
+		a.printWatchActive = status.Watch.Active
+	}
+	if status.Stats.State != nil {
+		a.printState = status.Stats.State
+	}
+	if a.printWatchActive == nil || a.printState == nil ||
+		(status.Watch.Active == nil && status.Stats.State == nil) {
+		return nil
+	}
+	switch state := *a.printState; {
+	case !*a.printWatchActive || (state != "printing" && state != "paused"):
+		return a.endSubscribedPrint()
+	case state == "printing":
+		started, err := a.service.printStart()
+		if err != nil {
+			log.Printf("failed print monitoring could not reattach: %v", err)
+		}
+		if started {
+			return a.restoreLight()
+		}
+	}
+	return nil
+}
+
+func (a *agent) endSubscribedPrint() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return a.service.printEnd(ctx)
 }
 
 func serveAgent(ctx context.Context, c config, s *service) {

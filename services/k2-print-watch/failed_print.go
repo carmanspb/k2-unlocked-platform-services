@@ -101,7 +101,7 @@ func (s *service) printStart() (bool, error) {
 	}
 	if s.printing != nil {
 		s.mu.Unlock()
-		return false, errors.New("print monitoring already active")
+		return false, nil
 	}
 	session := &printSession{events: make(chan layerEvent, 1)}
 	if s.config.PrintCaptureDir != "" {
