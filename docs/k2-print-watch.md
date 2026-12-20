@@ -263,9 +263,9 @@ go test -race ./...
 The camera-independent detector is off by default. All settings below belong
 in the existing `[print_watch]` service configuration in
 `printer_data/config/k2-unlocked-services/print-watch.cfg`. Changes take
-effect when the service restarts. Once the encoder is qualified, the
+effect when the service restarts. The
 `no_extrusion` feature can be turned on or off live in the touchscreen
-Features → Print Watch submenu, first-run Print Watch step, or the same Print Watch
+Features → Print Watch submenu, first-run Experimental features step, or the same Print Watch
 `get` and `set` feature controls used for model detection. These controls
 persist `no_extrusion_enabled` and clear comparison evidence on each change.
 Calculation starts with the first comparable sample after Klipper has
@@ -280,7 +280,6 @@ age, extrusion source, both distances, and the confirmation span.
 | Setting | Default | Meaning |
 | --- | ---: | --- |
 | `no_extrusion_enabled` | false | Enable observation |
-| `no_extrusion_encoder_direction` | 0 | 0 leaves telemetry unavailable, +1 or -1 is the verified feed direction |
 | `no_extrusion_window_seconds` | 8 | Minimum length of each comparison window in seconds |
 | `no_extrusion_confirmation_windows` | 3 | Minimum number of consecutive short windows |
 | `no_extrusion_min_forward_mm` | 12 | Minimum estimated executed deposition extrusion per window, in mm of filament |
@@ -337,14 +336,11 @@ identify deposition roles from Creality Print, OrcaSlicer, PrusaSlicer and
 Cura. Unrecognized roles, unmarked toolpaths, and streamed or custom motion
 that cannot be attributed to deposition provide no comparable evidence.
 
-Qualification is pending independently for the K2 Plus and K2 Pro. On each
-CFS firmware version, verify that encoder changes track physical filament
-travel even during passive feed, in millimeters, with the measured sign and
-repeatable update timing. Check clean stop, retraction, counter reset or wrap,
-CFS reconnect, and every slot and hub transition used. Leave the direction at
-zero for paths that fail these checks. External spools without measured motion,
-CFS variants without this encoder contract, and extruders without a verifiable
-Klipper motion source are unsupported.
+For hardware verification, compare encoder samples with physical filament
+travel on the K2 Plus and K2 Pro. Verify timing, resets, reconnects, and slot
+transitions on each supported CFS firmware version. The shared CFS protocol
+uses increasing encoder values for forward feed. External spools and paths
+without comparable encoder and Klipper motion telemetry are unsupported.
 
 For tuning, record timestamped `print_watch_motion` notifications during healthy
 prints across representative speeds, layer patterns and CFS slots. Replay

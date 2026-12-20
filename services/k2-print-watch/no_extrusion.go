@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"log"
 	"math"
 	"net/http"
@@ -67,10 +66,6 @@ func (d *noExtrusionDetector) observe(s motionSample, now float64) *noExtrusionE
 	c := d.config
 	if !c.NoExtrusionEnabled {
 		d.state = "disabled"
-		return nil
-	}
-	if c.NoExtrusionDirection == 0 {
-		d.state = "unavailable"
 		return nil
 	}
 	if s.State != "sample" {
@@ -173,9 +168,6 @@ func (d *noExtrusionDetector) finishWindow(s motionSample, age float64) *noExtru
 
 func (a *agent) updateMotion(raw json.RawMessage, eventtime float64, snapshot bool) {
 	s := a.service
-	if s.config.NoExtrusionDirection == 0 {
-		return
-	}
 	var objects map[string]struct {
 		Sample *motionSample `json:"sample"`
 	}
@@ -198,7 +190,7 @@ func (a *agent) updateMotion(raw json.RawMessage, eventtime float64, snapshot bo
 func (s *service) observeMotion(sample motionSample, eventtime float64) *noExtrusionEvent {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.motionCapable = true
+	s.motionCapable = sample.State != "unavailable"
 	if !s.motion.config.NoExtrusionEnabled {
 		return nil
 	}
@@ -245,9 +237,6 @@ func (a *agent) resetMotion(state string) {
 	defer s.mu.Unlock()
 	s.motionCapable = false
 	s.motion = noExtrusionDetector{config: s.motion.config}
-	if s.config.NoExtrusionDirection == 0 {
-		state = "unavailable"
-	}
 	s.noExtrusion.State = state
 }
 
@@ -257,9 +246,6 @@ func (s *service) setNoExtrusionEnabled(enabled bool) error {
 	c := s.motion.config
 	if c.NoExtrusionEnabled == enabled {
 		return nil
-	}
-	if enabled && c.NoExtrusionDirection == 0 {
-		return errors.New("no extrusion encoder direction is unqualified")
 	}
 	if err := saveFeatureSwitch(s.configPath, "no_extrusion_enabled", enabled); err != nil {
 		return err

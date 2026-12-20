@@ -115,6 +115,10 @@ func readConfig(path string) (config, error) {
 	if err := c.validateNoExtrusion(); err != nil {
 		return config{}, err
 	}
+	// Existing installs may contain the former unconfigured value.
+	if c.NoExtrusionDirection == 0 {
+		c.NoExtrusionDirection = 1
+	}
 	// Existing UDISK configurations retain the old bundled names on upgrade.
 	if c.PrintStartMethod == "print_watch.print_started" {
 		c.PrintStartMethod = "print_watch.print_start"

@@ -127,14 +127,8 @@ func TestNoExtrusionUnavailableAndReconnect(t *testing.T) {
 	if a.service.motion.reported || a.service.status().NoExtrusion.State != "unknown" {
 		t.Fatal("Klipper disconnect did not reset detection")
 	}
-	c.NoExtrusionDirection = 0
-	d := noExtrusionDetector{config: c}
-	d.observe(motionSample{}, 0)
-	if d.state != "unavailable" {
-		t.Fatalf("unqualified encoder: %s", d.state)
-	}
 	c.NoExtrusionEnabled = false
-	d.config = c
+	d := noExtrusionDetector{config: c}
 	d.observe(motionSample{}, 0)
 	if d.state != "disabled" {
 		t.Fatalf("disabled detector: %s", d.state)
@@ -175,7 +169,7 @@ func TestNoExtrusionUsesExistingSubscription(t *testing.T) {
 
 func TestNoExtrusionSettingsInPrintWatchCFG(t *testing.T) {
 	c, err := readConfig("config.cfg")
-	if err != nil || c.NoExtrusionEnabled || c.NoExtrusionDirection != 0 ||
+	if err != nil || c.NoExtrusionEnabled || c.NoExtrusionDirection != 1 ||
 		c.NoExtrusionWindows < 2 || c.NoExtrusionSlack <= 0 {
 		t.Fatalf("bundled config: %+v, %v", c, err)
 	}
@@ -184,7 +178,7 @@ func TestNoExtrusionSettingsInPrintWatchCFG(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := strings.ReplaceAll(string(raw), "no_extrusion_enabled = false", "no_extrusion_enabled = true")
-	body = strings.ReplaceAll(body, "no_extrusion_encoder_direction = 0", "no_extrusion_encoder_direction = -1")
+	body += "\nno_extrusion_encoder_direction = -1\n"
 	path := filepath.Join(t.TempDir(), "print-watch.cfg")
 	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 		t.Fatal(err)
@@ -196,18 +190,22 @@ func TestNoExtrusionSettingsInPrintWatchCFG(t *testing.T) {
 }
 
 func TestNoExtrusionFeatureTogglePersistsAndClearsEvidence(t *testing.T) {
-	c := replayConfig()
-	c.NoExtrusionEnabled = false
-	s := newService(c)
-	s.configPath = filepath.Join(t.TempDir(), "print-watch.cfg")
+	path := filepath.Join(t.TempDir(), "print-watch.cfg")
 	seed, err := os.ReadFile("config.cfg")
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := strings.ReplaceAll(string(seed), "no_extrusion_encoder_direction = 0", "no_extrusion_encoder_direction = 1")
-	if err := os.WriteFile(s.configPath, []byte(body), 0600); err != nil {
+	// Reproduce installed configs that contain the former unconfigured value.
+	body := string(seed) + "\nno_extrusion_encoder_direction = 0\n"
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
+	c, err := readConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newService(c)
+	s.configPath = path
 	a := &agent{service: s}
 	a.updateMotion(json.RawMessage(`{"print_watch_motion":{"sample":{"state":"inactive"}}}`), 1, true)
 	for _, want := range []bool{true, false, true} {
