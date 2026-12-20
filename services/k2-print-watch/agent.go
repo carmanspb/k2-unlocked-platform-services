@@ -58,10 +58,14 @@ func (a *agent) dispatch(c config, msg rpcMessage) error {
 			log.Printf("chamber light subscription failed: %s", msg.Error)
 			return nil
 		}
-		var snapshot struct{ Status json.RawMessage }
+		var snapshot struct {
+			Status    json.RawMessage `json:"status"`
+			Eventtime float64         `json:"eventtime"`
+		}
 		if err := json.Unmarshal(msg.Result, &snapshot); err != nil {
 			return fmt.Errorf("decode chamber light snapshot: %w", err)
 		}
+		a.updateMotion(snapshot.Status, snapshot.Eventtime, true)
 		return a.updateLight(snapshot.Status)
 	case `"chamber-light-on"`:
 		requestedFor := a.lightRestoreFor
@@ -83,13 +87,19 @@ func (a *agent) dispatch(c config, msg rpcMessage) error {
 	var err error
 	switch msg.Method {
 	case "notify_klippy_ready":
+		a.resetMotion("unknown")
 		return a.subscribeLight()
 	case "notify_klippy_disconnected", "notify_klippy_shutdown":
 		a.light = nil
+		a.resetMotion("unknown")
 		return nil
 	case "notify_status_update":
 		var params []json.RawMessage
 		if err := json.Unmarshal(msg.Params, &params); err == nil && len(params) != 0 {
+			var eventtime float64
+			if len(params) == 2 && json.Unmarshal(params[1], &eventtime) == nil {
+				a.updateMotion(params[0], eventtime, false)
+			}
 			return a.updateLight(params[0])
 		}
 		return nil
@@ -191,6 +201,8 @@ func (a *agent) dispatch(c config, msg rpcMessage) error {
 func serveAgent(ctx context.Context, c config, s *service) {
 	moonraker.Serve(ctx, c.MoonrakerSocket, func(client *moonraker.Client) error {
 		a := &agent{Client: client, service: s}
+		a.resetMotion("unknown")
+		defer a.resetMotion("unknown")
 		if err := a.register(c); err != nil {
 			return err
 		}

@@ -84,7 +84,7 @@ func (s *service) handleControl(ctx context.Context, line []byte) control.Respon
 	}
 	if control.Decode(line, &req) != nil || req.Version != 1 ||
 		control.Decode(req.Params, &args) != nil ||
-		(args.Feature != "bed_debris" && args.Feature != "failed_print") {
+		(args.Feature != "bed_debris" && args.Feature != "failed_print" && args.Feature != "no_extrusion") {
 		return controlFailure("invalid_request", "Invalid Print Watch request.")
 	}
 	switch req.Method {
