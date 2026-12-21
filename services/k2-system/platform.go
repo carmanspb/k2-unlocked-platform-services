@@ -98,6 +98,10 @@ func (p *platform) register(methods map[string]method) {
 	methods["internet.check"] = noParams(p.internetCheck)
 	methods["boot.get"] = noParams(p.bootGet)
 	methods["boot.set"] = p.changeMethod(params(p.bootSet))
+	methods["system.reboot"] = p.rebootMethod(func(ctx context.Context) error {
+		_, err := checkedCommand(ctx, "/sbin/reboot")
+		return err
+	})
 	methods["web.get"] = noParams(p.webGet)
 	methods["web.set"] = p.changeMethod(params(p.webSet))
 	methods["service.get"] = params(p.serviceGet)
