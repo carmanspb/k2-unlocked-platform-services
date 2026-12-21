@@ -127,6 +127,44 @@ func (c *captureSession) saveJPEG(number int, jpeg []byte) (string, error) {
 	return name, os.WriteFile(filepath.Join(c.dir, name), jpeg, 0600)
 }
 
+func saveNV12Alert(base string, threshold float64, alert metrics, frames [2][]byte) (string, error) {
+	if len(alert.AlertFrames) != len(frames) {
+		return "", fmt.Errorf("expected %d bed debris alert frames, got %d", len(frames), len(alert.AlertFrames))
+	}
+	if err := os.MkdirAll(base, 0700); err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp(base, "bed-debris-alert-")
+	if err != nil {
+		return "", err
+	}
+	saved := false
+	defer func() {
+		if !saved {
+			_ = os.RemoveAll(dir)
+		}
+	}()
+	for i, data := range frames {
+		name := fmt.Sprintf("frame-%04d.nv12", alert.AlertFrames[i].Number)
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+			return "", err
+		}
+	}
+	summary := struct {
+		Threshold float64 `json:"threshold"`
+		Metrics   metrics `json:"metrics"`
+	}{threshold, alert}
+	data, err := json.MarshalIndent(summary, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "summary.json"), data, 0600); err != nil {
+		return "", err
+	}
+	saved = true
+	return dir, nil
+}
+
 func (c *captureSession) record(frame frameTrace) error {
 	return c.enc.Encode(frame)
 }

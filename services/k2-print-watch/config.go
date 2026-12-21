@@ -39,6 +39,7 @@ type config struct {
 	ResultTimeoutMS    int     `json:"result_timeout_ms"`
 	ModelLoadTimeoutMS int     `json:"model_load_timeout_ms"`
 	CaptureDir         string  `json:"capture_dir"`
+	AlertCaptureDir    string  `json:"bed_debris_alert_capture_dir"`
 	CaptureMaxFrames   int     `json:"capture_max_frames"`
 	CPUTicksPerSecond  int     `json:"cpu_ticks_per_second"`
 	Enabled            bool    `json:"enabled"`
@@ -135,6 +136,9 @@ func readConfig(path string) (config, error) {
 	}
 	if c.CaptureDir != "" && !filepath.IsAbs(c.CaptureDir) {
 		return config{}, errors.New("capture directory must be absolute")
+	}
+	if c.AlertCaptureDir != "" && (!filepath.IsAbs(c.AlertCaptureDir) || c.CaptureDir != "") {
+		return config{}, errors.New("bed-debris alert capture requires an absolute directory and capture_dir must be empty")
 	}
 	if c.PrintModelPath != "" && !filepath.IsAbs(c.PrintModelPath) {
 		return config{}, errors.New("failed-print model path must be absolute")

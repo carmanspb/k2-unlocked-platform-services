@@ -58,8 +58,8 @@ camera URL uses the local `/webcam/api/ai/frame.jpeg?src=chamber` proxy
 route. `camera_nv12_url` and `failed_print_camera_nv12_url` default to
 `/webcam/api/ai/frame.nv12?src=chamber` for inference. A failed NV12 request
 ends that inspection with a camera error. When diagnostic capture is enabled,
-the service uses JPEG so the saved frame matches the model input and remains
-viewable. The result URL points to Klipper's debris webhook through Moonraker.
+the service uses JPEG for a full-sweep capture. Bed-debris alert capture keeps
+the NV12 input. The result URL points to Klipper's debris webhook through Moonraker.
 Check the camera and result URLs, method names, model path, threshold, and
 timeouts for this printer. Leave `enabled=false` initially.
 
@@ -233,6 +233,18 @@ inference. Remove captures after review; they are not release assets.
 Set `failed_print_capture_dir` to capture frames and metadata in a separate
 `print-*` directory during print-monitoring trials. Leave it empty to avoid
 disk writes in normal operation. The same `capture_max_frames` bound applies.
+
+To replay the exact input that caused a bed-debris alert, leave `capture_dir`
+empty and set `bed_debris_alert_capture_dir` to an absolute, writable path
+on `/mnt/UDISK`. The normal NV12 camera route stays active. After the first
+alert in each inspection, the service saves the two triggering 640 × 360
+NV12 frames and `summary.json` in a private `bed-debris-alert-*` directory.
+The summary includes the threshold, frame numbers, timestamps, scores and
+notification result. Its frame numbers correspond to the `frame-####.nv12`
+filenames. In normal operation the service writes the files after it sends the
+Klipper notification. If the write fails, the notification result stays intact
+and the service logs the capture error. Keep the setting empty when the
+diagnostic capture is complete and remove captures after review.
 
 `alerts` counts two-frame **model detections**, including observe-only
 checks and notifications Klipper rejects. Check `notify_accepted` and
