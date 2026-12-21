@@ -61,6 +61,7 @@ key mismatch for the selected network. An association timeout returns
 | `factory.model` | None | Returns `model`, such as `K2Plus`. | Factory eMMC identity cached for the life of the process. |
 | `factory.serial` | None | Returns the 14-character `serial` to authorized local clients. | Factory eMMC identity cached for the life of the process. |
 | `factory.hostname` | None | Returns `hostname`, such as `K2Plus-65DF`. | Derived from cached factory identity. On identity failure, reads the fallback from `/etc/hostname` on request. |
+| `system.reboot` | `confirm: true` | Requests a full system reboot and returns `accepted: true` when the reboot command succeeds. | Requires a ready, idle printer and no active software update or pending hardware change. Calls `/sbin/reboot` with the current default firmware selection. |
 | `hardware.get` | `id` | Returns `enabled` for `cartographer`, `dxc2`, or `micro-swiss-flowtech`. Cartographer also returns `x_offset`, `y_offset`, `mesh_min`, `mesh_max`, `mesh_direction`, and `mesh_max_corner_radius`. | Reads the active managed Klipper configuration on verified UDISK. |
 | `hardware.patch` | `id`, `key`, `value`, `confirm: true`, optional `transaction` | Stages one `enabled` value or one Cartographer offset or mesh bound. Returns a `transaction` token to pass with later patches and the restart. | Keeps changes in memory for five minutes. Requires an idle managed printer. Does not write files or restart Klipper. |
 | `hardware.discard` | `transaction` | Discards a pending hardware draft. | Leaves the files unchanged. |
