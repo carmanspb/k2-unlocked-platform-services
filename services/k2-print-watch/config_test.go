@@ -61,7 +61,7 @@ func TestConfigurableEndpoints(t *testing.T) {
 
 func TestCFGDefaultAndValidation(t *testing.T) {
 	c, err := readConfig("config.cfg")
-	if err != nil || c.FeatureMethod != "print_watch_feature_get" || c.Threshold != 0.75 ||
+	if err != nil || c.FeatureMethod != "print_watch_feature_get" || c.Threshold != 0.75 || c.PrintThreshold != 0.67 || c.Enabled || c.NoExtrusionEnabled ||
 		c.PrintStartMethod != "print_watch.print_start" || c.LayerStartMethod != "print_watch.layer_start" ||
 		c.PrintEndMethod != "print_watch.print_end" || c.MinLayerMS != 10000 || c.CaptureIntervalMS != 5000 || c.PrintEnabled ||
 		c.CameraNV12URL == "" || c.PrintCameraNV12URL == "" ||
@@ -118,6 +118,23 @@ failed_print_end_method=print_watch.print_ended
 		}
 		if c.PrintStartMethod != test.want || c.LayerStartMethod != "print_watch.layer_start" || c.PrintEndMethod != "print_watch.print_end" {
 			t.Fatalf("unexpected methods: %s %s %s", c.PrintStartMethod, c.LayerStartMethod, c.PrintEndMethod)
+		}
+	}
+}
+
+func TestFailedPrintThresholdPrecedence(t *testing.T) {
+	data, err := os.ReadFile("config.cfg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for value, want := range map[string]float64{"": .67, "failed_print_threshold=0.75": .75, "failed_print_threshold=0.81": .81} {
+		path := filepath.Join(t.TempDir(), "live.cfg")
+		if err := os.WriteFile(path, []byte(strings.Replace(string(data), "failed_print_threshold=0.67", value, 1)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := readConfig(path)
+		if err != nil || c.PrintThreshold != want || c.Threshold != .75 {
+			t.Fatalf("%q: %+v, %v", value, c, err)
 		}
 	}
 }

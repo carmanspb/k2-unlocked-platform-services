@@ -295,3 +295,43 @@ func TestTimelapseSeedAndUpgrade(t *testing.T) {
 	apply("new")
 	expectConfig(t, f.target, dst, "edited")
 }
+
+func TestPrintWatchThresholdUpgrade(t *testing.T) {
+	const target = "k2-unlocked-services/print-watch.cfg"
+	const source = "print-watch/print-watch.cfg"
+	const defaults = "[print_watch]\nthreshold=0.75\nfailed_print_threshold=0.67\nfailed_print_enabled=false\n"
+	const live = "[print_watch]\nthreshold=0.78\nenabled=true\nfailed_print_enabled=true\nno_extrusion_enabled=true\n"
+	for _, test := range []struct {
+		name, old, want string
+		tracked         bool
+	}{
+		{"fresh", "", defaults, false},
+		{"legacy", live + "failed_print_threshold=0.75\n", live + "failed_print_threshold=0.67\n", false},
+		{"upgrade", live + "failed_print_threshold=0.75\n", live + "failed_print_threshold=0.67\n", true},
+		{"override", live + "failed_print_threshold=0.84\n", live + "failed_print_threshold=0.84\n", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newVersionFixture(t)
+			if err := f.target.MkdirAll("k2-unlocked-services", 0770); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.defaults.MkdirAll("print-watch", 0770); err != nil {
+				t.Fatal(err)
+			}
+			writeConfig(t, f.defaults, source, defaults)
+			if test.old != "" {
+				writeConfig(t, f.target, target, test.old)
+			}
+			if test.tracked {
+				previous, _ := json.Marshal(map[string]string{target: settingsDigest([]byte(strings.Replace(defaults, "0.67", "0.75", 1)))})
+				writeConfig(t, f.state, "print-watch.json", string(previous))
+			}
+			for _, explicit := range []bool{test.tracked, true} {
+				if err := updateScope(f.defaults, f.target, f.storage, f.state, "K2Plus", "print-watch", []setting{{Source: source, Target: target}}, explicit); err != nil {
+					t.Fatal(err)
+				}
+				expectConfig(t, f.target, target, test.want)
+			}
+		})
+	}
+}
