@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// A single consumer serializes remuxes. Only service shutdown or a timeout
+// A single consumer serializes renders. Only service shutdown or a timeout
 // cancels FFmpeg. New prints own independent scratch directories.
 func (r *recorder) renderer() {
 	for {
@@ -100,7 +100,8 @@ func (r *recorder) finalize(j *job) error {
 	rate := strconv.Itoa(r.config.fps)
 	timing := "N/(" + rate + "*TB)"
 	framesExpected := j.Count
-	var videoTag []string
+	videoOptions := []string{"-c:v:0", "copy",
+		"-bsf:v:0", "setts=pts=" + timing + ":dts=" + timing + ":duration=1/(" + rate + "*TB)"}
 	if len(opener) > 0 {
 		openerFile := filepath.Join(j.path, "opening.h264")
 		if err := os.WriteFile(openerFile, opener, 0600); err != nil {
@@ -109,30 +110,31 @@ func (r *recorder) finalize(j *job) error {
 		defer os.Remove(openerFile)
 		source = "concat:" + openerFile + "|" + source
 		framesExpected += r.config.fps
-		// avc3 allows each IDR to carry its own parameter sets so the camera
-		// stream can take over from the separately encoded opening card.
-		videoTag = []string{"-tag:v:0", "avc3"}
+		// The opening card and capture have different parameter sets. Encode
+		// them together so the MP4 has a single avc1 decoder configuration.
+		videoOptions = []string{"-filter:v:0", "settb=1/" + rate + ",setpts=N",
+			"-r:v:0", rate, "-fps_mode:v:0", "cfr",
+			"-c:v:0", "libx264", "-threads:v:0", "2",
+			"-preset", "ultrafast", "-crf", "23", "-pix_fmt:v:0", "yuv420p"}
 	} else {
 		log.Printf("timelapse opener unavailable for the video format of %q", j.Filename)
 	}
 	args := []string{"-nostdin", "-v", "error", "-y",
-		"-framerate", rate, "-f", "h264", "-i", source}
+		"-threads", "2", "-framerate", rate, "-f", "h264", "-i", source}
 	if coverReady {
 		args = append(args, "-i", stagedCover, "-map", "0:v:0", "-map", "1:v:0",
-			"-disposition:v:1", "attached_pic")
+			"-c:v:1", "copy", "-disposition:v:1", "attached_pic")
 	}
-	args = append(args, "-c:v", "copy",
-		"-bsf:v:0", "setts=pts="+timing+":dts="+timing+":duration=1/("+rate+"*TB)")
-	args = append(args, videoTag...)
-	args = append(args, "-progress", "pipe:1", tmp)
+	args = append(args, videoOptions...)
+	args = append(args, "-tag:v:0", "avc1", "-movflags", "+faststart", "-progress", "pipe:1", tmp)
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	out, err := cmd.Output()
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
-			return fmt.Errorf("remux failed: %w: %s", err, strings.TrimSpace(string(exit.Stderr)))
+			return fmt.Errorf("render failed: %w: %s", err, strings.TrimSpace(string(exit.Stderr)))
 		}
-		return fmt.Errorf("remux failed: %w", err)
+		return fmt.Errorf("render failed: %w", err)
 	}
 	fields := strings.Split(strings.TrimSpace(string(out)), "\n")
 	frames := ""
@@ -142,7 +144,7 @@ func (r *recorder) finalize(j *job) error {
 		}
 	}
 	if frames != strconv.Itoa(framesExpected) || fields[len(fields)-1] != "progress=end" {
-		return fmt.Errorf("incomplete remux: %s of %d frames", frames, framesExpected)
+		return fmt.Errorf("incomplete render: %s of %d frames", frames, framesExpected)
 	}
 	if j.LastFrameBytes == 0 {
 		if err := previewFromVideo(ctx, tmp, stagedCover, r.config.fps); err != nil {
