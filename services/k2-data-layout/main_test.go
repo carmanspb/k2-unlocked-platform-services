@@ -26,7 +26,7 @@ func TestAssembledConfigBackupsGroup(t *testing.T) {
 		case managedRoot + "/printer_data/backups":
 			t.Fatal("obsolete sibling backup directory")
 		case managedRoot + "/printer_data/config/backups":
-			if entry.User != "root" || entry.Group != "k2-config" || entry.Mode != "0750" {
+			if entry.User != "root" || entry.Group != "k2-config" || entry.Mode != "3770" {
 				t.Fatalf("unsafe assembled backup directory: %+v", entry)
 			}
 			found = true
@@ -81,7 +81,7 @@ func TestRepairPreservesData(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if info, err := root.Lstat(managedRoot + "/printer_data/config/backups"); err != nil || !info.IsDir() || info.Mode().Perm() != 0750 {
+	if info, err := root.Lstat(managedRoot + "/printer_data/config/backups"); err != nil || info.Mode() != os.ModeDir|os.ModeSetgid|os.ModeSticky|0770 {
 		t.Fatalf("config backups = %v, %v", info, err)
 	}
 	content, err := root.ReadFile(cfg)
