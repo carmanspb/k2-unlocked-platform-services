@@ -91,7 +91,7 @@ func readConfig(path string) (config, error) {
 		ResultTimeoutMS: 2000, ModelLoadTimeoutMS: 2000,
 		CaptureMaxFrames: 512, CPUTicksPerSecond: 100,
 		PrintStartMethod: "print_watch.print_start", LayerStartMethod: "print_watch.layer_start",
-		PrintEndMethod: "print_watch.print_end", PrintThreshold: 0.75,
+		PrintEndMethod: "print_watch.print_end", PrintThreshold: 0.67,
 		PrintInferenceTimeoutMS: maxPrintInferenceTimeoutMS,
 		MinLayerMS:              10000, CaptureIntervalMS: 5000,
 		NoExtrusionResultURL: "http://127.0.0.1:7125/printer/print_watch/no_extrusion",

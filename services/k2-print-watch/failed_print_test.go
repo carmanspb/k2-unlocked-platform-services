@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
+	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -73,7 +76,7 @@ func TestFailedPrintRecoversActiveJobFromKlipperStatus(t *testing.T) {
 	if err := os.WriteFile(model+"-manifest.json", []byte(manifest), 0600); err != nil {
 		t.Fatal(err)
 	}
-	// Two probabilities of 0.875 must pass the deployed 0.75 threshold.
+	// Two probabilities of 0.875 must pass an explicit 0.75 override.
 	runner := filepath.Join(dir, "runner")
 	if err := os.WriteFile(runner, []byte("#!/bin/sh\nprintf 'R\\000\\000\\140\\077\\000\\000\\140\\077'\nsleep 2\n"), 0755); err != nil {
 		t.Fatal(err)
@@ -509,5 +512,74 @@ func waitForPrintState(t *testing.T, ready func() bool) {
 			t.Fatal("timed out waiting for Print Watch recovery")
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestFailedPrintConfirmationBoundary(t *testing.T) {
+	// Adjacent wire float32 values straddle the configured decimal threshold.
+	hit := float32(.67)
+	below := math.Nextafter32(hit, 0)
+	for _, tc := range []struct {
+		name           string
+		first, second  float32
+		frames, alerts int
+	}{
+		{"below", below, hit, 1, 0},
+		{"confirmation below", hit, below, 2, 0},
+		{"confirmed", hit, hit, 2, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := readConfig("config.cfg")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var calls atomic.Int32
+			camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Content-Type", "image/jpeg")
+				_, _ = w.Write([]byte{0xff, 0xd8, 0xff, 0xd9})
+			}))
+			defer camera.Close()
+			dir := t.TempDir()
+			c.PrintModelPath = filepath.Join(dir, "failed-print")
+			c.RunnerPath = filepath.Join(dir, "runner")
+			c.PrintCameraURL, c.PrintCameraNV12URL = camera.URL, ""
+			c.PrintCaptureDir = filepath.Join(dir, "captures")
+			c.PrintEnabled, c.PrintObserveOnly = true, true
+			c.PrintResultURL = camera.URL
+			for suffix, content := range map[string]string{".param": "fixture", ".bin": "fixture", "-manifest.json": `{"model_id":"failed-print","runtime_io":{"output_type":"failure_probability"}}`} {
+				if err := os.WriteFile(c.PrintModelPath+suffix, []byte(content), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			script := "#!/bin/sh\nprintf 'R"
+			for _, score := range []float32{tc.first, tc.second} {
+				for _, b := range binary.LittleEndian.AppendUint32(nil, math.Float32bits(score)) {
+					script += fmt.Sprintf("\\%03o", b)
+				}
+			}
+			if err := os.WriteFile(c.RunnerPath, []byte(script+"'\nexec sleep 10\n"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			s := newService(c)
+			if started, err := s.printStart(); err != nil || !started {
+				t.Fatalf("start: %v %v", started, err)
+			}
+			defer func() { _ = s.printEnd(context.Background()) }()
+			if !s.layerStart() {
+				t.Fatal("layer rejected")
+			}
+			waitForPrintState(t, func() bool {
+				status := s.status().FailedPrint
+				return status.Frames >= tc.frames && status.Alerts >= tc.alerts
+			})
+			if err := s.printEnd(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			got := s.status().FailedPrint
+			if got.Frames != tc.frames || int(calls.Load()) != tc.frames || got.Alerts != tc.alerts || got.LastError != "" {
+				t.Fatalf("calls=%d status=%+v", calls.Load(), got)
+			}
+		})
 	}
 }

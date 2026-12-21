@@ -190,6 +190,20 @@ type settingChange struct {
 	old   []byte
 }
 
+// Recognize the one default-only Print Watch migration, including an
+// upgrade before the first scope state was recorded. Subsequent unrelated
+// updates must continue to follow the normal provisioning policy.
+func printThresholdUpgrade(entry plannedSetting, previous string) bool {
+	if entry.name != "k2-unlocked-services/print-watch.cfg" || entry.existing == nil {
+		return false
+	}
+	before := bytes.Replace(entry.content, []byte(newPrintThreshold), []byte(oldPrintThreshold), 1)
+	return !bytes.Equal(before, entry.content) && (previous == "" || previous == settingsDigest(before))
+}
+
+const oldPrintThreshold = "\nfailed_print_threshold=0.75\n"
+const newPrintThreshold = "\nfailed_print_threshold=0.67\n"
+
 func changesForScope(target *os.Root, plan []plannedSetting, previous map[string]string, explicit bool) ([]settingChange, map[string]string, error) {
 	var changes []settingChange
 	next := map[string]string{}
@@ -199,7 +213,8 @@ func changesForScope(target *os.Root, plan []plannedSetting, previous map[string
 		// These printer-local files contain user tuning or calibration and are not replaceable defaults.
 		preserved := entry.name == "k2-unlocked-services/timelapse.cfg" || entry.name == "printer-overrides.cfg" || entry.name == "cartographer.cfg"
 		changed := previous != nil && previous[entry.name] != "" && previous[entry.name] != digest
-		if entry.existing != nil && (preserved || (!changed && !(explicit && previous[entry.name] == ""))) {
+		migratePrint := printThresholdUpgrade(entry, previous[entry.name])
+		if entry.existing != nil && !migratePrint && (preserved || (!changed && !(explicit && previous[entry.name] == ""))) {
 			continue
 		}
 		change := settingChange{entry: entry}
@@ -210,7 +225,12 @@ func changesForScope(target *os.Root, plan []plannedSetting, previous map[string
 				return nil, nil, fmt.Errorf("active settings changed before update: %s", entry.name)
 			}
 			change.old = old
-			if bytes.Equal(old, entry.content) {
+			if migratePrint {
+				// Only the exact bundled CFG line is a migration target.
+				// Preserve explicit overrides, legacy JSON and unrelated keys.
+				change.entry.content = bytes.Replace(old, []byte(oldPrintThreshold), []byte(newPrintThreshold), 1)
+			}
+			if bytes.Equal(old, change.entry.content) {
 				continue
 			}
 		}

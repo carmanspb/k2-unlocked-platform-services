@@ -191,6 +191,15 @@ then every 5 seconds. There is no Moonraker polling.
 Status and logs include the last completed layer duration, estimate, and
 planned capture offsets for tuning.
 
+The full-frame classifier-QAT INT8 model uses a default failure probability
+of 0.67. Bed debris still uses 0.75. Install the model with the matching
+Print Watch and application settings packages. The scoped update migrates
+the previous bundled `failed_print_threshold=0.75` line to 0.67, retaining
+the other live settings. An identical hand-written line is indistinguishable
+from that old default. A different value or explicit legacy JSON value wins.
+To retain 0.75, set it after the upgrade. With an FP32 rollback, restore the
+previous settings backup or explicitly set 0.75.
+
 If a score reaches `failed_print_threshold`, the service requests a second
 camera frame immediately after inference. It sends one empty JSON notification
 to `failed_print_result_url` only when the confirmation frame also crosses
