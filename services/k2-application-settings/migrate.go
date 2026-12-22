@@ -200,22 +200,30 @@ func (plan *legacyMovePlan) entry(from, to string) error {
 	return nil
 }
 
-// APK hooks may run before OpenRC has applied the new layout. Use the
-// config group for read access, but only the service owner may write here.
+// APK hooks can run before OpenRC has applied the new layout. The sticky
+// bit protects owner-created archives alongside runtime config backups.
 func prepareBackups(config *os.Root) (*os.Root, error) {
 	parent, err := config.Stat(".")
 	if err != nil {
 		return nil, err
 	}
-	dir, err := privateStateDirectory(config, "backups")
+	if err := config.Mkdir("backups", 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, err
+	}
+	dir, err := bootfile.OpenDir(config, "backups")
 	if err != nil {
 		return nil, err
+	}
+	info, err := dir.Stat(".")
+	if err != nil || !safeBackupDirectory(info) {
+		dir.Close()
+		return nil, errors.Join(err, errors.New("unsafe config backups directory"))
 	}
 	if err := dir.Chown(".", -1, int(parent.Sys().(*syscall.Stat_t).Gid)); err != nil {
 		dir.Close()
 		return nil, err
 	}
-	if err := dir.Chmod(".", 0750); err != nil {
+	if err := dir.Chmod(".", sharedBackupMode); err != nil {
 		dir.Close()
 		return nil, err
 	}

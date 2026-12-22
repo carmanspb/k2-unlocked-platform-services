@@ -69,8 +69,10 @@ Include `.k2-unlocked/system/platform` in the layout and leave
 `web-current` to the web selection step.
 
 The assembled layout creates `printer_data/config/backups/` as
-`root:k2-config` with mode `0750`. The parent stays group-writable for
-configuration edits. [K2 Application Settings](k2-application-settings.md)
+`root:k2-config` with mode `3770`. Klipper and Moonraker write their
+configuration backups here. The setgid bit assigns new entries to
+`k2-config`, and the sticky bit protects entries from removal by other
+service accounts. [K2 Application Settings](k2-application-settings.md)
 publishes verified archives with mode `0640` for Moonraker to read.
 
 ## OpenRC and sockets

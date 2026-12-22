@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strings"
 	"syscall"
@@ -19,6 +20,14 @@ import (
 type archiveEntry struct {
 	typeflag byte
 	digest   [sha256.Size]byte
+}
+
+const sharedBackupMode = fs.ModeSetgid | fs.ModeSticky | 0770
+
+func safeBackupDirectory(info fs.FileInfo) bool {
+	mode := info.Mode()
+	return int(info.Sys().(*syscall.Stat_t).Uid) == os.Geteuid() &&
+		(mode.Perm()&0022 == 0 || mode == fs.ModeDir|sharedBackupMode)
 }
 
 func archiveTree(root *os.Root, prefix string, writer *tar.Writer, contents map[string]archiveEntry, include func(string) bool) (int, error) {
@@ -178,8 +187,8 @@ func backupConfigTreeSelected(target, backups *os.Root, previous, prefix string,
 		return err
 	}
 	owner := info.Sys().(*syscall.Stat_t)
-	if int(owner.Uid) != os.Geteuid() || info.Mode().Perm()&0022 != 0 {
-		return errors.New("config backups directory must be privately writable by the service owner")
+	if !safeBackupDirectory(info) {
+		return errors.New("config backups directory must be owner-writable or protected by the sticky bit")
 	}
 	temp := ".k2-backup-" + rand.Text()
 	file, err := backups.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)

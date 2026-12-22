@@ -120,12 +120,15 @@ func lookupGroup(name string) (string, error) {
 
 func directoryMode(value string) (fs.FileMode, error) {
 	bits, err := strconv.ParseUint(value, 8, 12)
-	if err != nil || len(value) != 4 || bits & ^uint64(02777) != 0 || value[0] != '0' && value[0] != '2' {
+	if err != nil || len(value) != 4 || bits & ^uint64(03777) != 0 {
 		return 0, fmt.Errorf("invalid directory mode %q", value)
 	}
 	mode := fs.FileMode(bits & 0777)
 	if bits&02000 != 0 {
 		mode |= fs.ModeSetgid
+	}
+	if bits&01000 != 0 {
+		mode |= fs.ModeSticky
 	}
 	return mode, nil
 }

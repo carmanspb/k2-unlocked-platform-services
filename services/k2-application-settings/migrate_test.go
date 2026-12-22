@@ -215,9 +215,9 @@ func checkBackupPermissions(t *testing.T, f versionFixture, current string) {
 		stat := info.Sys().(*syscall.Stat_t)
 		want := os.FileMode(0640)
 		if name == "backups" {
-			want = 0750
+			want = os.ModeDir | sharedBackupMode
 		}
-		if int(stat.Uid) != os.Geteuid() || stat.Gid != parent.Sys().(*syscall.Stat_t).Gid || info.Mode().Perm() != want {
+		if int(stat.Uid) != os.Geteuid() || stat.Gid != parent.Sys().(*syscall.Stat_t).Gid || info.Mode() != want {
 			t.Fatal("wrong backup ownership or mode", name, info)
 		}
 	}
