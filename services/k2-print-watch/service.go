@@ -54,6 +54,7 @@ type metrics struct {
 	DurationMS        int64        `json:"duration_ms,omitempty"`
 	UnloadMS          int64        `json:"unload_ms,omitempty"`
 	CaptureDir        string       `json:"capture_dir,omitempty"`
+	AlertCaptureDir   string       `json:"alert_capture_dir,omitempty"`
 	NotifyRequestedAt string       `json:"notify_requested_at,omitempty"`
 	NotifyCompletedAt string       `json:"notify_completed_at,omitempty"`
 	NotifyAccepted    bool         `json:"notify_accepted"`

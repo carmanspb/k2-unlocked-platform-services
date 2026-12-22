@@ -25,6 +25,8 @@ func (s *service) monitor(ctx context.Context, cancel context.CancelFunc, done c
 	var loopErr error
 	defer func() { s.finishMonitor(done, runner, startedAt, capture, loopErr) }()
 	warnings := 0
+	var previousWarning []byte
+	alertCapturePending := s.config.AlertCaptureDir != "" && capture == nil
 	for number := 1; ctx.Err() == nil; number++ {
 		frameData, nv12, requestedAt, receivedAt, err := s.nextFrame(ctx, capture != nil,
 			s.config.CameraURL, s.config.CameraNV12URL)
@@ -46,17 +48,40 @@ func (s *service) monitor(ctx context.Context, cancel context.CancelFunc, done c
 		s.recordFrame(&state, frame)
 		if frame.Score < s.config.Threshold {
 			warnings = 0
+			previousWarning = nil
 			continue
 		}
 		warnings++
+		if warnings == 1 && alertCapturePending {
+			previousWarning = frameData
+		}
 		if warnings == 2 {
 			loopErr = s.reportDetection(ctx, startedAt, frame)
+			if alertCapturePending {
+				alertCapturePending = false
+				s.saveAlertCapture([2][]byte{previousWarning, frameData})
+				previousWarning = nil
+			}
 			if !s.config.ObserveOnly {
 				return
 			}
 			warnings = 0
 		}
 	}
+}
+
+func (s *service) saveAlertCapture(frames [2][]byte) {
+	s.mu.Lock()
+	alert := s.metrics
+	s.mu.Unlock()
+	dir, err := saveNV12Alert(s.config.AlertCaptureDir, s.config.Threshold, alert, frames)
+	if err != nil {
+		log.Printf("bed debris alert capture failed: %v", err)
+		return
+	}
+	s.mu.Lock()
+	s.metrics.AlertCaptureDir = dir
+	s.mu.Unlock()
 }
 
 func (s *service) nextFrame(ctx context.Context, captureJPEG bool, jpegURL, nv12URL string) ([]byte, bool, time.Time, time.Time, error) {
