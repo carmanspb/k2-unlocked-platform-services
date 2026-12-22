@@ -18,7 +18,7 @@ and boot cleanup services.
 | 3 | [k2-dev-wifi](k2-dev-wifi.md) | `k2-data-layout` for verified UDISK and `k2-network` for baseline interface settings | Prepare the staged Wi-Fi profile and radio before Alpine networking starts. Keep the baseline settings when no profile was staged. | One-shot on every boot | — | Yes | — | — |
 | 4 | [k2-ssh-prepare](k2-network.md#ssh-startup) | `k2-data-layout`. Ordered after Alpine networking and before Dropbear. | Prepare persistent Dropbear credentials independently of network startup. | One-shot when started as an SSH dependency | — | — | — | Required by Dropbear in the assembled trial image |
 | 5 | [k2-print-watch](k2-print-watch.md) | Ordered after Camera and Moonraker; no SSH dependency | Receive bed-rise and print-layer events, request camera snapshots, and manage one inference model at a time. | Enabled at boot and stays running; detection features are controlled separately | — | — | — | Yes |
-| 5 | [k2-timelapse](k2-timelapse.md) | Requires Application Settings and starts after Camera and Moonraker | Save selected H.264 keyframes and finalize completed recordings. | Starts at boot with capture off by default | — | — | — | Yes |
+| 5 | [k2-timelapse](k2-timelapse.md) | Requires Application Settings and starts after Camera and Moonraker | Capture layer starts and long-layer samples within a storage budget, then assemble or retry queued recordings. | Starts at boot with capture off by default | — | — | — | Yes |
 
 Creality Bridge stages LAN G-code uploads on UDISK before passing them to
 Moonraker. See [the storage layout](k2-data-layout.md#layout-file) for the

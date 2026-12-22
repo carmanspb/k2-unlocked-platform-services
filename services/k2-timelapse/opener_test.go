@@ -33,7 +33,7 @@ func TestPackagedOpenerCutsToOriginalFrameAtOneSecond(t *testing.T) {
 				t.Fatal(err)
 			}
 			j := job{Filename: "print.gcode", path: jobDir}
-			if err := j.appendFrame(1, raw); err != nil {
+			if err := j.appendFrame(sample{layer: 1}, raw); err != nil {
 				t.Fatal(err)
 			}
 			if err := r.finalize(&j); err != nil {

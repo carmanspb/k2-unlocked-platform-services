@@ -10,26 +10,29 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
 // A single consumer serializes renders. Only service shutdown or a timeout
 // cancels FFmpeg. New prints own independent scratch directories.
-func (r *recorder) renderer() {
+func (r *recorder) renderer(manualRetry <-chan os.Signal) {
 	for {
 		select {
 		case <-r.ctx.Done():
 			return
 		case <-r.render:
+		case <-manualRetry:
 		}
 		for attempt := 0; attempt < 3; attempt++ {
-			if !r.processQueue() {
+			if !r.processQueue() || attempt == 2 {
 				break
 			}
 			select {
 			case <-r.ctx.Done():
 				return
 			case <-time.After(time.Minute):
+			case <-manualRetry:
 			}
 		}
 	}
@@ -57,6 +60,11 @@ func (r *recorder) processQueue() bool {
 			if r.ctx.Err() != nil {
 				return false
 			}
+			if errors.Is(err, errNoRecordingSpace) || errors.Is(err, syscall.ENOSPC) {
+				log.Print("timelapse frames retained. Free space and run: rc-service k2-timelapse retry")
+				retry = true
+				continue
+			}
 			info, e := os.Stat(filepath.Join(path, "metadata.json"))
 			if e != nil {
 				info, e = entry.Info()
@@ -74,12 +82,16 @@ func (r *recorder) processQueue() bool {
 }
 
 func (r *recorder) finalize(j *job) error {
+	fps := r.config.fps
+	if j.Plan != nil {
+		fps = j.Plan.FPS
+	}
 	raw := filepath.Join(j.path, "video.h264")
-	opener, err := openingFrames(raw, r.config.fps)
+	opener, err := openingFrames(raw, fps)
 	if err != nil {
 		return fmt.Errorf("read timelapse video header: %w", err)
 	}
-	if err := space(j.path, j.Bytes+2*int64(len(opener))); err != nil {
+	if err := space(j.path, renderSpaceFactor*(j.Bytes+int64(len(opener)))); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(r.ctx, 5*time.Minute)
@@ -96,7 +108,7 @@ func (r *recorder) finalize(j *job) error {
 			coverReady = true
 		}
 	}
-	rate := strconv.Itoa(r.config.fps)
+	rate := strconv.Itoa(fps)
 	args := []string{"-nostdin", "-v", "error", "-y",
 		"-threads", "2", "-framerate", rate, "-f", "h264", "-i", raw}
 	videoStream, coverStream := "0:v:0", "1:v:0"
@@ -110,7 +122,7 @@ func (r *recorder) finalize(j *job) error {
 			return fmt.Errorf("stage timelapse opener: %w", err)
 		}
 		defer os.Remove(openerFile)
-		framesExpected += r.config.fps
+		framesExpected += fps
 		// Decode the two formats independently so the transition cannot reset
 		// frame timestamps. Normalize the range before concatenating and
 		// encode one avc1 stream for playback.
@@ -135,13 +147,25 @@ func (r *recorder) finalize(j *job) error {
 		args = append(args, "-map", coverStream, "-c:v:1", "copy", "-disposition:v:1", "attached_pic")
 	}
 	args = append(args, videoOptions...)
-	args = append(args, "-tag:v:0", "avc1", "-movflags", "+faststart", "-progress", "pipe:1", tmp)
+	renderLimit, err := usableSpace(j.path)
+	if err != nil {
+		return err
+	}
+	if renderLimit < renderSpaceFactor*(j.Bytes+int64(len(opener))) {
+		return errNoRecordingSpace
+	}
+	args = append(args, "-tag:v:0", "avc1", "-movflags", "+faststart",
+		"-fs", strconv.FormatInt(renderLimit, 10), "-progress", "pipe:1", tmp)
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	out, err := cmd.Output()
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
-			return fmt.Errorf("render failed: %w: %s", err, strings.TrimSpace(string(exit.Stderr)))
+			detail := strings.TrimSpace(string(exit.Stderr))
+			if strings.Contains(strings.ToLower(detail), syscall.ENOSPC.Error()) {
+				return fmt.Errorf("render failed: %w: %s", errNoRecordingSpace, detail)
+			}
+			return fmt.Errorf("render failed: %w: %s", err, detail)
 		}
 		return fmt.Errorf("render failed: %w", err)
 	}
@@ -153,10 +177,13 @@ func (r *recorder) finalize(j *job) error {
 		}
 	}
 	if frames != strconv.Itoa(framesExpected) || fields[len(fields)-1] != "progress=end" {
+		if info, err := os.Stat(tmp); err == nil && info.Size() >= renderLimit {
+			return errNoRecordingSpace
+		}
 		return fmt.Errorf("incomplete render: %s of %d frames", frames, framesExpected)
 	}
 	if j.LastFrameBytes == 0 {
-		if err := previewFromVideo(ctx, tmp, stagedCover, r.config.fps); err != nil {
+		if err := previewFromVideo(ctx, tmp, stagedCover, fps); err != nil {
 			log.Printf("create recovered timelapse preview for %q: %v", j.Filename, err)
 		} else {
 			coverReady = true

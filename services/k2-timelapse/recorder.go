@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -21,8 +22,60 @@ type job struct {
 	Last, Count    int
 	ByProgress     bool
 	Bytes          int64
-	LastFrameBytes int64 `json:",omitempty"`
+	LastFrameBytes int64        `json:",omitempty"`
+	Plan           *capturePlan `json:",omitempty"`
+	LayerFrames    int          `json:",omitempty"`
+	ExtraFrames    int          `json:",omitempty"`
+	LastProgress   int          `json:",omitempty"`
+	LastElapsed    float64      `json:",omitempty"`
 	path           string
+	full           bool
+}
+
+type capturePlan struct {
+	FPS, LayerFrames, ExtraFrames, NoLayerFrames, MinimumDuration int
+	Interval, NoLayerInterval, EstimatedSeconds                   float64
+	MaxBytes, EstimatedFrameBytes                                 int64
+	TimedFallback                                                 bool
+}
+
+const renderSpaceFactor = 2
+
+var errNoRecordingSpace = errors.New("insufficient timelapse space")
+
+func (c settings) plan(s stats, meta printMetadata, usableBytes int64) capturePlan {
+	plan := capturePlan{
+		FPS: c.fps, LayerFrames: max(0, min(1000000, meta.Layers)),
+		Interval: float64(c.longLayerInterval), MinimumDuration: c.minimumPrintDuration,
+		MaxBytes:            min(int64(c.maxCaptureMiB)<<20, usableBytes/(1+renderSpaceFactor)),
+		EstimatedFrameBytes: int64(c.estimatedKeyframeKiB) << 10,
+		EstimatedSeconds:    meta.Seconds, TimedFallback: meta.Seconds > 0,
+	}
+	if !s.withoutLayers() {
+		plan.LayerFrames = min(1000000, s.Info.Total)
+	}
+	frameSlots := plan.MaxBytes / plan.EstimatedFrameBytes
+	requested := float64(c.fallbackFrames)
+	if plan.TimedFallback {
+		requested = math.Ceil(meta.Seconds / plan.Interval)
+	}
+	plan.NoLayerFrames = int(min(requested, float64(frameSlots)))
+	plan.ExtraFrames = int(min(requested, float64(max(0, frameSlots-int64(plan.LayerFrames)))))
+	plan.NoLayerInterval = plan.extraInterval(plan.Interval, 0, plan.NoLayerFrames)
+	plan.Interval = plan.extraInterval(plan.Interval, 0, plan.ExtraFrames)
+	return plan
+}
+
+func (p capturePlan) extraInterval(interval, elapsed float64, remaining int) float64 {
+	if remaining <= 0 {
+		return interval
+	}
+	return max(interval, math.Ceil((p.EstimatedSeconds-elapsed)/float64(remaining)))
+}
+
+type sample struct {
+	layer, progress int
+	elapsed         float64
 }
 
 type recorder struct {
@@ -35,6 +88,13 @@ type recorder struct {
 	done             chan struct{}
 	render           chan struct{}
 	paused           bool
+	metadata         func(string) (printMetadata, error)
+	plannedFile      string
+	plan             *capturePlan
+	fileMetadata     printMetadata
+	duration         float64
+	captureLayer     int
+	capturingExtra   bool
 }
 
 func (r *recorder) stop() {
@@ -46,6 +106,9 @@ func (r *recorder) stop() {
 }
 
 func (r *recorder) update(s stats) {
+	if r.active != nil && r.active.Filename == s.Filename {
+		r.duration = max(r.duration, s.Elapsed)
+	}
 	switch s.State {
 	case "complete", "cancelled", "error":
 		if r.active != nil && r.active.Filename != s.Filename {
@@ -73,6 +136,17 @@ func (r *recorder) update(s stats) {
 				log.Printf("timelapse capture resumed for %q", s.Filename)
 				r.paused = false
 			}
+			if r.plannedFile != s.Filename {
+				r.plannedFile, r.fileMetadata, r.plan = s.Filename, printMetadata{}, nil
+				if r.metadata != nil {
+					metadata, err := r.metadata(s.Filename)
+					if err != nil {
+						log.Printf("read timelapse metadata for %q: %v", s.Filename, err)
+					} else {
+						r.fileMetadata = metadata
+					}
+				}
+			}
 			r.schedule(s)
 		}
 	default:
@@ -83,9 +157,13 @@ func (r *recorder) update(s stats) {
 func (r *recorder) finish(reason string) {
 	r.stop()
 	r.paused = false
+	r.plannedFile, r.plan = "", nil
 	if j := r.active; j != nil {
 		if j.Count == 0 {
 			log.Printf("timelapse ended for %q (%s) without frames", j.Filename, reason)
+			r.discard()
+		} else if j.Plan != nil && max(r.duration, j.LastElapsed) < float64(j.Plan.MinimumDuration) {
+			log.Printf("skipped timelapse for %q (%.0f active seconds, minimum %d)", j.Filename, max(r.duration, j.LastElapsed), j.Plan.MinimumDuration)
 			r.discard()
 		} else {
 			if err := os.Rename(j.path, filepath.Join(r.dir, "ready-"+filepath.Base(j.path))); err != nil {
@@ -96,6 +174,7 @@ func (r *recorder) finish(reason string) {
 			r.active = nil
 		}
 	}
+	r.duration = 0
 	r.queueRender()
 }
 
@@ -110,58 +189,128 @@ func (r *recorder) schedule(s stats) {
 	if !s.Started {
 		return
 	}
-	l := s.Info
-	fallback := s.withoutLayers()
-	if fallback {
-		l = &layers{Current: max(1, s.Progress), Total: r.config.frames(r.config.short)}
+	layer := 0
+	if !s.withoutLayers() && s.Info.Current > 0 && s.Info.Current <= s.Info.Total {
+		layer = s.Info.Current
 	}
-	if l.Current <= 0 || l.Current > l.Total || (!fallback && l.Current != 1 && l.Current%r.config.interval(l.Total) != 0) {
-		return
+	// A new layer takes priority over an outstanding extra request.
+	if r.cancel != nil && r.capturingExtra && layer > r.captureLayer {
+		r.stop()
 	}
-	// Never queue stale captures or stall the subscription behind camera I/O.
 	if r.cancel != nil {
 		select {
 		case <-r.done:
-			r.cancel()
-			r.cancel = nil
+			r.stop()
 		default:
 			return
 		}
 	}
-	if r.active == nil {
+
+	j := r.active
+	if j == nil {
+		j = &job{Filename: s.Filename}
+	}
+	plan := j.Plan
+	if plan == nil {
+		if r.plan == nil {
+			usable, err := usableSpace(r.dir)
+			if err != nil {
+				log.Printf("plan timelapse for %q: %v", j.Filename, err)
+				return
+			}
+			p := r.config.plan(s, r.fileMetadata, usable)
+			r.plan = &p
+			if p.MaxBytes < int64(r.config.maxCaptureMiB)<<20 {
+				log.Printf("available storage limits timelapse for %q to %.1f MiB of raw frames", j.Filename, float64(p.MaxBytes)/(1<<20))
+			}
+			if p.MaxBytes == 0 {
+				log.Printf("skip timelapse for %q: %v", j.Filename, errNoRecordingSpace)
+			}
+		}
+		plan = r.plan
+	}
+	if j.full || j.Bytes >= plan.MaxBytes {
+		return
+	}
+
+	shot := sample{elapsed: s.Elapsed}
+	lastLayer, lastProgress := j.Last, j.LastProgress
+	if j.ByProgress {
+		lastLayer, lastProgress = 0, j.Last
+	}
+	if layer > lastLayer {
+		shot.layer = layer
+	} else {
+		limit, interval := plan.ExtraFrames, plan.Interval
+		remainingLayers := max(0, plan.LayerFrames-j.LayerFrames)
+		if layer == 0 && lastLayer == 0 {
+			// Metadata can announce a layer total without live layer events.
+			// Until a layer arrives, keep the timed or progress fallback usable.
+			remainingLayers = 0
+			if plan.NoLayerFrames > 0 {
+				limit, interval = plan.NoLayerFrames, plan.NoLayerInterval
+			}
+		}
+		extrasLeft := limit - j.ExtraFrames
+		if j.Count > 0 && plan.EstimatedFrameBytes > 0 {
+			// Use the observed frame size if it exceeds the planning estimate.
+			frameBytes := max(plan.EstimatedFrameBytes, j.Bytes/int64(j.Count))
+			extrasLeft = int(min(int64(extrasLeft), (plan.MaxBytes-j.Bytes)/frameBytes-int64(remainingLayers)))
+		}
+		if extrasLeft <= 0 {
+			return
+		}
+		if extrasLeft < limit-j.ExtraFrames {
+			interval = plan.extraInterval(interval, j.LastElapsed, extrasLeft)
+		}
+		if layer == 0 && lastLayer == 0 && !plan.TimedFallback {
+			if !s.withoutLayers() && s.Elapsed < interval {
+				return
+			}
+			shot.progress = max(1, int(int64(s.Progress)*int64(limit)/int64(r.config.fallbackFrames)))
+			if shot.progress <= lastProgress {
+				return
+			}
+		} else if s.Elapsed-j.LastElapsed < interval && !(j.Count == 0 && s.withoutLayers()) {
+			return
+		}
+	}
+	if j.path == "" {
 		name, err := os.MkdirTemp(r.dir, "job-")
 		if err != nil {
 			log.Print(err)
 			return
 		}
-		r.active = &job{Filename: s.Filename, path: name}
+		j.path = name
+		r.active = j
 	}
-	if r.active.ByProgress != fallback {
-		if fallback && r.active.Count > 0 {
-			return
-		}
-		r.active.ByProgress = fallback
-		r.active.Last = 0
-	}
-	if l.Current <= r.active.Last {
-		return
-	}
+	j.Plan = plan
+	r.duration = max(r.duration, s.Elapsed)
 	ctx, cancel := context.WithCancel(r.ctx)
 	r.cancel = cancel
 	r.done = make(chan struct{})
-	go func(j *job, done chan struct{}) {
+	r.capturingExtra, r.captureLayer = shot.layer == 0, layer
+	go func(done chan struct{}) {
 		defer close(done)
 		data, err := keyframe(ctx, r.socket)
 		if err == nil && ctx.Err() == nil && r.enabled() {
-			err = j.appendFrame(l.Current, data)
+			err = j.appendFrame(shot, data)
 			if err == nil && j.Count == 1 {
-				log.Printf("timelapse capture started for %q (file progress fallback=%t)", j.Filename, fallback)
+				log.Printf("timelapse capture started for %q (%d layer frames, %d extra frames, %.0fs extra interval)",
+					j.Filename, plan.LayerFrames, plan.ExtraFrames, plan.Interval)
 			}
 		}
 		if err != nil && ctx.Err() == nil {
-			log.Printf("capture timelapse for %q at sample %d: %v", j.Filename, l.Current, err)
+			if errors.Is(err, syscall.ENOSPC) {
+				j.full = true
+			}
+			if j.full {
+				log.Printf("stopped timelapse capture for %q at %d saved frames: %v", j.Filename, j.Count, err)
+			} else {
+				log.Printf("capture timelapse for %q: %v", j.Filename, err)
+			}
 		}
-	}(r.active, r.done)
+	}(r.done)
 }
 
 func keyframe(ctx context.Context, socket string) ([]byte, error) {
@@ -186,20 +335,34 @@ func keyframe(ctx context.Context, socket string) ([]byte, error) {
 	return data, err
 }
 
-func space(path string, required int64) error {
+func usableSpace(path string) (int64, error) {
 	var fs syscall.Statfs_t
 	if err := syscall.Statfs(path, &fs); err != nil {
+		return 0, err
+	}
+	return max(0, int64(fs.Bavail)*int64(fs.Bsize)-(64<<20)), nil
+}
+
+func space(path string, required int64) error {
+	usable, err := usableSpace(path)
+	if err != nil {
 		return err
 	}
-	if int64(fs.Bavail)*int64(fs.Bsize) < required+(64<<20) {
-		return errors.New("insufficient recording space")
+	if usable < required {
+		return errNoRecordingSpace
 	}
 	return nil
 }
 
-func (j *job) appendFrame(layer int, data []byte) error {
+func (j *job) appendFrame(shot sample, data []byte) error {
+	if j.Plan != nil && int64(len(data)) > j.Plan.MaxBytes-j.Bytes {
+		j.full = shot.layer > 0
+		return errors.New("timelapse raw capture reached its storage limit")
+	}
 	// Reserve room for the finished copy as well as the raw stream.
-	if err := space(j.path, j.Bytes+2*int64(len(data))); err != nil {
+	frameBytes := int64(len(data))
+	if err := space(j.path, frameBytes+renderSpaceFactor*(j.Bytes+frameBytes)); err != nil {
+		j.full = errors.Is(err, errNoRecordingSpace)
 		return err
 	}
 	f, err := os.OpenFile(filepath.Join(j.path, "video.h264"), os.O_CREATE|os.O_WRONLY, 0600)
@@ -214,7 +377,17 @@ func (j *job) appendFrame(layer int, data []byte) error {
 		return err
 	}
 	next := *j
-	next.Last = layer
+	if next.ByProgress {
+		next.Last, next.LastProgress, next.ByProgress = 0, next.Last, false
+	}
+	if shot.layer > 0 {
+		next.Last = shot.layer
+		next.LayerFrames++
+	} else {
+		next.ExtraFrames++
+		next.LastProgress = max(next.LastProgress, shot.progress)
+	}
+	next.LastElapsed = shot.elapsed
 	next.Count++
 	next.LastFrameBytes = int64(len(data))
 	next.Bytes += next.LastFrameBytes
@@ -231,6 +404,8 @@ func (j *job) appendFrame(layer int, data []byte) error {
 	}
 	// Filename and path remain immutable while the subscription checks job identity.
 	j.Last, j.Count, j.Bytes, j.LastFrameBytes = next.Last, next.Count, next.Bytes, next.LastFrameBytes
+	j.ByProgress, j.LastProgress, j.LastElapsed = next.ByProgress, next.LastProgress, next.LastElapsed
+	j.LayerFrames, j.ExtraFrames = next.LayerFrames, next.ExtraFrames
 	return nil
 }
 

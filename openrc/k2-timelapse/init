@@ -10,6 +10,14 @@ respawn_period=60
 output_logger="/usr/bin/logger -t k2-timelapse"
 error_logger="$output_logger"
 umask=0027
+extra_started_commands="retry"
+description_retry="Retry assembling queued timelapses"
+
+retry() {
+    ebegin "Retrying queued timelapses"
+    supervise-daemon "$RC_SVCNAME" --signal USR1
+    eend $?
+}
 
 depend() {
     need k2-application-settings

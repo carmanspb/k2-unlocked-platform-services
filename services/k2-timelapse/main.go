@@ -1,4 +1,4 @@
-// k2-timelapse records compressed camera frames on selected layer changes.
+// k2-timelapse records compressed camera frames at layer starts and during long layers.
 package main
 
 import (
@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 	"syscall"
@@ -34,6 +35,7 @@ type stats struct {
 	Info     *layers
 	Progress int
 	Started  bool
+	Elapsed  float64
 }
 
 func (s *stats) merge(data json.RawMessage, config settings) (bool, error) {
@@ -51,11 +53,11 @@ func (s *stats) merge(data json.RawMessage, config settings) (bool, error) {
 		}
 	}
 	changed := s.Filename != previous.Filename || s.State != previous.State ||
-		s.Started != previous.Started || !sameLayers(s.Info, previous.Info)
+		s.Started != previous.Started || s.Elapsed != previous.Elapsed || !sameLayers(s.Info, previous.Info)
 	if progress := update.SD.Progress; progress != nil && *progress >= 0 && *progress <= 1 {
 		// Files without SET_PRINT_STATS_INFO still receive a short clip
 		// of samples, evenly spaced by G-code progress rather than wall time.
-		bucket := int(*progress * float64(config.frames(config.short)))
+		bucket := int(*progress * float64(config.fallbackFrames))
 		changed = changed || (s.State == "printing" && s.withoutLayers() && bucket != s.Progress)
 		s.Progress = bucket
 	}
@@ -87,6 +89,7 @@ func (s *stats) mergePrint(data json.RawMessage) error {
 		s.Info = nil
 		s.Progress = 0
 		s.Started = false
+		s.Elapsed = 0
 	}
 	if delta.Filename != nil {
 		s.Filename = *delta.Filename
@@ -96,6 +99,7 @@ func (s *stats) mergePrint(data json.RawMessage) error {
 	}
 	if delta.PrintDuration != nil && *delta.PrintDuration > 0 {
 		s.Started = true
+		s.Elapsed = max(s.Elapsed, *delta.PrintDuration)
 	}
 	if len(delta.Info) > 0 {
 		var info *layers
@@ -156,6 +160,32 @@ func nextUpdate(client *moonraker.Client) (json.RawMessage, error) {
 	}
 }
 
+type printMetadata struct {
+	Layers  int     `json:"layer_count"`
+	Seconds float64 `json:"estimated_time"`
+}
+
+func readPrintMetadata(ctx context.Context, socket, filename string) (printMetadata, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	if err != nil {
+		return printMetadata{}, err
+	}
+	defer conn.Close()
+	deadline, _ := ctx.Deadline()
+	if err = conn.SetDeadline(deadline); err != nil {
+		return printMetadata{}, err
+	}
+	data, err := moonraker.New(conn).Request(1, "server.files.metadata", map[string]string{"filename": filename})
+	if err != nil {
+		return printMetadata{}, err
+	}
+	var metadata printMetadata
+	err = json.Unmarshal(data, &metadata)
+	return metadata, err
+}
+
 func captureEnabled(root *os.Root) (bool, error) {
 	info, err := root.Lstat(enableMarker)
 	if errors.Is(err, os.ErrNotExist) {
@@ -179,7 +209,9 @@ func main() {
 		log.Fatal(err)
 	}
 	defer root.Close()
-	r := recorder{config: loadSettings(root), ctx: ctx, dir: scratch, out: library, socket: cameraSocket, enabled: func() bool {
+	r := recorder{config: loadSettings(root), ctx: ctx, dir: scratch, out: library, socket: cameraSocket, metadata: func(filename string) (printMetadata, error) {
+		return readPrintMetadata(ctx, printerSocket, filename)
+	}, enabled: func() bool {
 		enabled, err := captureEnabled(root)
 		if err != nil {
 			log.Printf("read timelapse switch: %v", err)
@@ -191,7 +223,10 @@ func main() {
 	r.render = make(chan struct{}, 1)
 	r.queueRender()
 	done := make(chan struct{})
-	go func() { defer close(done); r.renderer() }()
+	retry := make(chan os.Signal, 1)
+	signal.Notify(retry, syscall.SIGUSR1)
+	defer signal.Stop(retry)
+	go func() { defer close(done); r.renderer(retry) }()
 	defer func() { cancel(); <-done }()
 	defer r.stop()
 	moonraker.Serve(ctx, printerSocket, r.listen, r.stop)
