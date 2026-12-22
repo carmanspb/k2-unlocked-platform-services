@@ -362,15 +362,31 @@ func TestPrintWatchFallbackAndLayerHandoff(t *testing.T) {
 			t.Fatal("missing camera request")
 		}
 	}
-	send("print_watch.print_start")
+	if err := a.dispatch(c, rpcMessage{
+		ID:     []byte(`"chamber-light-subscribe"`),
+		Result: []byte(`{"status":{"print_watch":{"print_active":true},"print_stats":{"state":"printing","info":{"current_layer":3,"total_layer":22}}}}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
 	defer a.service.printEnd(context.Background())
 	waitFrame()
 	waitFrame()
 	if got := a.service.status().FailedPrint; got.Layers != 0 || !got.Monitoring {
 		t.Fatalf("fallback: %+v", got)
 	}
-	send("print_watch.layer_start")
+	layer := func(current int) {
+		t.Helper()
+		if err := a.dispatch(c, rpcMessage{
+			Method: "notify_status_update",
+			Params: []byte(fmt.Sprintf(`[{"print_stats":{"info":{"current_layer":%d,"total_layer":22}}},10]`, current)),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	layer(4)
 	waitFrame()
+	layer(4)
+	layer(3)
 	if got := a.service.status().FailedPrint; got.Layers != 1 {
 		t.Fatalf("layer: %+v", got)
 	}
@@ -383,6 +399,11 @@ func TestPrintWatchFallbackAndLayerHandoff(t *testing.T) {
 	waitFrame()
 	if got := a.service.status().FailedPrint; got.Layers != 1 || got.Frames < 4 {
 		t.Fatalf("stalled layer: %+v", got)
+	}
+	layer(5)
+	waitFrame()
+	if got := a.service.status().FailedPrint; got.Layers != 2 || got.LastLayerMS <= 0 {
+		t.Fatalf("adaptive layer timing: %+v", got)
 	}
 	send("print_watch.print_end")
 	if a.service.status().FailedPrint.Active {

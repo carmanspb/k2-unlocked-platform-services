@@ -12,7 +12,7 @@ func (a *agent) subscribeLight() error {
 		chamberLight:  {"value"},
 		motionObject:  {"sample"},
 		"print_watch": {"print_active"},
-		"print_stats": {"state"},
+		"print_stats": {"state", "info"},
 	}
 	return a.Write(map[string]any{
 		"jsonrpc": "2.0", "id": "chamber-light-subscribe",

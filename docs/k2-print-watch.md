@@ -160,22 +160,27 @@ Reading a switch or changing its value leaves the OpenRC service running.
 The Moonraker feature methods and K2 System relay continue to serve older
 touchscreen builds.
 
-Print Watch registers the configured `failed_print_start_method`,
-`failed_print_layer_method`, and `failed_print_end_method` with Moonraker.
-The defaults are `print_watch.print_start`, `print_watch.layer_start`, and
-`print_watch.print_end`. When reading saved settings, the service maps the
-previous defaults (`print_watch.print_started`, `print_watch.layer_started`,
-and `print_watch.print_ended`) to these names in memory. Other custom names
-remain unchanged. Upgrading or rolling back leaves the saved file intact.
+Print Watch registers `failed_print_start_method` and
+`failed_print_end_method` with Moonraker. They default to
+`print_watch.print_start` and `print_watch.print_end`. The service maps the
+old bundled names `print_watch.print_started` and `print_watch.print_ended`
+to these defaults in memory. It accepts the retired
+`failed_print_layer_method` setting in saved configurations for upgrades and
+rollbacks.
+
+For layer timing, Print Watch subscribes to Klipper's `print_stats.info`
+through Moonraker. It uses the layer in the initial snapshot as a baseline.
+Each subsequent increase in `current_layer` while printing triggers the
+adaptive scheduler once.
 
 Klipper sends print start after homing and heating and print end on completion
 or cancellation. When detection is enabled, print start loads the model.
-Until the first layer notification, the service captures a frame every
+Until the first layer advance, the service captures a frame every
 `failed_print_capture_interval_ms` (5 seconds by default), beginning one
 interval after the monitor starts. Timed captures leave the layer count and
 duration history unchanged. No slicer metadata or position tracking is required.
 
-A layer-start notification replaces the timer schedule and triggers an
+A layer advance replaces the timer schedule and triggers an
 immediate capture. After a completed layer, the service retains up to four
 recent durations and uses the shortest as its next estimate. If the estimate
 is at least `failed_print_min_layer_ms`, it divides the estimated duration
@@ -183,7 +188,7 @@ into equal intervals as close as possible to `failed_print_capture_interval_ms`
 (within 80–120% of that interval), excluding the predicted end. For example,
 with 10 and 5 seconds, an estimate of 9 seconds schedules one capture at 0;
 10 seconds schedules 0 and 5; 13 seconds schedules 0, 4.33, and 8.67.
-The next layer event cancels the old schedule. If notifications stop, timed
+The next layer advance cancels the old schedule. If layers stop advancing, timed
 captures resume one interval past the predicted end, at least
 `failed_print_min_layer_ms` after the last layer start. For a first layer
 with no duration history, this means 10 seconds after its start by default,

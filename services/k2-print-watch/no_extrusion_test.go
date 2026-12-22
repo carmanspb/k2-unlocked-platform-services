@@ -163,7 +163,8 @@ func TestNoExtrusionUsesExistingSubscription(t *testing.T) {
 	objects := request.Params.Objects
 	if request.Method != "printer.objects.subscribe" ||
 		strings.Join(objects[motionObject], ",") != "sample" ||
-		strings.Join(objects[chamberLight], ",") != "value" {
+		strings.Join(objects[chamberLight], ",") != "value" ||
+		strings.Join(objects["print_stats"], ",") != "state,info" {
 		t.Fatalf("unexpected subscription: %s", data)
 	}
 }
