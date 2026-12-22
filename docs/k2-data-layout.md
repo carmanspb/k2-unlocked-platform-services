@@ -41,6 +41,13 @@ For an image that runs [application settings](k2-application-settings.md),
 also declare its destination root and each parent directory needed by
 `settings.json`.
 
+On assembled firmware, the layout prepares
+`/mnt/UDISK/.k2-unlocked/system/creality-bridge-state/` for Creality Bridge.
+Bridge creates `lan-uploads/` inside it when it first stages a LAN G-code
+upload. It removes the staging file when the request finishes. Moonraker
+saves the accepted G-code in the shared G-code directory. To change the
+staging path, set `upload_directory` under `[lan]` in `creality-bridge.cfg`.
+
 ## Startup and repair
 
 OpenRC starts this one-shot after `localmount`. The job validates the
