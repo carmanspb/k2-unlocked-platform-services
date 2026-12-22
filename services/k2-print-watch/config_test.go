@@ -62,7 +62,7 @@ func TestConfigurableEndpoints(t *testing.T) {
 func TestCFGDefaultAndValidation(t *testing.T) {
 	c, err := readConfig("config.cfg")
 	if err != nil || c.FeatureMethod != "print_watch_feature_get" || c.Threshold != 0.75 || c.PrintThreshold != 0.67 || c.Enabled || c.NoExtrusionEnabled ||
-		c.PrintStartMethod != "print_watch.print_start" || c.LayerStartMethod != "print_watch.layer_start" ||
+		c.PrintStartMethod != "print_watch.print_start" ||
 		c.PrintEndMethod != "print_watch.print_end" || c.MinLayerMS != 10000 || c.CaptureIntervalMS != 5000 || c.PrintEnabled ||
 		c.CameraNV12URL == "" || c.PrintCameraNV12URL == "" ||
 		c.InferenceTimeoutMS != 2000 || c.PrintInferenceTimeoutMS != 5000 {
@@ -116,8 +116,8 @@ failed_print_end_method=print_watch.print_ended
 		if err != nil {
 			t.Fatal(err)
 		}
-		if c.PrintStartMethod != test.want || c.LayerStartMethod != "print_watch.layer_start" || c.PrintEndMethod != "print_watch.print_end" {
-			t.Fatalf("unexpected methods: %s %s %s", c.PrintStartMethod, c.LayerStartMethod, c.PrintEndMethod)
+		if c.PrintStartMethod != test.want || c.PrintEndMethod != "print_watch.print_end" {
+			t.Fatalf("unexpected methods: %s %s", c.PrintStartMethod, c.PrintEndMethod)
 		}
 	}
 }

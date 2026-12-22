@@ -45,7 +45,6 @@ type config struct {
 	Enabled            bool    `json:"enabled"`
 	ObserveOnly        bool    `json:"observe_only"`
 	PrintStartMethod   string  `json:"failed_print_start_method"`
-	LayerStartMethod   string  `json:"failed_print_layer_method"`
 	PrintEndMethod     string  `json:"failed_print_end_method"`
 	PrintCameraURL     string  `json:"failed_print_camera_url"`
 	PrintCameraNV12URL string  `json:"failed_print_camera_nv12_url"`
@@ -71,6 +70,9 @@ type config struct {
 	NoExtrusionMaxAge       float64 `json:"no_extrusion_max_sample_age_seconds"`
 	NoExtrusionReverseMM    float64 `json:"no_extrusion_max_reverse_mm"`
 	NoExtrusionMaxRate      float64 `json:"no_extrusion_max_travel_mm_per_second"`
+
+	// Retained for decoding saved CFG and JSON configurations.
+	LegacyLayerStartMethod string `json:"failed_print_layer_method"`
 }
 
 func readConfig(path string) (config, error) {
@@ -91,8 +93,8 @@ func readConfig(path string) (config, error) {
 		CameraTimeoutMS: 2000, InferenceTimeoutMS: 2000,
 		ResultTimeoutMS: 2000, ModelLoadTimeoutMS: 2000,
 		CaptureMaxFrames: 512, CPUTicksPerSecond: 100,
-		PrintStartMethod: "print_watch.print_start", LayerStartMethod: "print_watch.layer_start",
-		PrintEndMethod: "print_watch.print_end", PrintThreshold: 0.67,
+		PrintStartMethod: "print_watch.print_start",
+		PrintEndMethod:   "print_watch.print_end", PrintThreshold: 0.67,
 		PrintInferenceTimeoutMS: maxPrintInferenceTimeoutMS,
 		MinLayerMS:              10000, CaptureIntervalMS: 5000,
 		NoExtrusionResultURL: "http://127.0.0.1:7125/printer/print_watch/no_extrusion",
@@ -119,9 +121,6 @@ func readConfig(path string) (config, error) {
 	// Existing UDISK configurations retain the old bundled names on upgrade.
 	if c.PrintStartMethod == "print_watch.print_started" {
 		c.PrintStartMethod = "print_watch.print_start"
-	}
-	if c.LayerStartMethod == "print_watch.layer_started" {
-		c.LayerStartMethod = "print_watch.layer_start"
 	}
 	if c.PrintEndMethod == "print_watch.print_ended" {
 		c.PrintEndMethod = "print_watch.print_end"
@@ -166,7 +165,7 @@ func readConfig(path string) (config, error) {
 		}
 	}
 	methods := []string{c.StartMethod, c.EndMethod, c.StatusMethod, c.FeatureMethod, c.EnabledMethod,
-		c.ProbeMethod, c.PrintStartMethod, c.LayerStartMethod, c.PrintEndMethod}
+		c.ProbeMethod, c.PrintStartMethod, c.PrintEndMethod}
 	seen := make(map[string]bool)
 	for _, name := range methods {
 		if name == "" || seen[name] {

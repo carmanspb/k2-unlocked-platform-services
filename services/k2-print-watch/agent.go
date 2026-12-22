@@ -19,6 +19,7 @@ type agent struct {
 	lightRestoreFor  *float64
 	printWatchActive *bool
 	printState       *string
+	lastPrintLayer   int
 }
 
 func (a *agent) register(c config) error {
@@ -32,7 +33,7 @@ func (a *agent) register(c config) error {
 	}); err != nil {
 		return err
 	}
-	for id, method := range []string{c.StartMethod, c.EndMethod, c.PrintStartMethod, c.LayerStartMethod, c.PrintEndMethod} {
+	for id, method := range []string{c.StartMethod, c.EndMethod, c.PrintStartMethod, c.PrintEndMethod} {
 		if _, err := a.Request(id+2, "connection.register_remote_method", map[string]any{"method_name": method}); err != nil {
 			return err
 		}
@@ -121,8 +122,6 @@ func (a *agent) dispatch(c config, msg rpcMessage) error {
 		var started bool
 		started, err = a.service.printStart()
 		value = map[string]bool{"started": started}
-	case c.LayerStartMethod:
-		value = map[string]bool{"accepted": a.service.layerStart()}
 	case c.PrintEndMethod:
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		err = a.service.printEnd(ctx)
@@ -213,6 +212,9 @@ func (a *agent) updateSubscribedPrint(raw json.RawMessage, snapshot bool) error 
 		} `json:"print_watch"`
 		Stats struct {
 			State *string `json:"state"`
+			Info  struct {
+				CurrentLayer int `json:"current_layer"`
+			} `json:"info"`
 		} `json:"print_stats"`
 	}
 	if json.Unmarshal(raw, &status) != nil {
@@ -220,6 +222,7 @@ func (a *agent) updateSubscribedPrint(raw json.RawMessage, snapshot bool) error 
 	}
 	if snapshot {
 		a.printWatchActive, a.printState = nil, nil
+		a.lastPrintLayer = status.Stats.Info.CurrentLayer
 	}
 	if status.Watch.Active != nil {
 		a.printWatchActive = status.Watch.Active
@@ -227,26 +230,39 @@ func (a *agent) updateSubscribedPrint(raw json.RawMessage, snapshot bool) error 
 	if status.Stats.State != nil {
 		a.printState = status.Stats.State
 	}
-	if a.printWatchActive == nil || a.printState == nil ||
-		(status.Watch.Active == nil && status.Stats.State == nil) {
+	if a.printWatchActive == nil || a.printState == nil {
 		return nil
 	}
-	switch state := *a.printState; {
-	case !*a.printWatchActive || (state != "printing" && state != "paused"):
-		return a.endSubscribedPrint()
-	case state == "printing":
-		started, err := a.service.printStart()
+	state := *a.printState
+	lifecycleUpdate := status.Watch.Active != nil || status.Stats.State != nil
+	if !*a.printWatchActive || (state != "printing" && state != "paused") {
+		if lifecycleUpdate {
+			return a.endSubscribedPrint()
+		}
+		return nil
+	}
+	started := false
+	if lifecycleUpdate && state == "printing" {
+		var err error
+		started, err = a.service.printStart()
 		if err != nil {
 			log.Printf("failed print monitoring could not reattach: %v", err)
 		}
-		if started {
-			return a.restoreLight()
+	}
+	if current := status.Stats.Info.CurrentLayer; current > a.lastPrintLayer {
+		a.lastPrintLayer = current
+		if state == "printing" {
+			a.service.layerStart()
 		}
+	}
+	if started {
+		return a.restoreLight()
 	}
 	return nil
 }
 
 func (a *agent) endSubscribedPrint() error {
+	a.lastPrintLayer = 0
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	return a.service.printEnd(ctx)
