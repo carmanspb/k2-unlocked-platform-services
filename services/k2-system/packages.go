@@ -317,7 +317,7 @@ func (p *platform) outsidePackageUpdate(run method) method {
 	return func(ctx context.Context, data json.RawMessage) (any, *control.APIError) {
 		state, err := p.currentPackages()
 		if err != nil || state.Updating || p.firmware.active() {
-			return nil, apiError("busy", "Wait for the package update to finish.")
+			return nil, apiError("busy", "Wait for the software update to finish.")
 		}
 		return run(ctx, data)
 	}
