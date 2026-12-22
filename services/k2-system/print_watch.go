@@ -10,7 +10,17 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/carmanspb/k2-unlocked-platform-services/internal/control"
 )
+
+func (p *platform) localPrintWatchMethod(name string) method {
+	return func(ctx context.Context, params json.RawMessage) (any, *control.APIError) {
+		var result json.RawMessage
+		err := control.CallWithParams(ctx, p.printWatchSocket, name, params, &result)
+		return apiResult(result, err)
+	}
+}
 
 func (p *platform) printWatchGet(ctx context.Context, args map[string]any) (any, error) {
 	return p.printWatchRequest(ctx, p.printWatchFeatureMethod, args)
