@@ -221,14 +221,34 @@ func klipperReady(s printerStatus) bool {
 }
 
 func idle(s printerStatus) bool {
+	return idleBlocker(s) == ""
+}
+
+func idleBlocker(s printerStatus) string {
+	if !klipperReady(s) {
+		return "The printer isn't ready. Check the home screen."
+	}
 	switch s.Status.PrintStats.State {
 	case "standby", "complete", "cancelled", "error":
+	case "printing", "paused":
+		return "Finish or cancel the print."
 	default:
-		return false
+		return "Can't check the print status. Try again."
 	}
-	return klipperReady(s) && (s.Status.Idle.State == "Idle" || s.Status.Idle.State == "Ready") &&
-		!s.Status.Config.Pending && !s.Status.CFS.Pending &&
-		s.Status.CFS.Activity.Action != "load" && s.Status.CFS.Activity.Action != "unload"
+	if s.Status.CFS.Pending || s.Status.CFS.Activity.Action == "load" || s.Status.CFS.Activity.Action == "unload" {
+		return "Wait for the filament change to finish."
+	}
+	switch s.Status.Idle.State {
+	case "Idle", "Ready":
+	case "Printing":
+		return "The printer is busy. Try again in a moment."
+	default:
+		return "Can't tell if the printer is idle. Try again."
+	}
+	if s.Status.Config.Pending {
+		return "Unsaved changes. Open Calibration and tap Save configuration."
+	}
+	return ""
 }
 
 func verifyOverlay(s printerStatus, name string, enabled bool) bool {
