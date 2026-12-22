@@ -59,7 +59,7 @@ fps = 15
 	if err := root.MkdirAll(filepath.Dir(configPath), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := root.WriteFile(configPath, []byte("[timelapse]\noutput_fps=12\n"), 0644); err != nil {
+	if err := root.WriteFile(configPath, []byte("[timelapse]\noutput_fps=12\nminimum_print_duration=0\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	r.config = loadSettings(root)
@@ -72,7 +72,7 @@ fps = 15
 		t.Fatal(clips)
 	}
 	got, err := exec.Command("ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries", "stream=nb_read_frames,r_frame_rate", "-of", "csv=p=0", clips[0]).Output()
-	if err != nil || string(got) != "12/1,16\n" {
+	if err != nil || string(got) != "12/1,18\n" {
 		t.Fatalf("unexpected video: %s %v", got, err)
 	}
 }
@@ -114,9 +114,7 @@ func simulatePrint(t *testing.T, r *recorder) {
 	send(`{"id":1,"result":{"status":{"print_stats":{"state":"printing","filename":"part.gcode","print_duration":0.1,"info":{"total_layer":300,"current_layer":0}}}}}`)
 	for layer := 1; layer <= 6; layer++ {
 		send(fmt.Sprintf(`{"method":"notify_status_update","params":[{"print_stats":{"info":{"total_layer":300,"current_layer":%d}}},1]}`, layer))
-		if layer == 1 || layer%2 == 0 {
-			waitForCount(t, r.dir, 1+layer/2)
-		}
+		waitForCount(t, r.dir, layer)
 		if len(r.render) != 0 {
 			t.Fatal("video work scheduled during print")
 		}

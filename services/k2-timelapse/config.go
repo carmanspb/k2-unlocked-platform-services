@@ -4,33 +4,23 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
-	"github.com/carmanspb/k2-unlocked-platform-services/internal/bootfile"
 	"log"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/carmanspb/k2-unlocked-platform-services/internal/bootfile"
 )
 
 const configPath = ".k2-unlocked/printer_data/config/k2-unlocked-services/timelapse.cfg"
 
 type settings struct {
-	fps, seconds, shortLimit, mediumLimit, short, medium, long int
+	fps, longLayerInterval, minimumPrintDuration, fallbackFrames, maxCaptureMiB, estimatedKeyframeKiB int
 }
 
-var defaults = settings{15, 3, 150, 900, 2, 4, 12}
-
-func (c settings) frames(factor int) int {
-	return c.fps * (factor*c.seconds + 1)
-}
-
-func (c settings) interval(total int) int {
-	factor := c.short
-	if total > c.mediumLimit {
-		factor = c.long
-	} else if total > c.shortLimit {
-		factor = c.medium
-	}
-	return total/c.frames(factor) + 1
+var defaults = settings{
+	fps: 15, longLayerInterval: 30, minimumPrintDuration: 300,
+	fallbackFrames: 105, maxCaptureMiB: 256, estimatedKeyframeKiB: 48,
 }
 
 func loadSettings(root *os.Root) settings {
@@ -48,10 +38,24 @@ func loadSettings(root *os.Root) settings {
 
 func parseSettings(data []byte) (settings, error) {
 	c := defaults
-	keys := map[string]*int{
-		"output_fps": &c.fps, "minimum_duration": &c.seconds,
-		"short_print_threshold": &c.shortLimit, "medium_print_threshold": &c.mediumLimit,
-		"short_print_factor": &c.short, "medium_print_factor": &c.medium, "long_print_factor": &c.long,
+	type option struct {
+		value    *int
+		min, max int
+	}
+	keys := map[string]option{
+		"output_fps":             {&c.fps, 1, 60},
+		"long_layer_interval":    {&c.longLayerInterval, 1, 3600},
+		"minimum_print_duration": {&c.minimumPrintDuration, 0, 86400},
+		"fallback_frames":        {&c.fallbackFrames, 1, 1000000},
+		"max_capture_mib":        {&c.maxCaptureMiB, 1, 4096},
+		"estimated_keyframe_kib": {&c.estimatedKeyframeKiB, 1, 2048},
+		// Accept previously provisioned files. Layer stride is now always one.
+		"minimum_duration":       {nil, 1, 60},
+		"short_print_threshold":  {nil, 1, 1000000},
+		"medium_print_threshold": {nil, 1, 1000000},
+		"short_print_factor":     {nil, 1, 60},
+		"medium_print_factor":    {nil, 1, 60},
+		"long_print_factor":      {nil, 1, 60},
 	}
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	section := false
@@ -67,23 +71,21 @@ func parseSettings(data []byte) (settings, error) {
 		}
 		key, value, ok := strings.Cut(s, "=")
 		key = strings.TrimSpace(key)
-		dst := keys[key]
+		opt, known := keys[key]
 		n, err := strconv.Atoi(strings.TrimSpace(value))
-		limit := 60
-		if dst == &c.shortLimit || dst == &c.mediumLimit {
-			limit = 1000000
-		}
-		if !section || !ok || dst == nil || err != nil || n < 1 || n > limit {
+		if !section || !ok || !known || err != nil || n < opt.min || n > opt.max {
 			return defaults, fmt.Errorf("invalid timelapse.cfg line %d", line)
 		}
-		*dst = n
+		if opt.value != nil {
+			*opt.value = n
+		}
 		delete(keys, key)
 	}
 	if err := scanner.Err(); err != nil {
 		return defaults, err
 	}
-	if !section || c.shortLimit >= c.mediumLimit {
-		return defaults, fmt.Errorf("missing [timelapse] or unordered layer thresholds")
+	if !section {
+		return defaults, fmt.Errorf("missing [timelapse]")
 	}
 	return c, nil
 }

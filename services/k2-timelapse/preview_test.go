@@ -47,7 +47,7 @@ func TestTimelapsePreviewUsesLastCapturedFrame(t *testing.T) {
 			}
 			j := job{Filename: "test.gcode", path: path}
 			for i, data := range tc.frames {
-				if err := j.appendFrame(i+1, data); err != nil {
+				if err := j.appendFrame(sample{layer: i + 1}, data); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -14,29 +14,44 @@ The full path is `/mnt/UDISK/.k2-unlocked/printer_data/config/k2-unlocked-servic
 Application Settings installs the [default file](../services/k2-timelapse/config.cfg)
 when missing and keeps existing edits during updates. Restart `k2-timelapse`
 while idle or reboot to apply changes. Leave the file out of Klipper includes.
-To adopt the new default on an existing printer, set `minimum_duration = 3`
-in its saved file before restarting the recorder.
 
-The two thresholds are inclusive layer counts between 1 and 1,000,000.
-Each band's target frame count is `output_fps * (minimum_duration * factor + 1)`.
-Prints without layer counts use the short target. Omitted keys use their
-defaults. Invalid input logs a warning and restores all defaults in memory.
+The packaged file describes each setting inline. The default is 15 playback
+frames per second, one extra frame after 30 active seconds without a capture,
+a five-minute minimum print duration, a 105-frame allowance without an estimate,
+a 256 MiB per-print raw capture limit, and a 48 KiB frame-size estimate. Existing
+files keep their playback rate. The previous duration, thresholds and factors are accepted for
+compatibility. Add the new keys from the packaged file to override their defaults.
 
 ## Inputs and timing
 
-The recorder subscribes to Moonraker's Unix socket for print_stats state,
-filename, info and print duration, plus virtual_sdcard progress. Reconnect restores a fresh
-snapshot before handling changes. Print Watch uses the same internal client
-with its own connection and remote methods.
+The recorder subscribes to Moonraker for print state, layer changes, active
+print duration and file progress. It looks up the slicer's estimated time
+and total layer count before the first capture. Live layer totals take
+precedence when available. The recorder plans one sample per reported layer
+start and a separate allowance of one extra per configured interval of
+estimated print time. The plan allows room for the raw frames, twice their
+size for rendering, and 64 MiB of free-space headroom. It lengthens the
+interval for extras if the estimated frames would exceed the raw allowance.
+For a 48-hour print with 1,200 reported layers and enough free space for the
+default cap, that starts with an allowance of 4,261 extras and a 41-second
+minimum gap between them.
+The recorder stores the plan and playback rate with the job so it can resume
+with the same allowance.
 
-With the default settings the selected layer stride is
-`floor(total / (15 * (factor * 3 + 1))) + 1`. The factor is 2 through 150
-layers, 4 through 900, and 12 above 900. A 100-layer print is eligible for one
-frame per layer, for about 6.7 seconds of print footage at 15 fps if every
-capture succeeds. Wait for positive Klipper print duration (after initial extrusion),
-then capture at layer 1 and positive multiples of the stride. For missing layer
-totals, sample at up to 105 distinct file-progress steps. Neither strategy queues old
-requests if the camera is busy. A missed update can skip a frame.
+During printing, a layer start requests a frame and resets the gap when
+the frame is saved. An extra is due after the configured gap. This lets
+a wide layer produce several frames and fast layers produce one each.
+Extras leave estimated scratch space for remaining layer starts and can
+become less frequent if the saved frames are larger than expected. The raw
+byte limit applies to every capture. If storage runs short, capture stops
+and the frames already saved remain available for assembly when the print ends.
+
+With a time estimate and no layer events, the same active-time interval
+drives capture. Without either input, samples use evenly spaced G-code
+file progress, up to the configured fallback allowance. The recorder waits
+for positive Klipper print duration and ignores paused time. It gives new
+layers priority over pending extras. Camera availability and missed status
+updates can still leave a layer without a frame.
 
 Each sample opens /run/k2-unlocked/camera/keyframe.sock and reads one big-endian
 uint32 length followed by up to 2 MiB of Annex B IDR data with SPS and PPS.
@@ -49,7 +64,8 @@ A private job directory in the timelapse scratch root holds video.h264 and an
 atomically replaced metadata.json. On restart a matching current print can
 continue at the last committed offset. Identity uses the filename, so avoid
 restarting the same file with ambiguous print state. Cancellation, print errors and interruptions that return Klipper to standby
-queue any saved frames as a partial MP4. Empty captures are discarded. This is not a power-loss guarantee.
+queue saved frames as a partial MP4 if the active print duration meets the
+configured minimum. Short and empty captures are discarded. This is not a power-loss guarantee.
 
 Finishing a job moves the directory to the ready queue. OpenRC writes recorder
 startup, camera and rendering diagnostics to the printer system log under
@@ -72,9 +88,12 @@ recorder decodes only the final captured keyframe and attaches its JPEG in the
 same FFmpeg pass that writes the video. Older recovered recordings use a seek
 near the end and a second stream copy. A preview failure is logged and
 the MP4 is still published.
-Allow space for both copies plus 64 MiB. A failed render gets three attempts per
-queue wake. A later idle or completion event retries pending jobs. Failed
-recordings older than seven days expire on a failed retry. Unmatched scratch
+A failed render gets three attempts per queue wake. A later idle or completion
+event retries pending jobs. After freeing space, run
+`rc-service k2-timelapse retry` on the printer to assemble queued captures
+without restarting the service. Read the service log for the result. Low-space
+failures retain their raw frames. Other failed recordings older than seven days
+expire on a failed retry. Unmatched scratch
 directories older than a day are cleaned during startup.
 
 ## Deployment
