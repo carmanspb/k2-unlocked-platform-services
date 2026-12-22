@@ -13,7 +13,7 @@ import (
 )
 
 func TestBands(t *testing.T) {
-	for n, want := range map[int]int{1: 1, 74: 1, 75: 2, 150: 3, 151: 2, 900: 7, 901: 3, 3000: 9} {
+	for n, want := range map[int]int{1: 1, 100: 1, 104: 1, 105: 2, 150: 2, 151: 1, 300: 2, 900: 5, 901: 2, 3000: 6} {
 		if got := defaults.interval(n); got != want {
 			t.Errorf("%d: got %d want %d", n, got, want)
 		}
@@ -81,7 +81,7 @@ func TestCaptureRetryAndRecovery(t *testing.T) {
 	}
 	camera(t, r, []byte("frame"))
 	s.Started = true
-	s.Info = &layers{3, 300}
+	s.Info = &layers{2, 300}
 	r.update(s)
 	<-r.done
 	if r.active.Count != 1 {
@@ -96,7 +96,7 @@ func TestCaptureRetryAndRecovery(t *testing.T) {
 	path := r.active.path
 	r.active = nil
 	r.recover()
-	if r.active == nil || r.active.Last != 3 {
+	if r.active == nil || r.active.Last != 2 {
 		t.Fatal("recovery failed")
 	}
 	s.State = "cancelled"

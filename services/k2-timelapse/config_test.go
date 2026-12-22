@@ -16,6 +16,9 @@ func TestConfig(t *testing.T) {
 		t.Fatalf("packaged settings %+v %v", got, err)
 	}
 	const header = "[timelapse]\n"
+	if got, err := parseSettings([]byte(header + "minimum_duration=2\n")); err != nil || got.interval(100) != 2 {
+		t.Fatalf("explicit duration override: %+v %v", got, err)
+	}
 	c, err := parseSettings([]byte(header + "output_fps=10\nminimum_duration=3\nshort_print_threshold=100\nmedium_print_threshold=200\nshort_print_factor=1\nmedium_print_factor=2\nlong_print_factor=3"))
 	if err != nil || c.interval(100) != 3 || c.interval(101) != 2 || c.interval(200) != 3 || c.interval(300) != 4 {
 		t.Fatalf("%+v %v", c, err)

@@ -14,6 +14,8 @@ The full path is `/mnt/UDISK/.k2-unlocked/printer_data/config/k2-unlocked-servic
 Application Settings installs the [default file](../services/k2-timelapse/config.cfg)
 when missing and keeps existing edits during updates. Restart `k2-timelapse`
 while idle or reboot to apply changes. Leave the file out of Klipper includes.
+To adopt the new default on an existing printer, set `minimum_duration = 3`
+in its saved file before restarting the recorder.
 
 The two thresholds are inclusive layer counts between 1 and 1,000,000.
 Each band's target frame count is `output_fps * (minimum_duration * factor + 1)`.
@@ -28,11 +30,12 @@ snapshot before handling changes. Print Watch uses the same internal client
 with its own connection and remote methods.
 
 With the default settings the selected layer stride is
-`floor(total / (15 * (factor * 2 + 1))) + 1`. The factor is 2 through 150
-layers, 4 through 900, and 12 above 900. Two seconds is a K2 Unlocked tuning
-choice. Wait for positive Klipper print duration (after initial extrusion),
+`floor(total / (15 * (factor * 3 + 1))) + 1`. The factor is 2 through 150
+layers, 4 through 900, and 12 above 900. A 100-layer print is eligible for one
+frame per layer, for about 6.7 seconds of print footage at 15 fps if every
+capture succeeds. Wait for positive Klipper print duration (after initial extrusion),
 then capture at layer 1 and positive multiples of the stride. For missing layer
-totals, sample at up to 75 distinct file-progress steps. Neither strategy queues old
+totals, sample at up to 105 distinct file-progress steps. Neither strategy queues old
 requests if the camera is busy. A missed update can skip a frame.
 
 Each sample opens /run/k2-unlocked/camera/keyframe.sock and reads one big-endian

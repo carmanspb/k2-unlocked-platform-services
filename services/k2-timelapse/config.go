@@ -17,7 +17,7 @@ type settings struct {
 	fps, seconds, shortLimit, mediumLimit, short, medium, long int
 }
 
-var defaults = settings{15, 2, 150, 900, 2, 4, 12}
+var defaults = settings{15, 3, 150, 900, 2, 4, 12}
 
 func (c settings) frames(factor int) int {
 	return c.fps * (factor*c.seconds + 1)
