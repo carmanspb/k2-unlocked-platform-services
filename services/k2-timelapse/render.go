@@ -75,8 +75,7 @@ func (r *recorder) processQueue() bool {
 
 func (r *recorder) finalize(j *job) error {
 	raw := filepath.Join(j.path, "video.h264")
-	source := raw
-	opener, err := openingFrames(source, r.config.fps)
+	opener, err := openingFrames(raw, r.config.fps)
 	if err != nil {
 		return fmt.Errorf("read timelapse video header: %w", err)
 	}
@@ -98,6 +97,9 @@ func (r *recorder) finalize(j *job) error {
 		}
 	}
 	rate := strconv.Itoa(r.config.fps)
+	args := []string{"-nostdin", "-v", "error", "-y",
+		"-threads", "2", "-framerate", rate, "-f", "h264", "-i", raw}
+	videoStream, coverStream := "0:v:0", "1:v:0"
 	timing := "N/(" + rate + "*TB)"
 	framesExpected := j.Count
 	videoOptions := []string{"-c:v:0", "copy",
@@ -108,22 +110,29 @@ func (r *recorder) finalize(j *job) error {
 			return fmt.Errorf("stage timelapse opener: %w", err)
 		}
 		defer os.Remove(openerFile)
-		source = "concat:" + openerFile + "|" + source
 		framesExpected += r.config.fps
-		// The opening card and capture have different parameter sets. Encode
-		// them together so the MP4 has a single avc1 decoder configuration.
-		videoOptions = []string{"-filter:v:0", "settb=1/" + rate + ",setpts=N",
+		// Decode the two formats independently so the transition cannot reset
+		// frame timestamps. Normalize the range before concatenating and
+		// encode one avc1 stream for playback.
+		normalize := "scale=out_range=tv,format=yuv420p,setsar=1,settb=1/" + rate + ",setpts=N"
+		filter := "[1:v]" + normalize + "[opener];[0:v]" + normalize + "[capture];" +
+			"[opener][capture]concat=n=2:v=1:a=0,settb=1/" + rate + ",setpts=N[video]"
+		args = append(args, "-threads", "1", "-framerate", rate, "-f", "h264", "-i", openerFile,
+			"-filter_complex_threads", "1", "-filter_complex", filter)
+		videoStream, coverStream = "[video]", "2:v:0"
+		videoOptions = []string{
 			"-r:v:0", rate, "-fps_mode:v:0", "cfr",
 			"-c:v:0", "libx264", "-threads:v:0", "2",
 			"-preset", "ultrafast", "-crf", "23", "-pix_fmt:v:0", "yuv420p"}
 	} else {
 		log.Printf("timelapse opener unavailable for the video format of %q", j.Filename)
 	}
-	args := []string{"-nostdin", "-v", "error", "-y",
-		"-threads", "2", "-framerate", rate, "-f", "h264", "-i", source}
 	if coverReady {
-		args = append(args, "-i", stagedCover, "-map", "0:v:0", "-map", "1:v:0",
-			"-c:v:1", "copy", "-disposition:v:1", "attached_pic")
+		args = append(args, "-i", stagedCover)
+	}
+	args = append(args, "-map", videoStream)
+	if coverReady {
+		args = append(args, "-map", coverStream, "-c:v:1", "copy", "-disposition:v:1", "attached_pic")
 	}
 	args = append(args, videoOptions...)
 	args = append(args, "-tag:v:0", "avc1", "-movflags", "+faststart", "-progress", "pipe:1", tmp)
