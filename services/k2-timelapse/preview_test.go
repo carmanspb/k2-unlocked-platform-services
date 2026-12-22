@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -18,6 +19,7 @@ func TestTimelapsePreviewUsesLastCapturedFrame(t *testing.T) {
 		t.Helper()
 		data, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi",
 			"-i", "color=c="+color+":s=1280x720", "-frames:v", "1",
+			"-pix_fmt", "yuvj420p", "-color_range", "pc", "-colorspace", "bt709",
 			"-c:v", "libx264", "-threads", "1", "-f", "h264", "-").Output()
 		if err != nil {
 			t.Fatal(err)
@@ -56,6 +58,11 @@ func TestTimelapsePreviewUsesLastCapturedFrame(t *testing.T) {
 				t.Fatal(err)
 			}
 			clip := filepath.Join(r.out, "test-1.mp4")
+			frames, err := exec.Command("ffprobe", "-v", "error", "-select_streams", "v:0",
+				"-count_frames", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", clip).Output()
+			if want := strconv.Itoa(tc.fps + len(tc.frames)); err != nil || strings.TrimSpace(string(frames)) != want {
+				t.Fatalf("expected %s video frames with a full-range capture, got %q (%v)", want, frames, err)
+			}
 			disposition, err := exec.Command("ffprobe", "-v", "error", "-select_streams", "v:1",
 				"-show_entries", "stream_disposition=attached_pic", "-of", "csv=p=0", clip).Output()
 			if err != nil || strings.TrimSpace(string(disposition)) != "1" {
