@@ -33,10 +33,10 @@ type job struct {
 }
 
 type capturePlan struct {
-	FPS, LayerFrames, ExtraFrames, MinimumDuration int
-	Interval, EstimatedSeconds                     float64
-	MaxBytes, EstimatedFrameBytes                  int64
-	TimedFallback                                  bool
+	FPS, LayerFrames, ExtraFrames, NoLayerFrames, MinimumDuration int
+	Interval, NoLayerInterval, EstimatedSeconds                   float64
+	MaxBytes, EstimatedFrameBytes                                 int64
+	TimedFallback                                                 bool
 }
 
 const renderSpaceFactor = 2
@@ -55,20 +55,22 @@ func (c settings) plan(s stats, meta printMetadata, usableBytes int64) capturePl
 		plan.LayerFrames = min(1000000, s.Info.Total)
 	}
 	frameSlots := plan.MaxBytes / plan.EstimatedFrameBytes
-	extraSlots := max(0, frameSlots-int64(plan.LayerFrames))
-	plan.ExtraFrames = int(min(int64(c.fallbackFrames), extraSlots))
+	requested := float64(c.fallbackFrames)
 	if plan.TimedFallback {
-		plan.ExtraFrames = int(min(math.Ceil(meta.Seconds/plan.Interval), float64(extraSlots)))
+		requested = math.Ceil(meta.Seconds / plan.Interval)
 	}
-	plan.Interval = plan.extraInterval(0, plan.ExtraFrames)
+	plan.NoLayerFrames = int(min(requested, float64(frameSlots)))
+	plan.ExtraFrames = int(min(requested, float64(max(0, frameSlots-int64(plan.LayerFrames)))))
+	plan.NoLayerInterval = plan.extraInterval(plan.Interval, 0, plan.NoLayerFrames)
+	plan.Interval = plan.extraInterval(plan.Interval, 0, plan.ExtraFrames)
 	return plan
 }
 
-func (p capturePlan) extraInterval(elapsed float64, remaining int) float64 {
+func (p capturePlan) extraInterval(interval, elapsed float64, remaining int) float64 {
 	if remaining <= 0 {
-		return p.Interval
+		return interval
 	}
-	return max(p.Interval, math.Ceil((p.EstimatedSeconds-elapsed)/float64(remaining)))
+	return max(interval, math.Ceil((p.EstimatedSeconds-elapsed)/float64(remaining)))
 }
 
 type sample struct {
@@ -239,25 +241,33 @@ func (r *recorder) schedule(s stats) {
 	if layer > lastLayer {
 		shot.layer = layer
 	} else {
-		extrasLeft := plan.ExtraFrames - j.ExtraFrames
+		limit, interval := plan.ExtraFrames, plan.Interval
+		remainingLayers := max(0, plan.LayerFrames-j.LayerFrames)
+		if layer == 0 && lastLayer == 0 {
+			// Metadata can announce a layer total without live layer events.
+			// Until a layer arrives, keep the timed or progress fallback usable.
+			remainingLayers = 0
+			if plan.NoLayerFrames > 0 {
+				limit, interval = plan.NoLayerFrames, plan.NoLayerInterval
+			}
+		}
+		extrasLeft := limit - j.ExtraFrames
 		if j.Count > 0 && plan.EstimatedFrameBytes > 0 {
 			// Use the observed frame size if it exceeds the planning estimate.
 			frameBytes := max(plan.EstimatedFrameBytes, j.Bytes/int64(j.Count))
-			remainingLayers := max(0, plan.LayerFrames-j.LayerFrames)
 			extrasLeft = int(min(int64(extrasLeft), (plan.MaxBytes-j.Bytes)/frameBytes-int64(remainingLayers)))
 		}
 		if extrasLeft <= 0 {
 			return
 		}
-		interval := plan.Interval
-		if extrasLeft < plan.ExtraFrames-j.ExtraFrames {
-			interval = plan.extraInterval(j.LastElapsed, extrasLeft)
+		if extrasLeft < limit-j.ExtraFrames {
+			interval = plan.extraInterval(interval, j.LastElapsed, extrasLeft)
 		}
 		if layer == 0 && lastLayer == 0 && !plan.TimedFallback {
 			if !s.withoutLayers() && s.Elapsed < interval {
 				return
 			}
-			shot.progress = max(1, int(int64(s.Progress)*int64(plan.ExtraFrames)/int64(r.config.fallbackFrames)))
+			shot.progress = max(1, int(int64(s.Progress)*int64(limit)/int64(r.config.fallbackFrames)))
 			if shot.progress <= lastProgress {
 				return
 			}

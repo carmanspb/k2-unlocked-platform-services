@@ -196,6 +196,10 @@ func TestFailedRenderPreservesInput(t *testing.T) {
 
 func TestProgressCaptureStartsAfterPreparationAndContinuesAfterPause(t *testing.T) {
 	r := newRecorder(t)
+	r.config.maxCaptureMiB = 1
+	r.metadata = func(string) (printMetadata, error) {
+		return printMetadata{Layers: 100}, nil
+	}
 	camera(t, r, []byte("frame"))
 	var s stats
 	update := func(raw string) {
@@ -213,6 +217,9 @@ func TestProgressCaptureStartsAfterPreparationAndContinuesAfterPause(t *testing.
 		t.Fatal("captured during preparation")
 	}
 	update(`{"print_stats":{"print_duration":0.1}}`)
+	if r.done == nil {
+		t.Fatal("no progress fallback capture after preparation")
+	}
 	<-r.done
 	if r.active.Count != 1 {
 		t.Fatal("no first frame after preparation")
@@ -299,12 +306,16 @@ func TestLayerAndTimedBudgets(t *testing.T) {
 func TestTimedFallbackAndShortPrintCutoff(t *testing.T) {
 	r := newRecorder(t)
 	r.config.minimumPrintDuration = 300
+	r.config.maxCaptureMiB = 1
 	r.metadata = func(string) (printMetadata, error) {
-		return printMetadata{Seconds: 600}, nil
+		return printMetadata{Layers: 100, Seconds: 600}, nil
 	}
 	camera(t, r, []byte("frame"))
 	s := stats{Filename: "part.gcode", State: "printing", Started: true, Elapsed: 1}
 	r.update(s)
+	if r.done == nil {
+		t.Fatal("no timed fallback capture without a live layer")
+	}
 	<-r.done
 	s.Elapsed, s.Progress = 30, 50
 	r.update(s)
@@ -314,7 +325,7 @@ func TestTimedFallbackAndShortPrintCutoff(t *testing.T) {
 	s.Elapsed = 31
 	r.update(s)
 	<-r.done
-	if r.active.Count != 2 || r.active.Plan.ExtraFrames != 20 {
+	if r.active.Count != 2 || r.active.Plan.ExtraFrames != 0 || r.active.Plan.NoLayerFrames != 20 {
 		t.Fatalf("unexpected timed fallback: %+v", r.active)
 	}
 	s.State, s.Elapsed = "complete", 299

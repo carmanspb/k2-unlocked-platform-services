@@ -50,9 +50,12 @@ become less frequent if the saved frames are larger than expected. The raw
 byte limit applies to every capture. If storage runs short, capture stops
 and the frames already saved remain available for assembly when the print ends.
 
-With a time estimate and no layer events, the same active-time interval
-drives capture. Without either input, samples use evenly spaced G-code
-file progress, up to the configured fallback allowance. The recorder waits
+Until the recorder sees a layer start, it uses the available frame slots
+for the fallback even if the file declares a layer count. With a time
+estimate, capture uses the active-time interval. Without a time estimate,
+samples use evenly spaced G-code file progress, up to the fallback allowance.
+After a layer start arrives, the recorder prioritizes layer frames and
+counts previously saved fallback frames against the allowance for extras. The recorder waits
 for positive Klipper print duration and ignores paused time. It gives new
 layers priority over pending extras. Camera availability and missed status
 updates can still leave a layer without a frame.
