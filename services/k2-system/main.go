@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -147,10 +148,12 @@ func serviceScope(inner method, allowed []string) method {
 	}
 }
 
-func moonrakerServiceMethods(methods map[string]method, allowed []string) map[string]method {
+func (p *platform) moonrakerServiceMethods(methods map[string]method, allowed []string) map[string]method {
 	setService := serviceScope(methods["service.set"], allowed)
-	return map[string]method{
-		"service.get": serviceScope(methods["service.get"], allowed),
+	scopedMethods := map[string]method{
+		"timelapse.get": methods["timelapse.get"],
+		"timelapse.set": methods["timelapse.set"],
+		"service.get":   serviceScope(methods["service.get"], allowed),
 		"service.set": func(ctx context.Context, params json.RawMessage) (any, *control.APIError) {
 			var request struct{ Action string }
 			if err := json.Unmarshal(params, &request); err != nil ||
@@ -160,6 +163,11 @@ func moonrakerServiceMethods(methods map[string]method, allowed []string) map[st
 			return setService(ctx, params)
 		},
 	}
+	if slices.Contains(allowed, "k2-print-watch") {
+		scopedMethods["print_watch.get"] = p.localPrintWatchMethod("print_watch.get")
+		scopedMethods["print_watch.set"] = p.changeMethod(p.outsidePackageUpdate(p.localPrintWatchMethod("print_watch.set")))
+	}
+	return scopedMethods
 }
 
 func run() error {
@@ -182,6 +190,7 @@ func run() error {
 	flag.StringVar(&platform.internetURL, "internet-url", "https://connectivitycheck.gstatic.com/generate_204", "Internet probe URL")
 	flag.StringVar(&platform.moonraker, "moonraker", "http://127.0.0.1:7125", "local Moonraker base URL")
 	flag.StringVar(&platform.printWatchAgent, "print-watch-agent", "k2-print-watch", "Print Watch Moonraker agent name")
+	flag.StringVar(&platform.printWatchSocket, "print-watch-socket", "/run/k2-unlocked/print-watch/control.sock", "local Print Watch control socket")
 	flag.StringVar(&platform.printWatchFeatureMethod, "print-watch-feature-method", "print_watch_feature_get", "Print Watch feature get method")
 	flag.StringVar(&platform.printWatchEnabledMethod, "print-watch-enabled-method", "print_watch_set_enabled", "Print Watch enable method")
 	flag.StringVar(&platform.backlight, "backlight", "", "backlight sysfs directory, defaults to the only installed panel")
@@ -210,7 +219,7 @@ func run() error {
 	platform.register(methods)
 	go platform.confirmFirmware(ctx)
 	go platform.packageSchedule(ctx)
-	serviceMethods := moonrakerServiceMethods(methods, moonrakerServices)
+	serviceMethods := platform.moonrakerServiceMethods(methods, moonrakerServices)
 	methods["service.get"] = serviceScope(methods["service.get"], generalServices)
 	methods["service.set"] = serviceScope(methods["service.set"], generalServices)
 	serviceErrors := make(chan error, 1)

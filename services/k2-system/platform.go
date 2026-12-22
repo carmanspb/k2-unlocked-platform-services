@@ -35,6 +35,7 @@ type platform struct {
 	ethernet, wifi, wpaSocket                                         string
 	internetURL, moonraker                                            string
 	printWatchAgent, printWatchFeatureMethod, printWatchEnabledMethod string
+	printWatchSocket                                                  string
 	backlight, usbMount                                               string
 	usbMountedID, usbMountedDev, usbEjectedID                         string
 	approvedServices                                                  []string

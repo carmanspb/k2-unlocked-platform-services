@@ -16,10 +16,11 @@ privileged operations.
 
 Moonraker uses a separate socket at
 `/run/k2-unlocked/moonraker-services.sock`. Set `service_socket_gid` to
-the `moonraker` group. This socket accepts only `service.get` and
-`service.set`; `service.set` permits only `start`, `stop`, and `restart`.
-Its service list comes from `moonraker_services`. The general socket
-keeps its existing permissions and `approved_services` scope.
+the `moonraker` group. On this socket, `service.get` and `service.set`
+use the `moonraker_services` list, and `service.set` permits start, stop,
+and restart. The socket also accepts timelapse settings and exposes
+Print Watch settings when `k2-print-watch` is on that list. The general
+socket uses the separate `approved_services` list.
 
 The general socket also exposes `print_watch.get` and `print_watch.set` for
 older touchscreen builds. Current builds use the
@@ -294,10 +295,16 @@ Creality fallback.
 
 ### Timelapse
 
-The general socket accepts `timelapse.get` without parameters and
-`timelapse.set` with one boolean `enabled` parameter. Both return the
-persisted `enabled` value. This represents user preference, not camera
-availability. See [the recorder lifecycle](k2-timelapse.md).
+The general and Moonraker service sockets accept `timelapse.get` without
+parameters and `timelapse.set` with one boolean `enabled` parameter. Both
+return the persisted `enabled` preference. See
+[the recorder lifecycle](k2-timelapse.md).
+
+Moonraker exposes the same preference through GET and POST
+`/machine/timelapse/state`. Its OpenRC provider also forwards GET and POST
+`/machine/print_watch/state` to the Print Watch local socket through K2 System.
+Print Watch accepts `bed_debris`, `failed_print`, and `no_extrusion` as the
+`feature` parameter. A POST includes a boolean `enabled` parameter.
 
 ## Boot firmware
 
