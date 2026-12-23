@@ -287,6 +287,9 @@ func TestAssembledBridgeDirectoriesAreOptional(t *testing.T) {
 			dir.Group, dir.GID = "", &moonrakerGID
 			isolated.Directories = append(isolated.Directories, dir)
 		}
+		if dir.Path == ".k2-unlocked/scratch/creality-bridge" && (dir.Mode != "0700" || dir.User != "creality-bridge" || dir.Group != "creality-bridge" || dir.Application != "creality-bridge") {
+			t.Fatalf("Bridge scratch must be private and application-owned: %+v", dir)
+		}
 		if dir.User == "creality-bridge" || dir.Group == "creality-bridge" {
 			bridgeCount++
 			if dir.Application != "creality-bridge" {
@@ -295,8 +298,8 @@ func TestAssembledBridgeDirectoriesAreOptional(t *testing.T) {
 			isolated.Directories = append(isolated.Directories, dir)
 		}
 	}
-	if bridgeCount != 1 {
-		t.Fatalf("expected the Bridge state directory, got %d", bridgeCount)
+	if bridgeCount != 2 {
+		t.Fatalf("expected Bridge state and scratch directories, got %d", bridgeCount)
 	}
 	encoded, err := json.Marshal(isolated)
 	if err != nil {
