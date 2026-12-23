@@ -1,7 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"net"
+	"time"
+
+	"github.com/carmanspb/k2-unlocked-platform-services/internal/moonraker"
 	"log"
 )
 
@@ -51,4 +57,46 @@ func (a *agent) restoreLight() error {
 		"method": "printer.gcode.script",
 		"params": map[string]string{"script": "SET_PIN PIN=chamber_led VALUE=1"},
 	})
+}
+
+// Live feature controls use a separate IPC session so they cannot race the
+// agent's single-reader subscription or wait for an unchanged LED notification.
+func restorePrintLight(ctx context.Context, socket string) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		return err
+	}
+	client := moonraker.New(conn)
+	raw, err := client.Request(1, "printer.objects.query", map[string]any{"objects": map[string][]string{chamberLight: {"value"}}})
+	if err != nil {
+		return err
+	}
+	var response struct {
+		Status map[string]struct{ Value *float64 }
+	}
+	if err := json.Unmarshal(raw, &response); err != nil {
+		return err
+	}
+	value := response.Status[chamberLight].Value
+	if value == nil || *value != 0 {
+		return nil
+	}
+	raw, err = client.Request(2, "printer.gcode.script", map[string]string{"script": "SET_PIN PIN=chamber_led VALUE=1"})
+	if err != nil {
+		return err
+	}
+	var result string
+	if json.Unmarshal(raw, &result) != nil || result != "ok" {
+		return errors.New("chamber light command was not accepted")
+	}
+	return nil
 }
