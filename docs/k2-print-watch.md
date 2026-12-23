@@ -236,8 +236,36 @@ each inspection. An empty `capture_dir` disables capture. The
 `capture_max_frames` limit or a capture write failure stops capture, not
 inference. Remove captures after review; they are not release assets.
 Set `failed_print_capture_dir` to capture frames and metadata in a separate
-`print-*` directory during print-monitoring trials. Leave it empty to avoid
-disk writes in normal operation. The same `capture_max_frames` bound applies.
+`print-*` directory during print-monitoring trials. The same
+`capture_max_frames` bound applies.
+
+Failed-print threshold capture defaults to
+`failed_print_threshold_capture_dir=/mnt/UDISK/.k2-unlocked/scratch/print-watch/failed-print-threshold`.
+It saves the exact input for each score at or above `failed_print_threshold`,
+including crossings that the next frame does not confirm. With full diagnostic
+capture disabled, the normal NV12 input stays active; enabling
+`failed_print_capture_dir` instead saves the JPEG inputs used for that trial.
+A private `failed-print-threshold-*` directory is created on the first qualifying
+score. `frames.jsonl` records input filenames, scores and timestamps. Print end
+writes `summary.json`. These files remain available after service restarts and
+reboots until removed after review.
+
+Threshold capture is confined to the verified writable UDISK partition under
+`/mnt/UDISK/.k2-unlocked/scratch/print-watch/`; `/tmp`, RAM filesystems and
+symlinks escaping UDISK are rejected. Frames are written directly from the
+inference buffer without an in-memory image queue. Capture stops at
+`capture_max_frames` saved inputs per print (512 by default), a conservative
+128 MiB budget across retained captures in the configured directory, or less
+than 64 MiB free-space headroom. Metadata and summary space are reserved too.
+Existing captures are counted after restarts. No captures are automatically
+deleted. Storage errors and limits stop capture for the rest of that print,
+log the reason and expose it as `threshold_capture_error` in failed-print
+status; inference and two-frame detection continue. Status also reports
+`threshold_captured_frames` and `threshold_capture_dir`.
+
+An empty `failed_print_threshold_capture_dir` disables this capture. Saved
+configurations without the key receive the default UDISK path; add an empty
+key to opt out. Remove reviewed captures to release the retention budget.
 
 To replay the exact input that caused a bed-debris alert, leave `capture_dir`
 empty and set `bed_debris_alert_capture_dir` to an absolute, writable path
