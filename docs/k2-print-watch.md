@@ -305,6 +305,9 @@ priming and travel alone cannot start a comparison window.
 The agent also subscribes to Klipper's print state. After a service restart,
 camera monitoring resumes for a print that has finished preparation. If the
 print is paused when the service starts, monitoring begins after it resumes.
+A monitor that stopped after a runner error can restart on a later print
+start or resume event, preserving its session history and diagnostics. It
+does not repeatedly reload a failing runner between those events.
 
 The detector reports through the service log
 and the `no_extrusion` field of `print_watch_status`. A qualified episode
