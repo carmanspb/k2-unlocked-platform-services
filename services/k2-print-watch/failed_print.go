@@ -110,9 +110,13 @@ func (s *service) ensurePrintMonitoring() (bool, error) {
 		s.mu.Unlock()
 		return false, nil
 	}
-	if s.printing != nil {
+	if session := s.printing; session != nil {
+		restart := session.done == nil && !session.closing && !s.active
 		s.mu.Unlock()
-		return false, nil
+		if !restart {
+			return false, nil
+		}
+		return true, s.startPrintRunner(session)
 	}
 	session := &printSession{events: make(chan layerEvent, 1)}
 	if s.config.PrintCaptureDir != "" {
