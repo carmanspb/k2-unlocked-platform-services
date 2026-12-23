@@ -13,7 +13,6 @@ import (
 	"time"
 )
 
-const maxJPEG = 1024 * 1024
 const nv12FrameSize = 640 * 360 * 3 / 2
 const nv12FrameFlag = uint32(1 << 31)
 
@@ -108,15 +107,12 @@ func startRunner(ctx context.Context, c config) (*modelRunner, error) {
 	}
 }
 
-func (r *modelRunner) infer(frame []byte, nv12 bool) (inferenceResult, error) {
-	if (nv12 && len(frame) != nv12FrameSize) || (!nv12 && (len(frame) == 0 || len(frame) > maxJPEG)) {
+func (r *modelRunner) infer(frame []byte) (inferenceResult, error) {
+	if len(frame) != nv12FrameSize {
 		return inferenceResult{}, errors.New("invalid frame size")
 	}
 	var length [4]byte
-	size := uint32(len(frame))
-	if nv12 {
-		size |= nv12FrameFlag
-	}
+	size := uint32(len(frame)) | nv12FrameFlag
 	binary.LittleEndian.PutUint32(length[:], size)
 	if err := writeAll(r.stdin, length[:]); err != nil {
 		return inferenceResult{}, err

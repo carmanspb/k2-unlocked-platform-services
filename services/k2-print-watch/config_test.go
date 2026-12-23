@@ -17,7 +17,7 @@ func TestConfigurableEndpoints(t *testing.T) {
 		"end_method":       "test_rise_end",
 		"status_method":    "test_status",
 		"enabled_method":   "test_enabled",
-		"camera_url":       "http://127.0.0.1:1984/other-frame",
+		"camera_nv12_url":  "http://127.0.0.1:1984/other-frame",
 		"result_url":       "http://127.0.0.1:7125/other-result",
 		"model_path":       "/models/bed",
 		"runner_path":      "/usr/bin/runner",
@@ -30,7 +30,7 @@ func TestConfigurableEndpoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.StartMethod != "test_rise_start" || c.CameraURL != input["camera_url"] || c.ResultURL != input["result_url"] {
+	if c.StartMethod != "test_rise_start" || c.CameraNV12URL != input["camera_nv12_url"] || c.ResultURL != input["result_url"] {
 		t.Fatalf("custom endpoints lost: %+v", c)
 	}
 	if c.CameraNV12URL == "" || c.PrintCameraNV12URL == "" {
@@ -137,7 +137,7 @@ func TestSavedPrintWatchMethods(t *testing.T) {
 moonraker_socket=/run/moonraker.sock
 model_path=/models/bed
 runner_path=/bin/runner
-camera_url=http://localhost/camera
+camera_nv12_url=http://localhost/camera
 result_url=http://localhost/result
 failed_print_start_method=` + test.saved + `
 failed_print_layer_method=print_watch.layer_started
@@ -169,6 +169,78 @@ func TestFailedPrintThresholdPrecedence(t *testing.T) {
 		c, err := readConfig(path)
 		if err != nil || c.PrintThreshold != want || c.Threshold != .75 {
 			t.Fatalf("%q: %+v, %v", value, c, err)
+		}
+	}
+}
+
+func TestRetiredJPEGSettingsAreRejected(t *testing.T) {
+	data, err := os.ReadFile("config.cfg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"camera_url", "failed_print_camera_url", "capture_dir", "failed_print_capture_dir"} {
+		t.Run(key, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "print-watch.cfg")
+			if err := os.WriteFile(path, append(append([]byte{}, data...), []byte("\n"+key+"=\n")...), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := readConfig(path); err == nil {
+				t.Fatal("accepted a retired JPEG setting")
+			}
+			c, err := readConfig("config.cfg")
+			if err != nil {
+				t.Fatal(err)
+			}
+			encoded, _ := json.Marshal(c)
+			var fields map[string]any
+			if err := json.Unmarshal(encoded, &fields); err != nil {
+				t.Fatal(err)
+			}
+			fields[key] = ""
+			encoded, _ = json.Marshal(fields)
+			if err := os.WriteFile(path, encoded, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := readConfig(path); err == nil {
+				t.Fatal("accepted a retired JPEG JSON setting")
+			}
+		})
+	}
+}
+
+func TestBedAlertCaptureRequiresAbsolutePath(t *testing.T) {
+	defaults, err := os.ReadFile("config.cfg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"", "/mnt/UDISK/.k2-unlocked/scratch/print-watch/bed-alerts", "relative-captures"} {
+		for _, format := range []string{"cfg", "json"} {
+			t.Run(format+":"+value, func(t *testing.T) {
+				data := append(append([]byte{}, defaults...), []byte("\nbed_debris_alert_capture_dir="+value+"\n")...)
+				if format == "json" {
+					c, err := readConfig("config.cfg")
+					if err != nil {
+						t.Fatal(err)
+					}
+					c.AlertCaptureDir = value
+					data, err = json.Marshal(c)
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				path := filepath.Join(t.TempDir(), "print-watch.cfg")
+				if err := os.WriteFile(path, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+				c, err := readConfig(path)
+				if value == "relative-captures" {
+					if err == nil {
+						t.Fatal("accepted a relative NV12 alert-capture path")
+					}
+				} else if err != nil || c.AlertCaptureDir != value {
+					t.Fatalf("alert capture path = %q, %v", c.AlertCaptureDir, err)
+				}
+			})
 		}
 	}
 }

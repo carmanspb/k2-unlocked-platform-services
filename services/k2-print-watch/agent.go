@@ -150,16 +150,8 @@ func (a *agent) dispatch(c config, msg rpcMessage) error {
 		started := time.Now()
 		var frame []byte
 		switch body.Format {
-		case "":
+		case "", "nv12":
 			frame, err = a.service.frame(ctx)
-		case "jpeg":
-			frame, err = a.service.frameURL(ctx, c.CameraURL, false)
-		case "nv12":
-			if c.CameraNV12URL == "" {
-				err = errors.New("NV12 camera URL is not configured")
-			} else {
-				frame, err = a.service.frameURL(ctx, c.CameraNV12URL, true)
-			}
 		default:
 			err = errors.New("unsupported camera probe format")
 		}

@@ -136,8 +136,8 @@ func (c *thresholdCapture) recordInput(frame frameTrace, data []byte, maxFrames 
 	if c.frames >= maxFrames {
 		return errors.New("threshold capture reached capture_max_frames")
 	}
-	if frame.FrameFormat != "nv12" && frame.FrameFormat != "jpeg" {
-		return errors.New("unsupported threshold frame format")
+	if frame.FrameFormat != "nv12" || len(data) != nv12FrameSize {
+		return errors.New("threshold capture requires one complete NV12 frame")
 	}
 	size := int64(len(data)) + thresholdFrameAllowance
 	if err := c.checkSpace(c.root, size); err != nil {

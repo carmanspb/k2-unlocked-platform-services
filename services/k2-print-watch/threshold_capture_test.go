@@ -30,34 +30,31 @@ func testThresholdCapture(t *testing.T, path string, space func(*os.Root) (uint6
 }
 
 func TestThresholdCaptureWritesExactInputAndMetadata(t *testing.T) {
-	for _, format := range []string{"nv12", "jpeg"} {
-		t.Run(format, func(t *testing.T) {
-			c := testThresholdCapture(t, t.TempDir(), nil)
-			data := bytes.Repeat([]byte{123}, nv12FrameSize)
-			frame := frameTrace{Number: 7, FrameFormat: format, FrameBytes: len(data), Score: .8, RequestedAt: "test-time"}
-			if err := c.recordInput(frame, data, 2); err != nil {
-				t.Fatal(err)
-			}
-			if err := c.close(map[string]int{"frames": 1}); err != nil {
-				t.Fatal(err)
-			}
-			saved, err := os.ReadFile(filepath.Join(c.dir, "frame-0007."+format))
-			if err != nil || !bytes.Equal(saved, data) {
-				t.Fatalf("saved input differs: %v", err)
-			}
-			metadata, err := os.ReadFile(filepath.Join(c.dir, "frames.jsonl"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			var got frameTrace
-			if err := json.Unmarshal(metadata, &got); err != nil || got.Score != .8 || got.Number != 7 || got.RequestedAt != frame.RequestedAt || got.ImageFile != "frame-0007."+format {
-				t.Fatalf("metadata = %+v, %v", got, err)
-			}
-			info, err := os.Stat(filepath.Join(c.dir, got.ImageFile))
-			if err != nil || info.Mode().Perm() != 0600 {
-				t.Fatalf("frame permissions: %v, %v", info, err)
-			}
-		})
+	format := "nv12"
+	c := testThresholdCapture(t, t.TempDir(), nil)
+	data := bytes.Repeat([]byte{123}, nv12FrameSize)
+	frame := frameTrace{Number: 7, FrameFormat: format, FrameBytes: len(data), Score: .8, RequestedAt: "test-time"}
+	if err := c.recordInput(frame, data, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.close(map[string]int{"frames": 1}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.ReadFile(filepath.Join(c.dir, "frame-0007."+format))
+	if err != nil || !bytes.Equal(saved, data) {
+		t.Fatalf("saved input differs: %v", err)
+	}
+	metadata, err := os.ReadFile(filepath.Join(c.dir, "frames.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got frameTrace
+	if err := json.Unmarshal(metadata, &got); err != nil || got.Score != .8 || got.Number != 7 || got.RequestedAt != frame.RequestedAt || got.ImageFile != "frame-0007."+format {
+		t.Fatalf("metadata = %+v, %v", got, err)
+	}
+	info, err := os.Stat(filepath.Join(c.dir, got.ImageFile))
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("frame permissions: %v, %v", info, err)
 	}
 }
 
@@ -106,7 +103,8 @@ func TestThresholdCaptureLimitsAndWriteFailures(t *testing.T) {
 func TestThresholdCaptureRetentionAcrossSessions(t *testing.T) {
 	path := t.TempDir()
 	c := testThresholdCapture(t, path, nil)
-	if err := c.recordInput(frameTrace{Number: 1, FrameFormat: "nv12"}, []byte("original"), 1); err != nil {
+	data := bytes.Repeat([]byte{42}, nv12FrameSize)
+	if err := c.recordInput(frameTrace{Number: 1, FrameFormat: "nv12"}, data, 1); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.close(nil); err != nil {
@@ -129,7 +127,7 @@ func TestThresholdCaptureRetentionAcrossSessions(t *testing.T) {
 		t.Fatalf("retained data ignored: %v", err)
 	}
 	saved, err := os.ReadFile(filepath.Join(c.dir, "frame-0001.nv12"))
-	if err != nil || string(saved) != "original" {
+	if err != nil || !bytes.Equal(saved, data) {
 		t.Fatalf("previous capture modified: %q, %v", saved, err)
 	}
 }
@@ -160,7 +158,7 @@ func TestThresholdCaptureMetadataFailureRemovesInput(t *testing.T) {
 	if err := c.file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.recordInput(frameTrace{Number: 1, FrameFormat: "nv12"}, []byte("input"), 1); err == nil {
+	if err := c.recordInput(frameTrace{Number: 1, FrameFormat: "nv12"}, make([]byte, nv12FrameSize), 1); err == nil {
 		t.Fatal("metadata error ignored")
 	}
 	if _, err := c.root.Stat("frame-0001.nv12"); !os.IsNotExist(err) {

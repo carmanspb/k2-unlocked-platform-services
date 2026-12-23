@@ -35,7 +35,6 @@ type failedPrintStatus struct {
 	NotifyMS       int64        `json:"notify_ms,omitempty"`
 	NotifyAccepted bool         `json:"notify_accepted"`
 	LastError      string       `json:"last_error,omitempty"`
-	CaptureDir     string       `json:"capture_dir,omitempty"`
 
 	ThresholdCaptureDir     string `json:"threshold_capture_dir,omitempty"`
 	ThresholdCaptureError   string `json:"threshold_capture_error,omitempty"`
@@ -49,7 +48,6 @@ type printSession struct {
 	events  chan layerEvent
 	cancel  context.CancelFunc
 	done    chan struct{}
-	capture *captureSession
 	closing bool
 
 	thresholdCapture        *thresholdCapture
@@ -127,15 +125,6 @@ func (s *service) ensurePrintMonitoring() (bool, error) {
 		return true, s.startPrintRunner(session)
 	}
 	session := &printSession{events: make(chan layerEvent, 1)}
-	if s.config.PrintCaptureDir != "" {
-		capture, err := newCaptureSessionNamed(s.config.PrintCaptureDir, "print-")
-		if err != nil {
-			s.mu.Unlock()
-			return false, err
-		}
-		session.capture = capture
-		session.status.CaptureDir = capture.dir
-	}
 	s.printing = session
 	bedActive := s.active
 	s.mu.Unlock()
@@ -150,9 +139,6 @@ func (s *service) ensurePrintMonitoring() (bool, error) {
 			s.printLast = session.status
 		}
 		s.mu.Unlock()
-		if owned && session.capture != nil {
-			_ = session.capture.close(session.status)
-		}
 		return false, err
 	}
 	return true, nil
@@ -288,9 +274,6 @@ func (s *service) closePrintSession(session *printSession) error {
 	s.printLast = session.status
 	s.mu.Unlock()
 	var err error
-	if session.capture != nil {
-		err = session.capture.close(session.status)
-	}
 	if session.thresholdCapture != nil {
 		summary := struct {
 			Threshold float64           `json:"threshold"`
@@ -404,8 +387,8 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 	var remaining []time.Duration
 	var retryAt time.Time
 	retryDelay := min(30*time.Second, max(time.Second, interval))
-	state := &monitorState{capture: session.capture, previousAt: time.Now()}
-	if session.capture != nil {
+	state := &monitorState{enabled: s.config.PrintThresholdCaptureDir != "", previousAt: time.Now()}
+	if state.enabled {
 		state.previousRunner, _ = sampleProcess(runner.cmd.Process.Pid)
 		state.previousService, _ = sampleProcess(os.Getpid())
 	}
@@ -455,7 +438,7 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 		s.mu.Lock()
 		session.status.LoadMS = loadMS
 		s.mu.Unlock()
-		if state.capture != nil {
+		if state.enabled {
 			state.previousRunner, _ = sampleProcess(runner.cmd.Process.Pid)
 			state.previousService, _ = sampleProcess(os.Getpid())
 			state.previousAt = time.Now()
@@ -554,17 +537,15 @@ func (s *service) printFrame(ctx context.Context, session *printSession, runner 
 	// A snapshot decoder can return 503 for an incomplete frame. Try one
 	// fresh frame within the original capture budget before skipping this slot.
 	captureCtx, cancelCapture := context.WithTimeout(ctx, s.config.cameraTimeout())
-	frameData, nv12, requestedAt, receivedAt, err := s.nextFrame(captureCtx, session.capture != nil,
-		s.config.PrintCameraURL, s.config.PrintCameraNV12URL)
+	frameData, requestedAt, receivedAt, err := s.nextFrame(captureCtx, s.config.PrintCameraNV12URL)
 	if errors.Is(err, errCameraUnavailable) && captureCtx.Err() == nil {
-		frameData, nv12, requestedAt, receivedAt, err = s.nextFrame(captureCtx, session.capture != nil,
-			s.config.PrintCameraURL, s.config.PrintCameraNV12URL)
+		frameData, requestedAt, receivedAt, err = s.nextFrame(captureCtx, s.config.PrintCameraNV12URL)
 	}
 	cancelCapture()
 	if err != nil {
 		return frameTrace{}, fmt.Errorf("%w: %v", errCameraFrame, err)
 	}
-	frame, err := s.processFrame(cancelRunner, runner, state, number, frameData, nv12,
+	frame, err := s.processFrame(cancelRunner, runner, number, frameData,
 		requestedAt, receivedAt, time.Duration(s.config.PrintInferenceTimeoutMS)*time.Millisecond)
 	if err != nil {
 		return frame, err
@@ -577,12 +558,6 @@ func (s *service) printFrame(ctx context.Context, session *printSession, runner 
 			session.status.ThresholdCaptureError = err.Error()
 			s.mu.Unlock()
 			log.Printf("failed print threshold capture stopped; continuing inference: frame=%d error=%v", number, err)
-		}
-	}
-	if state.capture != nil && !state.captureFull {
-		if err := state.capture.record(frame); err != nil {
-			state.captureFull = true
-			log.Printf("failed print capture disabled: %v", err)
 		}
 	}
 	s.mu.Lock()

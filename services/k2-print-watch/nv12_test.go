@@ -20,31 +20,26 @@ type bufferCloser struct{ bytes.Buffer }
 
 func (*bufferCloser) Close() error { return nil }
 
-func TestNV12FetchAndDiagnosticJPEG(t *testing.T) {
-	jpeg := []byte{0xff, 0xd8, 0xff, 0xd9}
-	raw := bytes.Repeat([]byte{128}, nv12FrameSize)
+func TestNV12FetchRejectsJPEG(t *testing.T) {
+	var jpegRequests atomic.Int32
 	camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/raw" {
 			w.Header().Set("Content-Type", "application/octet-stream")
-			_, _ = w.Write(raw)
+			_, _ = w.Write(bytes.Repeat([]byte{128}, nv12FrameSize))
 			return
 		}
+		jpegRequests.Add(1)
 		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write(jpeg)
+		_, _ = w.Write([]byte{0xff, 0xd8, 0xff, 0xd9})
 	}))
 	defer camera.Close()
 	s := newService(config{CameraTimeoutMS: 1000})
-	frame, nv12, _, _, err := s.nextFrame(context.Background(), false, camera.URL+"/jpeg", camera.URL+"/raw")
-	if err != nil || !nv12 || !bytes.Equal(frame, raw) {
-		t.Fatalf("raw frame: nv12=%t bytes=%d error=%v", nv12, len(frame), err)
+	frame, _, _, err := s.nextFrame(context.Background(), camera.URL+"/raw")
+	if err != nil || len(frame) != nv12FrameSize || jpegRequests.Load() != 0 {
+		t.Fatalf("NV12 fetch: bytes=%d error=%v", len(frame), err)
 	}
-	frame, nv12, _, _, err = s.nextFrame(context.Background(), true, camera.URL+"/jpeg", camera.URL+"/raw")
-	if err != nil || nv12 || !bytes.Equal(frame, jpeg) {
-		t.Fatalf("capture JPEG: nv12=%t bytes=%d error=%v", nv12, len(frame), err)
-	}
-	frame, nv12, _, _, err = s.nextFrame(context.Background(), false, camera.URL+"/jpeg", camera.URL+"/missing")
-	if err == nil || nv12 || len(frame) != 0 {
-		t.Fatalf("missing NV12 route unexpectedly fell back: nv12=%t bytes=%d error=%v", nv12, len(frame), err)
+	if _, _, _, err := s.nextFrame(context.Background(), camera.URL+"/jpeg"); err == nil {
+		t.Fatal("accepted a JPEG camera response")
 	}
 }
 
@@ -55,7 +50,7 @@ func TestNV12RejectsWrongLength(t *testing.T) {
 	}))
 	defer camera.Close()
 	s := newService(config{CameraTimeoutMS: 1000})
-	if _, err := s.frameURL(context.Background(), camera.URL, true); err == nil {
+	if _, err := s.frameURL(context.Background(), camera.URL); err == nil {
 		t.Fatal("accepted truncated NV12 frame")
 	}
 }
@@ -64,7 +59,7 @@ func TestRunnerNV12Framing(t *testing.T) {
 	written := &bufferCloser{}
 	r := &modelRunner{stdin: written, stdout: io.NopCloser(bytes.NewReader(make([]byte, 4)))}
 	frame := make([]byte, nv12FrameSize)
-	if _, err := r.infer(frame, true); err != nil {
+	if _, err := r.infer(frame); err != nil {
 		t.Fatal(err)
 	}
 	got := written.Bytes()
@@ -226,7 +221,7 @@ printf '\000\000\000\100'
 	defer result.Close()
 	s := newService(config{
 		RunnerPath: runner, ModelPath: filepath.Join(dir, "weights"),
-		CameraURL: camera.URL + "/jpeg", CameraNV12URL: camera.URL + "/nv12",
+		CameraNV12URL:   camera.URL + "/nv12",
 		AlertCaptureDir: captureRoot, ResultURL: result.URL, Enabled: true, Threshold: 0.75,
 		CameraTimeoutMS: 1000, InferenceTimeoutMS: 1000, ModelLoadTimeoutMS: 1000, ResultTimeoutMS: 1000,
 	})

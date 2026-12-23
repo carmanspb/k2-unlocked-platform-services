@@ -28,7 +28,6 @@ type config struct {
 	FeatureMethod      string  `json:"feature_method"`
 	EnabledMethod      string  `json:"enabled_method"`
 	ProbeMethod        string  `json:"probe_method"`
-	CameraURL          string  `json:"camera_url"`
 	CameraNV12URL      string  `json:"camera_nv12_url"`
 	ResultURL          string  `json:"result_url"`
 	ModelPath          string  `json:"model_path"`
@@ -38,7 +37,6 @@ type config struct {
 	InferenceTimeoutMS int     `json:"inference_timeout_ms"`
 	ResultTimeoutMS    int     `json:"result_timeout_ms"`
 	ModelLoadTimeoutMS int     `json:"model_load_timeout_ms"`
-	CaptureDir         string  `json:"capture_dir"`
 	AlertCaptureDir    string  `json:"bed_debris_alert_capture_dir"`
 	CaptureMaxFrames   int     `json:"capture_max_frames"`
 	CPUTicksPerSecond  int     `json:"cpu_ticks_per_second"`
@@ -46,7 +44,6 @@ type config struct {
 	ObserveOnly        bool    `json:"observe_only"`
 	PrintStartMethod   string  `json:"failed_print_start_method"`
 	PrintEndMethod     string  `json:"failed_print_end_method"`
-	PrintCameraURL     string  `json:"failed_print_camera_url"`
 	PrintCameraNV12URL string  `json:"failed_print_camera_nv12_url"`
 	PrintResultURL     string  `json:"failed_print_result_url"`
 	PrintModelPath     string  `json:"failed_print_model_path"`
@@ -55,7 +52,6 @@ type config struct {
 	PrintObserveOnly   bool    `json:"failed_print_observe_only"`
 	MinLayerMS         int     `json:"failed_print_min_layer_ms"`
 	CaptureIntervalMS  int     `json:"failed_print_capture_interval_ms"`
-	PrintCaptureDir    string  `json:"failed_print_capture_dir"`
 
 	PrintThresholdCaptureDir string `json:"failed_print_threshold_capture_dir"`
 
@@ -128,36 +124,24 @@ func readConfig(path string) (config, error) {
 	if c.PrintEndMethod == "print_watch.print_ended" {
 		c.PrintEndMethod = "print_watch.print_end"
 	}
-	if c.PrintCameraURL == "" {
-		c.PrintCameraURL = c.CameraURL
-	}
 	for _, path := range []string{c.MoonrakerSocket, c.ModelPath, c.RunnerPath} {
 		if !filepath.IsAbs(path) {
 			return config{}, errors.New("moonraker socket, model, and runner paths must be absolute")
 		}
 	}
-	if c.CaptureDir != "" && !filepath.IsAbs(c.CaptureDir) {
-		return config{}, errors.New("capture directory must be absolute")
-	}
-	if c.AlertCaptureDir != "" && (!filepath.IsAbs(c.AlertCaptureDir) || c.CaptureDir != "") {
-		return config{}, errors.New("bed-debris alert capture requires an absolute directory and capture_dir must be empty")
-	}
 	if c.PrintModelPath != "" && !filepath.IsAbs(c.PrintModelPath) {
 		return config{}, errors.New("failed-print model path must be absolute")
 	}
-	for _, path := range []string{c.PrintCaptureDir, c.PrintThresholdCaptureDir} {
-		if path != "" && !filepath.IsAbs(path) {
-			return config{}, errors.New("failed-print capture directory must be absolute")
-		}
+	if c.AlertCaptureDir != "" && !filepath.IsAbs(c.AlertCaptureDir) {
+		return config{}, errors.New("bed-debris alert capture directory must be absolute")
 	}
 	if c.PrintThresholdCaptureDir != "" && !validThresholdCaptureDir(c.PrintThresholdCaptureDir) {
 		return config{}, errors.New("failed_print_threshold_capture_dir must be inside " + thresholdCaptureBase)
 	}
-	if c.CameraURL == "" || c.CameraNV12URL == "" || c.PrintCameraNV12URL == "" || c.ResultURL == "" {
-		return config{}, errors.New("camera NV12, JPEG, and result URLs are required")
+	if c.CameraNV12URL == "" || c.PrintCameraNV12URL == "" || c.ResultURL == "" {
+		return config{}, errors.New("camera NV12 and result URLs are required")
 	}
-	for _, raw := range []string{c.CameraURL, c.ResultURL, c.PrintCameraURL,
-		c.CameraNV12URL, c.PrintCameraNV12URL} {
+	for _, raw := range []string{c.ResultURL, c.CameraNV12URL, c.PrintCameraNV12URL} {
 		if raw == "" {
 			continue
 		}

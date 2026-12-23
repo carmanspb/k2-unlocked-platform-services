@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,20 +17,19 @@ func alertPrintService(t *testing.T, result http.HandlerFunc) (*service, *atomic
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); result(w, r) }))
 	t.Cleanup(endpoint.Close)
 	camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write([]byte{0xff, 0xd8, 0xff, 0xd9})
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write(make([]byte, nv12FrameSize))
 	}))
 	t.Cleanup(camera.Close)
 	s.config.PrintResultURL = endpoint.URL
-	s.config.PrintCameraURL = camera.URL
-	s.config.PrintCaptureDir = filepath.Join(t.TempDir(), "captures")
+	s.config.PrintCameraNV12URL = camera.URL
 	s.config.CaptureIntervalMS = 50
 	s.config.MinLayerMS = 100
 	s.config.PrintThreshold = .75
 	s.config.CameraTimeoutMS = 1000
 	s.config.PrintInferenceTimeoutMS = 1000
 	s.config.ResultTimeoutMS = 100
-	script := "#!/bin/sh\nprintf R\ni=0\nwhile [ $i -lt 200 ]; do printf '\\000\\000\\000\\100'; i=$((i + 1)); done\nexec sleep 30\n"
+	script := "#!/bin/sh\nexec 3<&0\ncat <&3 >/dev/null &\nprintf R\ni=0\nwhile [ $i -lt 200 ]; do printf '\\000\\000\\000\\100'; i=$((i + 1)); done\nexec sleep 30\n"
 	if err := os.WriteFile(s.config.RunnerPath, []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
