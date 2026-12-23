@@ -148,7 +148,7 @@ The touchscreen uses Print Watch's local socket API:
 | `print_watch.get` | `feature: "bed_debris"` | Live `feature`, `available`, and `enabled` from Print Watch; a transport error if the agent cannot be reached. |
 | `print_watch.set` | `feature: "bed_debris"`, `enabled` (boolean) | Applied `feature`, `available`, and `enabled`, or an error if the agent cannot apply the change. |
 | `print_watch.get` | `feature: "failed_print"` | Live availability and enabled state. Availability requires a configured result URL and installed `.param` and `.bin` model files. |
-| `print_watch.set` | `feature: "failed_print"`, `enabled` (boolean) | Enables or disables failed-print monitoring while keeping the service running. Enabling during a prepared, running print starts monitoring immediately. A paused print waits for resume. Enabling without model files leaves it unavailable. |
+| `print_watch.set` | `feature: "failed_print"`, `enabled` (boolean) | Enables or disables failed-print monitoring while keeping the service running. Enabling during a prepared, running print restores an unlit chamber and starts monitoring immediately. A paused print waits for resume. Enabling without model files leaves it unavailable. |
 
 `enabled` controls bed-debris identification; `failed_print_enabled` controls
 failed-print identification. The `print_watch.set` method changes the running

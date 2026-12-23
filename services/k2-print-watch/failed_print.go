@@ -324,6 +324,9 @@ func (s *service) setPrintEnabled(ctx context.Context, enabled bool) error {
 	}
 	if s.printEnabled == enabled {
 		s.mu.Unlock()
+		if enabled {
+			return s.enableCurrentPrint(ctx)
+		}
 		return nil
 	}
 	if err := saveFeatureSwitch(s.configPath, "failed_print_enabled", enabled); err != nil {
@@ -334,6 +337,18 @@ func (s *service) setPrintEnabled(ctx context.Context, enabled bool) error {
 	s.mu.Unlock()
 	if !enabled {
 		return s.stopPrintSession(ctx)
+	}
+	return s.enableCurrentPrint(ctx)
+}
+
+func (s *service) enableCurrentPrint(ctx context.Context) error {
+	s.mu.Lock()
+	eligible := s.printEligible
+	s.mu.Unlock()
+	if eligible && s.config.MoonrakerSocket != "" {
+		if err := restorePrintLight(ctx, s.config.MoonrakerSocket); err != nil {
+			return err
+		}
 	}
 	_, err := s.ensurePrintMonitoring()
 	return err
