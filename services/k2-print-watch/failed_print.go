@@ -129,12 +129,13 @@ func (s *service) printStart() (bool, error) {
 	}
 	if err := s.startPrintRunner(session); err != nil {
 		s.mu.Lock()
-		if s.printing == session {
+		owned := s.printing == session
+		if owned {
 			s.printing = nil
 			s.printLast = session.status
 		}
 		s.mu.Unlock()
-		if session.capture != nil {
+		if owned && session.capture != nil {
 			_ = session.capture.close(session.status)
 		}
 		return false, err
@@ -148,35 +149,44 @@ func (s *service) startPrintRunner(session *printSession) error {
 		s.mu.Unlock()
 		return nil
 	}
-	s.mu.Unlock()
-	// An inference timeout cancels only the runner. Ending the print cancels both.
+	// Reserve ownership before loading so cancellation also covers startup.
 	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	session.cancel, session.done = cancel, done
+	s.mu.Unlock()
 	runnerCtx, cancelRunner := context.WithCancel(ctx)
 	started := time.Now()
 	runner, err := s.loadPrintRunner(runnerCtx)
+	if err == nil {
+		err = ctx.Err()
+	}
 	if err != nil {
 		cancelRunner()
 		cancel()
+		if runner != nil {
+			runner.stop()
+		}
 		s.mu.Lock()
 		session.status.LastError = err.Error()
 		s.mu.Unlock()
+		s.releasePrintRunner(session, done)
 		return err
 	}
 	s.mu.Lock()
-	if s.printing != session || session.closing || s.active || !s.printEnabled {
-		s.mu.Unlock()
-		cancelRunner()
-		cancel()
-		runner.stop()
-		return nil
-	}
 	session.status.LoadMS = time.Since(started).Milliseconds()
-	session.cancel, session.done = cancel, make(chan struct{})
-	done := session.done
 	s.mu.Unlock()
 	log.Printf("failed print model loaded: load_ms=%d", time.Since(started).Milliseconds())
 	go s.monitorPrint(ctx, session, runner, cancelRunner, done)
 	return nil
+}
+
+func (s *service) releasePrintRunner(session *printSession, done chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if session.done == done {
+		session.done, session.cancel = nil, nil
+	}
+	close(done)
 }
 
 func (s *service) loadPrintRunner(ctx context.Context) (*modelRunner, error) {
@@ -346,12 +356,7 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 		if runner != nil {
 			runner.stop()
 		}
-		s.mu.Lock()
-		if session.done == done {
-			session.done, session.cancel = nil, nil
-		}
-		close(done)
-		s.mu.Unlock()
+		s.releasePrintRunner(session, done)
 		log.Printf("failed print model unloaded")
 	}()
 	interval := time.Duration(s.config.CaptureIntervalMS) * time.Millisecond
@@ -362,6 +367,8 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 	var current layerEvent
 	var remaining []time.Duration
 	alerted := false
+	var retryAt time.Time
+	retryDelay := min(30*time.Second, max(time.Second, interval))
 	state := &monitorState{capture: session.capture, previousAt: time.Now()}
 	if session.capture != nil {
 		state.previousRunner, _ = sampleProcess(runner.cmd.Process.Pid)
@@ -484,9 +491,13 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 							return
 						}
 					}
-					if err == nil && confirm.Score >= s.config.PrintThreshold {
-						alerted = !s.config.PrintObserveOnly
-						s.printAlert(ctx, session)
+					if err == nil && confirm.Score >= s.config.PrintThreshold && !time.Now().Before(retryAt) {
+						accepted := s.printAlert(ctx, session)
+						alerted = !s.config.PrintObserveOnly && accepted
+						if !s.config.PrintObserveOnly && !accepted {
+							retryAt = time.Now().Add(retryDelay)
+							retryDelay = min(30*time.Second, 2*retryDelay)
+						}
 					}
 				}
 			}
@@ -577,12 +588,12 @@ func (s *service) recordPrintThresholdFrame(session *printSession, frame frameTr
 	return nil
 }
 
-func (s *service) printAlert(ctx context.Context, session *printSession) {
+func (s *service) printAlert(ctx context.Context, session *printSession) bool {
 	s.mu.Lock()
 	session.status.Alerts++
 	s.mu.Unlock()
 	if s.config.PrintObserveOnly {
-		return
+		return true
 	}
 	started := time.Now()
 	err := s.notifyURL(ctx, s.config.PrintResultURL)
@@ -591,7 +602,10 @@ func (s *service) printAlert(ctx context.Context, session *printSession) {
 	session.status.NotifyAccepted = err == nil
 	if err != nil {
 		session.status.LastError = err.Error()
+	} else {
+		session.status.LastError = ""
 	}
 	s.mu.Unlock()
 	log.Printf("failed print notification: result_ms=%d error=%v", time.Since(started).Milliseconds(), err)
+	return err == nil
 }
