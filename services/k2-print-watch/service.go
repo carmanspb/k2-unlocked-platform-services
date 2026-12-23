@@ -89,32 +89,26 @@ func (s *service) start(ctx context.Context) (bool, error) {
 		}
 		return false, nil
 	}
+
+	// Reserve bed inspection before cancelling the print runner; concurrent
+	// end requests must not resume it in the gap before the bed model loads.
+	runCtx, cancel := context.WithCancel(context.Background())
+	s.active, s.cancel, s.done, s.lastError, s.metrics = true, cancel, make(chan struct{}), "", metrics{}
+	s.startedAt = time.Now()
+	s.metrics.StartedAt = s.startedAt.UTC().Format(time.RFC3339Nano)
+	startedAt, done := s.startedAt, s.done
 	s.mu.Unlock()
-	if err := s.pausePrint(ctx); err != nil {
-		return false, err
-	}
 	bedStarted := false
 	defer func() {
 		if !bedStarted {
 			s.resumePrint()
 		}
 	}()
-	s.mu.Lock()
-	if !s.enabled {
-		s.mu.Unlock()
-		return false, nil
+	if err := s.pausePrint(ctx); err != nil {
+		cancel()
+		s.finish(done, err)
+		return false, err
 	}
-	if s.active {
-		s.mu.Unlock()
-		return false, errors.New("bed rise already active")
-	}
-	runCtx, cancel := context.WithCancel(context.Background())
-	s.active, s.cancel, s.done, s.lastError, s.metrics = true, cancel, make(chan struct{}), "", metrics{}
-	s.startedAt = time.Now()
-	s.metrics.StartedAt = s.startedAt.UTC().Format(time.RFC3339Nano)
-	startedAt := s.startedAt
-	done := s.done
-	s.mu.Unlock()
 
 	loadStart := time.Now()
 	runner, err := startRunner(runCtx, s.config)

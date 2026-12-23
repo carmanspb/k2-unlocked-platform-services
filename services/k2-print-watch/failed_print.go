@@ -121,12 +121,13 @@ func (s *service) printStart() (bool, error) {
 	}
 	if err := s.startPrintRunner(session); err != nil {
 		s.mu.Lock()
-		if s.printing == session {
+		owned := s.printing == session
+		if owned {
 			s.printing = nil
 			s.printLast = session.status
 		}
 		s.mu.Unlock()
-		if session.capture != nil {
+		if owned && session.capture != nil {
 			_ = session.capture.close(session.status)
 		}
 		return false, err
@@ -140,35 +141,44 @@ func (s *service) startPrintRunner(session *printSession) error {
 		s.mu.Unlock()
 		return nil
 	}
-	s.mu.Unlock()
-	// An inference timeout cancels only the runner. Ending the print cancels both.
+	// Reserve ownership before loading so cancellation also covers startup.
 	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	session.cancel, session.done = cancel, done
+	s.mu.Unlock()
 	runnerCtx, cancelRunner := context.WithCancel(ctx)
 	started := time.Now()
 	runner, err := s.loadPrintRunner(runnerCtx)
+	if err == nil {
+		err = ctx.Err()
+	}
 	if err != nil {
 		cancelRunner()
 		cancel()
+		if runner != nil {
+			runner.stop()
+		}
 		s.mu.Lock()
 		session.status.LastError = err.Error()
 		s.mu.Unlock()
+		s.releasePrintRunner(session, done)
 		return err
 	}
 	s.mu.Lock()
-	if s.printing != session || session.closing || s.active || !s.printEnabled {
-		s.mu.Unlock()
-		cancelRunner()
-		cancel()
-		runner.stop()
-		return nil
-	}
 	session.status.LoadMS = time.Since(started).Milliseconds()
-	session.cancel, session.done = cancel, make(chan struct{})
-	done := session.done
 	s.mu.Unlock()
 	log.Printf("failed print model loaded: load_ms=%d", time.Since(started).Milliseconds())
 	go s.monitorPrint(ctx, session, runner, cancelRunner, done)
 	return nil
+}
+
+func (s *service) releasePrintRunner(session *printSession, done chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if session.done == done {
+		session.done, session.cancel = nil, nil
+	}
+	close(done)
 }
 
 func (s *service) loadPrintRunner(ctx context.Context) (*modelRunner, error) {
@@ -330,12 +340,7 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 		if runner != nil {
 			runner.stop()
 		}
-		s.mu.Lock()
-		if session.done == done {
-			session.done, session.cancel = nil, nil
-		}
-		close(done)
-		s.mu.Unlock()
+		s.releasePrintRunner(session, done)
 		log.Printf("failed print model unloaded")
 	}()
 	interval := time.Duration(s.config.CaptureIntervalMS) * time.Millisecond
