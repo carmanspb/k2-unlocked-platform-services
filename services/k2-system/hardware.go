@@ -207,8 +207,16 @@ func (p *platform) printer(ctx context.Context) (printerStatus, error) {
 }
 
 func (p *platform) queryPrinter(ctx context.Context, firmwareInstall bool) (printerStatus, error) {
+	return p.queryPrinterFields(ctx, firmwareInstall, false)
+}
+
+func (p *platform) queryPrinterFields(ctx context.Context, firmwareInstall, hardwareSettings bool) (printerStatus, error) {
 	var result printerStatus
-	path := "/printer/objects/query?webhooks&print_stats&idle_timeout&motor_control=motor_ready,is_homing&configfile=settings,save_config_pending&k2_cfs"
+	fields := "save_config_pending"
+	if hardwareSettings {
+		fields += ",settings"
+	}
+	path := "/printer/objects/query?webhooks&print_stats&idle_timeout&motor_control=motor_ready,is_homing&configfile=" + fields + "&k2_cfs"
 	if firmwareInstall {
 		path += "&filament_switch_sensor%20filament_sensor=filament_detected&box=operation&box_api=active_request_id"
 	}
@@ -276,7 +284,7 @@ func (p *platform) restartAndVerify(ctx context.Context, name string, enabled bo
 		return err
 	}
 	for {
-		status, err := p.printer(ctx)
+		status, err := p.queryPrinterFields(ctx, false, true)
 		if err == nil && verifyOverlay(status, name, enabled) {
 			return nil
 		}
