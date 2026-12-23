@@ -122,6 +122,16 @@ recorder decodes only the final captured keyframe and attaches its JPEG in the
 same FFmpeg pass that writes the video. Older recovered recordings use a seek
 near the end and a second stream copy. A preview failure is logged and
 the MP4 is still published.
+Timelapse runs at OpenRC nice level 15 so printing and camera services take
+priority under CPU contention. Override `timelapse_nicelevel` in
+`/etc/conf.d/k2-timelapse` when needed. FFmpeg decoding, filtering and video
+encoding use one thread each. The intro remains compatible with the captured
+stream; assembly still re-encodes it when required by the existing format.
+Render attempts receive at least five minutes and scale with frame count up
+to two hours. A timed-out attempt keeps its raw frames and waits for a later
+queue trigger or the OpenRC retry command instead of immediately repeating
+three expensive attempts.
+
 ## Retry a recording after freeing space
 
 The recorder logs capture and render failures under the `k2-timelapse` tag.
@@ -140,7 +150,7 @@ Render failures caused by low space also keep their raw frames.
 The worker retries ready jobs after startup and later idle or completion
 events. A render wake makes up to three attempts. Failed recordings older
 than seven days expire on a failed retry unless the failure is due to low
-space. The recorder cleans unmatched scratch directories older than one day
+space or an exhausted render budget. The recorder cleans unmatched scratch directories older than one day
 during startup.
 
 ## Deployment
