@@ -98,7 +98,7 @@ func (p *platform) register(methods map[string]method) {
 	methods["ethernet.status"] = noParams(func(_ context.Context) (any, error) { return networkStatus(p.ethernet) })
 	methods["internet.check"] = noParams(p.internetCheck)
 	methods["boot.get"] = noParams(p.bootGet)
-	methods["boot.set"] = p.changeMethod(params(p.bootSet))
+	methods["boot.set"] = p.changeMethod(p.outsidePackageUpdate(bootSetMethod(bootFirmware)))
 	methods["system.reboot"] = p.rebootMethod(func(ctx context.Context) error {
 		_, err := checkedCommand(ctx, "/sbin/reboot")
 		return err
