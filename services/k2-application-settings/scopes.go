@@ -340,15 +340,7 @@ func updateScope(defaults, target, storage, state *os.Root, model, scope string,
 				defer tree.Close()
 				prefix = "config/" + child
 			}
-			var include func(string) bool
-			if scope == "printer" {
-				include = func(name string) bool { return strings.HasSuffix(name, ".cfg") }
-			} else if scope == "moonraker" {
-				include = func(name string) bool { return name == "moonraker.conf" }
-			} else {
-				filename := strings.TrimPrefix(change.entry.name, "k2-unlocked-services/")
-				include = func(name string) bool { return name == filename }
-			}
+			include := scopeBackupFilter(scope, changes)
 			if err := backupConfigTreeSelected(tree, backups, scope, prefix, time.Now(), include); err != nil {
 				return fmt.Errorf("back up settings before %s update: %w", scope, err)
 			}
@@ -359,6 +351,22 @@ func updateScope(defaults, target, storage, state *os.Root, model, scope string,
 		return nil
 	}
 	return applyScope(target, state, name, changes, next)
+}
+
+func scopeBackupFilter(scope string, changes []settingChange) func(string) bool {
+	switch scope {
+	case "printer":
+		return func(name string) bool { return strings.HasSuffix(name, ".cfg") }
+	case "moonraker":
+		return func(name string) bool { return name == "moonraker.conf" }
+	}
+	names := make(map[string]bool)
+	for _, change := range changes {
+		if change.entry.existing != nil {
+			names[strings.TrimPrefix(change.entry.name, "k2-unlocked-services/")] = true
+		}
+	}
+	return func(name string) bool { return names[name] }
 }
 
 func provisionScoped(defaults, target, storage *os.Root, model, selected string, manifests map[string][]setting) error {

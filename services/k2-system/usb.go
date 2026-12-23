@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -275,108 +274,13 @@ func (p *platform) exportSource(ctx context.Context, kind, name string) (*http.R
 }
 
 func (p *platform) usbExport(ctx context.Context, input struct{ ID, Kind, Name string }) (any, error) {
-	drive, err := p.selectedDrive(input.ID)
-	if err != nil {
-		return nil, err
-	}
-	if !drive.Mounted {
-		return nil, operationError{"drive_unmounted", "Mount the USB drive before exporting files."}
-	}
-	dest, err := os.OpenRoot(p.usbMount)
-	if err != nil {
-		return nil, err
-	}
-	defer dest.Close()
-	opened, err := dest.Stat(".")
-	if err != nil {
-		return nil, err
-	}
-	check := func() error {
-		verified, err := p.selectedDrive(input.ID)
+	return p.writeUSBExport(ctx, input.ID, input.Name, func(output io.Writer) error {
+		resp, err := p.exportSource(ctx, input.Kind, input.Name)
 		if err != nil {
 			return err
 		}
-		mounted, err := os.Stat(p.usbMount)
-		if err != nil || !verified.Mounted || !os.SameFile(opened, mounted) {
-			return errors.New("USB mount changed while exporting")
-		}
-		mounts, err := verified.mounts()
-		if err != nil {
-			return err
-		}
-		for _, mount := range mounts {
-			if mount.path == p.usbMount && mount.device == devID(opened.Sys().(*syscall.Stat_t).Dev) {
-				return nil
-			}
-		}
-		return errors.New("USB destination did not match the verified drive")
-	}
-	if err := check(); err != nil {
-		return nil, err
-	}
-	resp, err := p.exportSource(ctx, input.Kind, input.Name)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	const limit = 512 << 20
-	if resp.ContentLength > limit {
-		return nil, operationError{"file_too_large", "The file is too large to export. The limit is 512 MiB."}
-	}
-	pending := "K2-" + rand.Text() + ".part"
-	file, err := dest.OpenFile(pending, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
-	if err != nil {
-		return nil, err
-	}
-	defer dest.Remove(pending)
-	buffer := make([]byte, 256<<10)
-	var total int64
-	for {
-		n, readErr := resp.Body.Read(buffer)
-		if total+int64(n) > limit {
-			file.Close()
-			return nil, operationError{"file_too_large", "The file is too large to export. The limit is 512 MiB."}
-		}
-		if n > 0 {
-			if _, err := file.Write(buffer[:n]); err != nil {
-				file.Close()
-				return nil, err
-			}
-			total += int64(n)
-			if total >= 4<<20 && (total-int64(n))/(4<<20) != total/(4<<20) {
-				if err := check(); err != nil {
-					file.Close()
-					return nil, err
-				}
-			}
-		}
-		if readErr == io.EOF {
-			break
-		}
-		if readErr != nil {
-			file.Close()
-			return nil, readErr
-		}
-	}
-	if err := errors.Join(file.Sync(), file.Close()); err != nil {
-		return nil, err
-	}
-	if err := check(); err != nil {
-		return nil, err
-	}
-	// Use a unique destination since FAT32 has no hard links and a normal
-	// rename can replace a pre-existing file.
-	final := "K2-" + rand.Text() + "-" + input.Name
-	if err := dest.Rename(pending, final); err != nil {
-		return nil, err
-	}
-	dir, err := dest.Open(".")
-	if err != nil {
-		return nil, err
-	}
-	defer dir.Close()
-	if err := errors.Join(dir.Sync(), check()); err != nil {
-		return nil, err
-	}
-	return map[string]any{"name": final, "bytes": total}, nil
+		defer resp.Body.Close()
+		_, err = io.Copy(output, resp.Body)
+		return err
+	})
 }

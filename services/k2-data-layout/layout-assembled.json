@@ -126,6 +126,13 @@
       "group": "touchscreen"
     },
     {
+      "path": ".k2-unlocked/scratch/creality-bridge",
+      "mode": "0700",
+      "application": "creality-bridge",
+      "user": "creality-bridge",
+      "group": "creality-bridge"
+    },
+    {
       "path": ".k2-unlocked/scratch/nginx",
       "mode": "0700",
       "user": "nginx",
