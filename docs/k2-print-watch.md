@@ -213,7 +213,11 @@ notifying. By default, the service POSTs `{}` to
 `/printer/print_watch/failed`. Klipper schedules its existing `PAUSE` command
 and runs it only if the print is still active when the command executes. The
 endpoint uses the same `{"result":{"accepted":true}}` response contract as
-debris detection; acceptance does not guarantee that `PAUSE` ran. Print end or
+debris detection; acceptance does not guarantee that `PAUSE` ran. A rejected or
+timed-out notification leaves monitoring active. Fresh two-frame detections
+can retry delivery after an exponential delay, starting at the capture interval
+(at least one second) and capped at 30 seconds. Accepted notifications are not
+retried by that monitor session. Print end or
 feature disable unloads the model.
 Bed-rise inspection takes priority: it unloads the failed-print model before
 loading debris detection, then resumes failed-print monitoring afterward.
