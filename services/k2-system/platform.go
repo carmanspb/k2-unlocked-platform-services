@@ -88,6 +88,7 @@ func (p *platform) register(methods map[string]method) {
 	methods["usb.eject"] = p.changeMethod(params(p.usbEject))
 	methods["usb.format"] = p.changeMethod(params(p.usbFormat))
 	methods["usb.export"] = p.changeMethod(params(p.usbExport))
+	methods["usb.logs"] = p.changeMethod(params(p.usbLogs))
 	methods["hardware.get"] = params(p.hardwareGet)
 	methods["hardware.set"] = p.changeMethod(p.outsidePackageUpdate(params(p.hardwareSet)))
 	methods["hardware.patch"] = p.changeMethod(p.outsidePackageUpdate(params(p.hardwarePatch)))
