@@ -132,6 +132,9 @@ func readConfig(path string) (config, error) {
 	if c.PrintModelPath != "" && !filepath.IsAbs(c.PrintModelPath) {
 		return config{}, errors.New("failed-print model path must be absolute")
 	}
+	if c.AlertCaptureDir != "" && !filepath.IsAbs(c.AlertCaptureDir) {
+		return config{}, errors.New("bed-debris alert capture directory must be absolute")
+	}
 	if c.PrintThresholdCaptureDir != "" && !validThresholdCaptureDir(c.PrintThresholdCaptureDir) {
 		return config{}, errors.New("failed_print_threshold_capture_dir must be inside " + thresholdCaptureBase)
 	}

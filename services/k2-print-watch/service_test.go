@@ -45,7 +45,7 @@ func TestMonitoringReportsAfterConsecutiveWarnings(t *testing.T) {
 		ResultURL: moonraker.URL + "/debris",
 		Threshold: 0.70, CameraTimeoutMS: 1000,
 		ResultTimeoutMS: 1000, ModelLoadTimeoutMS: 1000, Enabled: true,
-		AlertCaptureDir: filepath.Join(dir, "capture"), CaptureMaxFrames: 10,
+		AlertCaptureDir:   filepath.Join(dir, "capture"),
 		CPUTicksPerSecond: 100}
 	s := newService(c)
 	started, err := s.start(context.Background())
@@ -166,7 +166,7 @@ func TestObserveOnlySuppressesNotification(t *testing.T) {
 	c := config{RunnerPath: runner, ModelPath: filepath.Join(dir, "model"), CameraNV12URL: camera.URL,
 		ResultURL: result.URL, Threshold: 0.70, CameraTimeoutMS: 1000,
 		ModelLoadTimeoutMS: 1000, Enabled: true, ObserveOnly: true,
-		AlertCaptureDir: filepath.Join(dir, "capture"), CaptureMaxFrames: 2}
+		AlertCaptureDir: filepath.Join(dir, "capture")}
 	s := newService(c)
 	if started, err := s.start(context.Background()); err != nil || !started {
 		t.Fatalf("start: %v, %v", started, err)
@@ -182,6 +182,6 @@ func TestObserveOnlySuppressesNotification(t *testing.T) {
 		t.Fatalf("observation: %+v, notifications %d", got, notifications.Load())
 	}
 	if files, err := filepath.Glob(filepath.Join(s.status().Metrics.AlertCaptureDir, "frame-*.nv12")); err != nil || len(files) != 2 {
-		t.Fatalf("capture limit stopped inference or saved extra frames: %v, %v", files, err)
+		t.Fatalf("bed-alert capture stopped inference or saved more than the triggering pair: %v, %v", files, err)
 	}
 }
