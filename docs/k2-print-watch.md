@@ -217,8 +217,10 @@ debris detection; acceptance does not guarantee that `PAUSE` ran. A rejected or
 timed-out notification leaves monitoring active. Fresh two-frame detections
 can retry delivery after an exponential delay, starting at the capture interval
 (at least one second) and capped at 30 seconds. Accepted notifications are not
-retried by that monitor session. Print end or
-feature disable unloads the model.
+retried by that monitor session. Acceptance unloads the failed-print model
+while retaining the print session. Resuming a paused print starts a fresh
+monitor so a later failure can be detected. Observe-only monitoring stays
+loaded. Print end or feature disable also unloads the model.
 Bed-rise inspection takes priority: it unloads the failed-print model before
 loading debris detection, then resumes failed-print monitoring afterward.
 Only one runner is resident at a time.

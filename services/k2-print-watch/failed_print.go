@@ -387,7 +387,6 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 	var current layerEvent
 	var remaining []time.Duration
 	frameNumber := session.status.Frames
-	alerted := false
 	var retryAt time.Time
 	retryDelay := min(30*time.Second, max(time.Second, interval))
 	state := &monitorState{capture: session.capture, previousAt: time.Now()}
@@ -481,9 +480,6 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 				continue
 			default:
 			}
-			if alerted {
-				continue
-			}
 			if due.Equal(current.started) || time.Since(due) < interval {
 				frameNumber++
 				frame, err := s.printFrame(ctx, session, runner, cancelRunner, state, frameNumber)
@@ -516,16 +512,15 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 					}
 					if err == nil && confirm.Score >= s.config.PrintThreshold && !time.Now().Before(retryAt) {
 						accepted := s.printAlert(ctx, session)
-						alerted = !s.config.PrintObserveOnly && accepted
+						if !s.config.PrintObserveOnly && accepted {
+							return
+						}
 						if !s.config.PrintObserveOnly && !accepted {
 							retryAt = time.Now().Add(retryDelay)
 							retryDelay = min(30*time.Second, 2*retryDelay)
 						}
 					}
 				}
-			}
-			if alerted {
-				continue
 			}
 			if len(remaining) > 0 {
 				due = current.started.Add(remaining[0])
