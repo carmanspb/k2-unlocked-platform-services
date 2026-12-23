@@ -235,12 +235,10 @@ has not been qualified on a printer.
 
 Print Watch no longer accepts JPEG inputs or full-session JPEG capture. The
 retired keys are `camera_url`, `failed_print_camera_url`, `capture_dir` and
-`failed_print_capture_dir`. The application-settings provisioning update removes
-these keys from installed Print Watch settings while preserving other values
-and backing up the replaced file. Install the matching application-settings
-package before starting this Print Watch version. For manually managed settings,
-remove these four keys before restarting the service. Existing capture files
-are left on UDISK; Gather Logs collects NV12 alert and threshold captures only.
+`failed_print_capture_dir`. They are absent from the configuration schema and
+packaged defaults and are rejected if supplied. There is no migration or
+compatibility handling for them. Gather Logs collects NV12 alert and threshold
+captures only.
 
 ## Diagnostics
 
