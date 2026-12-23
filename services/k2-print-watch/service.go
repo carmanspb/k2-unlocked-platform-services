@@ -36,6 +36,7 @@ type service struct {
 	motionSeen    time.Time
 	motion        noExtrusionDetector
 	motionCapable bool
+	thresholdOpen func(string) (*thresholdCapture, error)
 }
 
 type metrics struct {
@@ -78,7 +79,7 @@ func newService(c config) *service {
 	if c.CPUTicksPerSecond == 0 {
 		c.CPUTicksPerSecond = 100
 	}
-	return &service{config: c, client: &http.Client{}, enabled: c.Enabled, printEnabled: c.PrintEnabled, motion: noExtrusionDetector{config: c}}
+	return &service{thresholdOpen: openThresholdCapture, config: c, client: &http.Client{}, enabled: c.Enabled, printEnabled: c.PrintEnabled, motion: noExtrusionDetector{config: c}}
 }
 
 func (s *service) start(ctx context.Context) (bool, error) {

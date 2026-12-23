@@ -18,6 +18,7 @@ type frameTrace struct {
 	JPEGBytes         int     `json:"jpeg_bytes"`
 	FrameFormat       string  `json:"frame_format,omitempty"`
 	FrameBytes        int     `json:"frame_bytes,omitempty"`
+	ImageFile         string  `json:"image_file,omitempty"`
 	RequestedAt       string  `json:"requested_at"`
 	ReceivedAt        string  `json:"received_at"`
 	ProcessedAt       string  `json:"processed_at,omitempty"`
@@ -117,6 +118,7 @@ func newCaptureSessionNamed(base, prefix string) (*captureSession, error) {
 	}
 	file, err := os.OpenFile(filepath.Join(dir, "frames.jsonl"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
+		_ = os.Remove(dir)
 		return nil, err
 	}
 	return &captureSession{dir: dir, file: file, enc: json.NewEncoder(file)}, nil
