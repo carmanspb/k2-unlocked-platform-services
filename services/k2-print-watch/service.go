@@ -28,6 +28,7 @@ type service struct {
 	lastError     string
 	metrics       metrics
 	startedAt     time.Time
+	printEligible bool
 	printEnabled  bool
 	printing      *printSession
 	printLast     failedPrintStatus

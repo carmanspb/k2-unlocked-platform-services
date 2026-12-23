@@ -94,8 +94,19 @@ func captureOffsets(estimate, minimum, preferred time.Duration) []time.Duration 
 }
 
 func (s *service) printStart() (bool, error) {
+	s.setPrintEligible(true)
+	return s.ensurePrintMonitoring()
+}
+
+func (s *service) setPrintEligible(eligible bool) {
 	s.mu.Lock()
-	if !s.printEnabled || !s.failedPrintAvailable() {
+	s.printEligible = eligible
+	s.mu.Unlock()
+}
+
+func (s *service) ensurePrintMonitoring() (bool, error) {
+	s.mu.Lock()
+	if !s.printEligible || !s.printEnabled || !s.failedPrintAvailable() {
 		s.mu.Unlock()
 		return false, nil
 	}
@@ -226,6 +237,11 @@ func (s *service) layerStart() bool {
 }
 
 func (s *service) printEnd(ctx context.Context) error {
+	s.setPrintEligible(false)
+	return s.stopPrintSession(ctx)
+}
+
+func (s *service) stopPrintSession(ctx context.Context) error {
 	s.mu.Lock()
 	session := s.printing
 	if session == nil {
@@ -313,9 +329,10 @@ func (s *service) setPrintEnabled(ctx context.Context, enabled bool) error {
 	s.printEnabled = enabled
 	s.mu.Unlock()
 	if !enabled {
-		return s.printEnd(ctx)
+		return s.stopPrintSession(ctx)
 	}
-	return nil
+	_, err := s.ensurePrintMonitoring()
+	return err
 }
 
 // Keep the interval anchored to the scheduled capture, skipping missed ticks.

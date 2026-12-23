@@ -234,6 +234,7 @@ func (a *agent) updateSubscribedPrint(raw json.RawMessage, snapshot bool) error 
 		return nil
 	}
 	state := *a.printState
+	a.service.setPrintEligible(*a.printWatchActive && state == "printing")
 	lifecycleUpdate := status.Watch.Active != nil || status.Stats.State != nil
 	if !*a.printWatchActive || (state != "printing" && state != "paused") {
 		if lifecycleUpdate {
@@ -244,7 +245,7 @@ func (a *agent) updateSubscribedPrint(raw json.RawMessage, snapshot bool) error 
 	started := false
 	if lifecycleUpdate && state == "printing" {
 		var err error
-		started, err = a.service.printStart()
+		started, err = a.service.ensurePrintMonitoring()
 		if err != nil {
 			log.Printf("failed print monitoring could not reattach: %v", err)
 		}
