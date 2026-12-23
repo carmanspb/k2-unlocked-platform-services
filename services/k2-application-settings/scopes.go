@@ -229,13 +229,12 @@ func changesForScope(target *os.Root, plan []plannedSetting, previous map[string
 				return nil, nil, fmt.Errorf("active settings changed before update: %s", entry.name)
 			}
 			change.old = old
-			if migratePrint {
-				// Only the exact bundled CFG line is a migration target.
-				// Preserve explicit overrides, legacy JSON and unrelated keys.
-				change.entry.content = bytes.Replace(old, []byte(oldPrintThreshold), []byte(newPrintThreshold), 1)
-			}
-			if removeJPEG {
+			if migratePrint || removeJPEG {
 				change.entry.content = cleanedPrint
+				if migratePrint {
+					// Apply both migrations to the preserved user configuration.
+					change.entry.content = bytes.Replace(change.entry.content, []byte(oldPrintThreshold), []byte(newPrintThreshold), 1)
+				}
 			}
 			if bytes.Equal(old, change.entry.content) {
 				continue
