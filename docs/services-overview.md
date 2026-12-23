@@ -20,8 +20,8 @@ and boot cleanup services.
 | 5 | [k2-print-watch](k2-print-watch.md) | Ordered after Camera and Moonraker; no SSH dependency | Receive bed-rise and print-layer events, request camera snapshots, and manage one inference model at a time. | Enabled at boot and stays running; detection features are controlled separately | — | — | — | Yes |
 | 5 | [k2-timelapse](k2-timelapse.md) | Requires Application Settings and starts after Camera and Moonraker | Capture layer starts and long-layer samples within a storage budget, then assemble or retry queued recordings. | Starts at boot with capture off by default | — | — | — | Yes |
 
-Creality Bridge stages LAN G-code uploads on UDISK before passing them to
-Moonraker. See [the storage layout](k2-data-layout.md#layout-file) for the
+Creality Bridge stages LAN and Cloud file transfers in its private UDISK
+scratch directory before passing them to Moonraker or Cloud storage. See [the storage layout](k2-data-layout.md#layout-file) for the
 default path and configuration setting.
 
 The build columns show which K2 services each build includes or enables.
