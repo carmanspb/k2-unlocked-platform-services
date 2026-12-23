@@ -22,7 +22,7 @@ func frameFixture(data []byte) *service {
 func TestNV12ReadBoundaries(t *testing.T) {
 	for _, size := range []int{nv12FrameSize - 1, nv12FrameSize, nv12FrameSize + 1} {
 		data := bytes.Repeat([]byte{0x71}, size)
-		got, err := frameFixture(data).frameURL(context.Background(), "http://synthetic/frame", true)
+		got, err := frameFixture(data).frameURL(context.Background(), "http://synthetic/frame")
 		if size != nv12FrameSize {
 			if err == nil {
 				t.Fatalf("accepted %d bytes", size)
@@ -40,7 +40,7 @@ func BenchmarkNV12FrameFetch(b *testing.B) {
 	b.ReportAllocs()
 	b.SetBytes(nv12FrameSize)
 	for b.Loop() {
-		if _, err := s.frameURL(context.Background(), "http://synthetic/frame", true); err != nil {
+		if _, err := s.frameURL(context.Background(), "http://synthetic/frame"); err != nil {
 			b.Fatal(err)
 		}
 	}

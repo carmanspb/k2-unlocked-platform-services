@@ -214,7 +214,11 @@ func changesForScope(target *os.Root, plan []plannedSetting, previous map[string
 		preserved := entry.name == "k2-unlocked-services/timelapse.cfg" || entry.name == "printer-overrides.cfg" || entry.name == "cartographer.cfg"
 		changed := previous != nil && previous[entry.name] != "" && previous[entry.name] != digest
 		migratePrint := printThresholdUpgrade(entry, previous[entry.name])
-		if entry.existing != nil && !migratePrint && (preserved || (!changed && !(explicit && previous[entry.name] == ""))) {
+		cleanedPrint, removeJPEG, err := cleanPrintWatchSetting(target, entry)
+		if err != nil {
+			return nil, nil, err
+		}
+		if entry.existing != nil && !migratePrint && !removeJPEG && (preserved || (!changed && !(explicit && previous[entry.name] == ""))) {
 			continue
 		}
 		change := settingChange{entry: entry}
@@ -229,6 +233,9 @@ func changesForScope(target *os.Root, plan []plannedSetting, previous map[string
 				// Only the exact bundled CFG line is a migration target.
 				// Preserve explicit overrides, legacy JSON and unrelated keys.
 				change.entry.content = bytes.Replace(old, []byte(oldPrintThreshold), []byte(newPrintThreshold), 1)
+			}
+			if removeJPEG {
+				change.entry.content = cleanedPrint
 			}
 			if bytes.Equal(old, change.entry.content) {
 				continue

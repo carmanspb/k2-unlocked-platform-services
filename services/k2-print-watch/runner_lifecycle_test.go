@@ -18,7 +18,7 @@ func loadingPrintService(t *testing.T) *service {
 			t.Fatal(err)
 		}
 	}
-	script := "#!/bin/sh\necho load >> \"$0.loads\"\nwhile [ ! -f \"$0.ready\" ]; do sleep 0.01; done\nprintf R\nexec sleep 30\n"
+	script := "#!/bin/sh\nexec 3<&0\ncat <&3 >/dev/null &\necho load >> \"$0.loads\"\nwhile [ ! -f \"$0.ready\" ]; do sleep 0.01; done\nprintf R\nexec sleep 30\n"
 	if err := os.WriteFile(c.RunnerPath, []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}

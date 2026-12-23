@@ -55,7 +55,6 @@ type metrics struct {
 	NotifyMS          int64        `json:"notify_ms,omitempty"`
 	DurationMS        int64        `json:"duration_ms,omitempty"`
 	UnloadMS          int64        `json:"unload_ms,omitempty"`
-	CaptureDir        string       `json:"capture_dir,omitempty"`
 	AlertCaptureDir   string       `json:"alert_capture_dir,omitempty"`
 	NotifyRequestedAt string       `json:"notify_requested_at,omitempty"`
 	NotifyCompletedAt string       `json:"notify_completed_at,omitempty"`
@@ -123,31 +122,15 @@ func (s *service) start(ctx context.Context) (bool, error) {
 	s.metrics.LoadMS = time.Since(loadStart).Milliseconds()
 	s.mu.Unlock()
 	log.Printf("bed rise start: model_load_ms=%d", time.Since(loadStart).Milliseconds())
-	var capture *captureSession
-	if s.config.CaptureDir != "" {
-		capture, err = newCaptureSession(s.config.CaptureDir)
-		if err != nil {
-			cancel()
-			runner.stop()
-			s.finish(done, fmt.Errorf("capture setup: %w", err))
-			return false, err
-		}
-		s.mu.Lock()
-		s.metrics.CaptureDir = capture.dir
-		s.mu.Unlock()
-	}
 	select {
 	case <-ctx.Done():
 		cancel()
 		runner.stop()
-		if capture != nil {
-			_ = capture.close(s.status().Metrics)
-		}
 		s.finish(done, ctx.Err())
 		return false, ctx.Err()
 	default:
 	}
-	go s.monitor(runCtx, cancel, done, runner, startedAt, capture)
+	go s.monitor(runCtx, cancel, done, runner, startedAt)
 	bedStarted = true
 	return true, nil
 }
@@ -191,13 +174,13 @@ func (s *service) end(ctx context.Context) error {
 }
 
 func (s *service) frame(ctx context.Context) ([]byte, error) {
-	frame, _, _, _, err := s.nextFrame(ctx, false, s.config.CameraURL, s.config.CameraNV12URL)
+	frame, _, _, err := s.nextFrame(ctx, s.config.CameraNV12URL)
 	return frame, err
 }
 
 var errCameraUnavailable = errors.New("camera returned 503")
 
-func (s *service) frameURL(ctx context.Context, cameraURL string, nv12 bool) ([]byte, error) {
+func (s *service) frameURL(ctx context.Context, cameraURL string) ([]byte, error) {
 	requestCtx, cancel := context.WithTimeout(ctx, s.config.cameraTimeout())
 	defer cancel()
 	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, cameraURL, nil)
@@ -216,29 +199,17 @@ func (s *service) frameURL(ctx context.Context, cameraURL string, nv12 bool) ([]
 		return nil, fmt.Errorf("camera returned %d", res.StatusCode)
 	}
 	mediaType, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
-	expectedType := "image/jpeg"
-	maxSize := maxJPEG
-	if nv12 {
-		expectedType = "application/octet-stream"
-		maxSize = nv12FrameSize
-	}
-	if mediaType != expectedType {
+	if mediaType != "application/octet-stream" {
 		return nil, fmt.Errorf("camera returned unexpected content type %q", mediaType)
 	}
-	if nv12 {
-		// Read one extra byte to reject oversized frames without growing buffers.
-		data := make([]byte, nv12FrameSize+1)
-		n, err := io.ReadFull(res.Body, data)
-		if err != io.ErrUnexpectedEOF || n != nv12FrameSize {
-			return nil, errors.New("camera returned invalid frame size")
-		}
-		return data[:nv12FrameSize], nil
-	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, int64(maxSize+1)))
-	if err != nil || len(data) == 0 || len(data) > maxSize || (nv12 && len(data) != nv12FrameSize) {
+	// Read one extra byte to reject oversized frames without growing buffers.
+	data := make([]byte, nv12FrameSize+1)
+	n, err := io.ReadFull(res.Body, data)
+	if err != io.ErrUnexpectedEOF || n != nv12FrameSize {
 		return nil, errors.New("camera returned invalid frame size")
 	}
-	return data, nil
+	return data[:nv12FrameSize], nil
+
 }
 
 func (s *service) notify(ctx context.Context) error {

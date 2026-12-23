@@ -12,7 +12,7 @@ import (
 
 func TestAcceptedAlertUnloadsAndResumeRearms(t *testing.T) {
 	s, calls := alertPrintService(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"result":{"accepted":true}}`)) })
-	script := "#!/bin/sh\necho $$ >> \"$0.pids\"\nprintf 'R\\000\\000\\000\\100\\000\\000\\000\\100'\nexec sleep 30\n"
+	script := "#!/bin/sh\nexec 3<&0\ncat <&3 >/dev/null &\necho $$ >> \"$0.pids\"\nprintf 'R\\000\\000\\000\\100\\000\\000\\000\\100'\nexec sleep 30\n"
 	if err := os.WriteFile(s.config.RunnerPath, []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}

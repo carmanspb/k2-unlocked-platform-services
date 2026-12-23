@@ -14,29 +14,27 @@ type monitorState struct {
 	previousAt      time.Time
 	previousRunner  processSample
 	previousService processSample
-	capture         *captureSession
-	captureFull     bool
+	enabled         bool
 }
 
-func (s *service) monitor(ctx context.Context, cancel context.CancelFunc, done chan struct{}, runner *modelRunner, startedAt time.Time, capture *captureSession) {
-	state := monitorState{previousAt: time.Now(), capture: capture}
+func (s *service) monitor(ctx context.Context, cancel context.CancelFunc, done chan struct{}, runner *modelRunner, startedAt time.Time) {
+	state := monitorState{previousAt: time.Now(), enabled: s.config.AlertCaptureDir != ""}
 	state.previousRunner, _ = sampleProcess(runner.cmd.Process.Pid)
 	state.previousService, _ = sampleProcess(os.Getpid())
 	var loopErr error
-	defer func() { s.finishMonitor(done, runner, startedAt, capture, loopErr) }()
+	defer func() { s.finishMonitor(done, runner, startedAt, loopErr) }()
 	warnings := 0
 	var previousWarning []byte
-	alertCapturePending := s.config.AlertCaptureDir != "" && capture == nil
+	alertCapturePending := s.config.AlertCaptureDir != ""
 	for number := 1; ctx.Err() == nil; number++ {
-		frameData, nv12, requestedAt, receivedAt, err := s.nextFrame(ctx, capture != nil,
-			s.config.CameraURL, s.config.CameraNV12URL)
+		frameData, requestedAt, receivedAt, err := s.nextFrame(ctx, s.config.CameraNV12URL)
 		if err != nil {
 			if ctx.Err() == nil {
 				loopErr = err
 			}
 			return
 		}
-		frame, err := s.processFrame(cancel, runner, &state, number, frameData, nv12,
+		frame, err := s.processFrame(cancel, runner, number, frameData,
 			requestedAt, receivedAt, s.config.inferenceTimeout())
 		if err != nil {
 			if ctx.Err() == nil || errors.Is(err, errInferenceTimeout) {
@@ -45,7 +43,7 @@ func (s *service) monitor(ctx context.Context, cancel context.CancelFunc, done c
 			return
 		}
 		s.sampleFrame(&state, runner, &frame)
-		s.recordFrame(&state, frame)
+		s.recordFrame(frame)
 		if frame.Score < s.config.Threshold {
 			warnings = 0
 			previousWarning = nil
@@ -84,53 +82,27 @@ func (s *service) saveAlertCapture(frames [2][]byte) {
 	s.mu.Unlock()
 }
 
-func (s *service) nextFrame(ctx context.Context, captureJPEG bool, jpegURL, nv12URL string) ([]byte, bool, time.Time, time.Time, error) {
+func (s *service) nextFrame(ctx context.Context, cameraURL string) ([]byte, time.Time, time.Time, error) {
 	requestedAt := time.Now()
-	frameURL := nv12URL
-	if captureJPEG {
-		frameURL = jpegURL
-	}
-	frame, err := s.frameURL(ctx, frameURL, !captureJPEG)
+	frame, err := s.frameURL(ctx, cameraURL)
 	if err != nil {
-		return nil, false, time.Time{}, time.Time{}, err
+		return nil, time.Time{}, time.Time{}, err
 	}
-	return frame, !captureJPEG, requestedAt, time.Now(), nil
+	return frame, requestedAt, time.Now(), nil
 }
 
 var errInferenceTimeout = errors.New("inference timed out")
 
-func (s *service) processFrame(cancel context.CancelFunc, runner *modelRunner, state *monitorState, number int, frameData []byte, nv12 bool, requestedAt, receivedAt time.Time, timeout time.Duration) (frameTrace, error) {
-	format := "jpeg"
-	jpegBytes := len(frameData)
-	if nv12 {
-		format = "nv12"
-		jpegBytes = 0
-	}
-	frame := frameTrace{Number: number, JPEGBytes: jpegBytes, FrameFormat: format, FrameBytes: len(frameData),
+func (s *service) processFrame(cancel context.CancelFunc, runner *modelRunner, number int, frameData []byte, requestedAt, receivedAt time.Time, timeout time.Duration) (frameTrace, error) {
+	frame := frameTrace{Number: number, FrameFormat: "nv12", FrameBytes: len(frameData),
 		RequestedAt: requestedAt.UTC().Format(time.RFC3339Nano),
 		ReceivedAt:  receivedAt.UTC().Format(time.RFC3339Nano),
 		CameraMS:    receivedAt.Sub(requestedAt).Milliseconds()}
-	if state.capture != nil && !state.captureFull {
-		if number > s.config.CaptureMaxFrames {
-			state.captureFull = true
-			log.Printf("capture frame limit reached at %d; continuing inference", number-1)
-		} else {
-			captureStart := time.Now()
-			name, err := state.capture.saveJPEG(number, frameData)
-			frame.CaptureMS = time.Since(captureStart).Milliseconds()
-			if err != nil {
-				state.captureFull = true
-				log.Printf("capture disabled after JPEG write error: %v", err)
-			} else {
-				frame.JPEG = name
-			}
-		}
-	}
 	inferStart := time.Now()
 	var timedOut atomic.Bool
 	// Cancel the runner to unblock its pipe I/O if it stops responding.
 	timer := time.AfterFunc(timeout, func() { timedOut.Store(true); cancel() })
-	result, err := runner.infer(frameData, nv12)
+	result, err := runner.infer(frameData)
 	timer.Stop()
 	if timedOut.Load() {
 		return frame, fmt.Errorf("%w: frame=%d timeout_ms=%d elapsed_ms=%d",
@@ -147,7 +119,7 @@ func (s *service) processFrame(cancel context.CancelFunc, runner *modelRunner, s
 }
 
 func (s *service) sampleFrame(state *monitorState, runner *modelRunner, frame *frameTrace) {
-	if state.capture == nil || state.captureFull {
+	if !state.enabled {
 		return
 	}
 	processedAt, _ := time.Parse(time.RFC3339Nano, frame.ProcessedAt)
@@ -168,13 +140,7 @@ func (s *service) sampleFrame(state *monitorState, runner *modelRunner, frame *f
 	state.previousAt = processedAt
 }
 
-func (s *service) recordFrame(state *monitorState, frame frameTrace) {
-	if state.capture != nil && !state.captureFull {
-		if err := state.capture.record(frame); err != nil {
-			state.captureFull = true
-			log.Printf("capture disabled after metadata write error: %v", err)
-		}
-	}
+func (s *service) recordFrame(frame frameTrace) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.metrics.Frames++
@@ -227,7 +193,7 @@ func (s *service) reportDetection(ctx context.Context, startedAt time.Time, fram
 	return err
 }
 
-func (s *service) finishMonitor(done chan struct{}, runner *modelRunner, startedAt time.Time, capture *captureSession, loopErr error) {
+func (s *service) finishMonitor(done chan struct{}, runner *modelRunner, startedAt time.Time, loopErr error) {
 	runnerSample, _ := sampleProcess(runner.cmd.Process.Pid)
 	serviceSample, _ := sampleProcess(os.Getpid())
 	unloadStart := time.Now()
@@ -244,11 +210,6 @@ func (s *service) finishMonitor(done chan struct{}, runner *modelRunner, started
 	}
 	completed := s.metrics
 	s.mu.Unlock()
-	if capture != nil {
-		if err := capture.close(completed); err != nil && loopErr == nil {
-			loopErr = fmt.Errorf("capture close: %w", err)
-		}
-	}
 	log.Printf("bed rise stopped: frames=%d alerts=%d duration_ms=%d unload_ms=%d error=%v",
 		completed.Frames, completed.Alerts, completed.DurationMS, completed.UnloadMS, loopErr)
 	s.finish(done, loopErr)

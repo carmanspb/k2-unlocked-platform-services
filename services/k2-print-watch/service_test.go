@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,8 +16,8 @@ func TestMonitoringReportsAfterConsecutiveWarnings(t *testing.T) {
 	var frames atomic.Int32
 	camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		frames.Add(1)
-		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write([]byte{0xff, 0xd8, 0xff, 0xd9})
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write(make([]byte, nv12FrameSize))
 	}))
 	defer camera.Close()
 	result := make(chan struct{}, 1)
@@ -39,15 +37,15 @@ func TestMonitoringReportsAfterConsecutiveWarnings(t *testing.T) {
 	dir := t.TempDir()
 	runner := filepath.Join(dir, "fake-runner")
 	// The first low logit resets the warning count. The next two are high.
-	script := "#!/bin/sh\nprintf 'R\\000\\000\\000\\300\\000\\000\\000\\100\\000\\000\\000\\100'\nsleep 2\n"
+	script := "#!/bin/sh\nexec 3<&0\ncat <&3 >/dev/null &\nprintf 'R\\000\\000\\000\\300\\000\\000\\000\\100\\000\\000\\000\\100'\nsleep 2\n"
 	if err := os.WriteFile(runner, []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
-	c := config{RunnerPath: runner, ModelPath: filepath.Join(dir, "model"), CameraURL: camera.URL,
+	c := config{RunnerPath: runner, ModelPath: filepath.Join(dir, "model"), CameraNV12URL: camera.URL,
 		ResultURL: moonraker.URL + "/debris",
 		Threshold: 0.70, CameraTimeoutMS: 1000,
 		ResultTimeoutMS: 1000, ModelLoadTimeoutMS: 1000, Enabled: true,
-		CaptureDir: filepath.Join(dir, "capture"), CaptureMaxFrames: 10,
+		AlertCaptureDir: filepath.Join(dir, "capture"), CaptureMaxFrames: 10,
 		CPUTicksPerSecond: 100}
 	s := newService(c)
 	started, err := s.start(context.Background())
@@ -77,21 +75,13 @@ func TestMonitoringReportsAfterConsecutiveWarnings(t *testing.T) {
 		got.AlertFrames[0].Number != 2 || got.AlertFrames[1].Number != 3 {
 		t.Fatalf("missing alert timeline: %+v", got)
 	}
-	for i := 1; i <= 3; i++ {
-		name := filepath.Join(got.CaptureDir, fmt.Sprintf("frame-%04d.jpeg", i))
-		if _, err := os.Stat(name); err != nil {
-			t.Fatalf("missing captured frame %d: %v", i, err)
-		}
-	}
-	if data, err := os.ReadFile(filepath.Join(got.CaptureDir, "frames.jsonl")); err != nil || bytes.Count(data, []byte{'\n'}) != 3 {
-		t.Fatalf("incomplete frame metadata: %v, %d bytes", err, len(data))
-	}
+
 }
 
 func TestRejectedNotificationIsNotReportedAsAccepted(t *testing.T) {
 	camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write([]byte{0xff, 0xd8, 0xff, 0xd9})
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write(make([]byte, nv12FrameSize))
 	}))
 	defer camera.Close()
 	result := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -100,13 +90,13 @@ func TestRejectedNotificationIsNotReportedAsAccepted(t *testing.T) {
 	defer result.Close()
 	dir := t.TempDir()
 	runner := filepath.Join(dir, "fake-runner")
-	if err := os.WriteFile(runner, []byte("#!/bin/sh\nprintf 'R\\000\\000\\000\\100\\000\\000\\000\\100'\nsleep 2\n"), 0755); err != nil {
+	if err := os.WriteFile(runner, []byte("#!/bin/sh\nexec 3<&0\ncat <&3 >/dev/null &\nprintf 'R\\000\\000\\000\\100\\000\\000\\000\\100'\nsleep 2\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	c := config{RunnerPath: runner, ModelPath: filepath.Join(dir, "model"), CameraURL: camera.URL,
+	c := config{RunnerPath: runner, ModelPath: filepath.Join(dir, "model"), CameraNV12URL: camera.URL,
 		ResultURL: result.URL, Threshold: 0.70, CameraTimeoutMS: 1000,
 		ResultTimeoutMS: 1000, ModelLoadTimeoutMS: 1000, Enabled: true,
-		CaptureDir: filepath.Join(dir, "capture")}
+		AlertCaptureDir: filepath.Join(dir, "capture")}
 	s := newService(c)
 	if started, err := s.start(context.Background()); err != nil || !started {
 		t.Fatalf("start: %v, %v", started, err)
@@ -119,12 +109,14 @@ func TestRejectedNotificationIsNotReportedAsAccepted(t *testing.T) {
 	if got.Alerts != 1 || got.NotifyAccepted || got.NotifyError != "endpoint did not accept event" {
 		t.Fatalf("rejected notification reported incorrectly: %+v", got)
 	}
-	data, err := os.ReadFile(filepath.Join(got.CaptureDir, "summary.json"))
+	data, err := os.ReadFile(filepath.Join(got.AlertCaptureDir, "summary.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var saved metrics
-	if err := json.Unmarshal(data, &saved); err != nil || saved.NotifyAccepted || saved.NotifyError != got.NotifyError {
+	var saved struct {
+		Metrics metrics `json:"metrics"`
+	}
+	if err := json.Unmarshal(data, &saved); err != nil || saved.Metrics.NotifyAccepted || saved.Metrics.NotifyError != got.NotifyError {
 		t.Fatalf("incorrect saved summary: %+v, %v", saved, err)
 	}
 }
@@ -155,8 +147,8 @@ func TestFeatureAvailabilityBelongsToPrintWatch(t *testing.T) {
 
 func TestObserveOnlySuppressesNotification(t *testing.T) {
 	camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write([]byte{0xff, 0xd8, 0xff, 0xd9})
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write(make([]byte, nv12FrameSize))
 	}))
 	defer camera.Close()
 	var notifications atomic.Int32
@@ -167,14 +159,14 @@ func TestObserveOnlySuppressesNotification(t *testing.T) {
 	dir := t.TempDir()
 	runner := filepath.Join(dir, "fake-runner")
 	// Four logits of 2.0 should create two observed pairs.
-	script := "#!/bin/sh\nprintf 'R\\000\\000\\000\\100\\000\\000\\000\\100\\000\\000\\000\\100\\000\\000\\000\\100'\nsleep 2\n"
+	script := "#!/bin/sh\nexec 3<&0\ncat <&3 >/dev/null &\nprintf 'R\\000\\000\\000\\100\\000\\000\\000\\100\\000\\000\\000\\100\\000\\000\\000\\100'\nsleep 2\n"
 	if err := os.WriteFile(runner, []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
-	c := config{RunnerPath: runner, ModelPath: filepath.Join(dir, "model"), CameraURL: camera.URL,
+	c := config{RunnerPath: runner, ModelPath: filepath.Join(dir, "model"), CameraNV12URL: camera.URL,
 		ResultURL: result.URL, Threshold: 0.70, CameraTimeoutMS: 1000,
 		ModelLoadTimeoutMS: 1000, Enabled: true, ObserveOnly: true,
-		CaptureDir: filepath.Join(dir, "capture"), CaptureMaxFrames: 2}
+		AlertCaptureDir: filepath.Join(dir, "capture"), CaptureMaxFrames: 2}
 	s := newService(c)
 	if started, err := s.start(context.Background()); err != nil || !started {
 		t.Fatalf("start: %v, %v", started, err)
@@ -189,7 +181,7 @@ func TestObserveOnlySuppressesNotification(t *testing.T) {
 	if got := s.status().Metrics; got.Frames != 4 || got.Alerts != 2 || notifications.Load() != 0 {
 		t.Fatalf("observation: %+v, notifications %d", got, notifications.Load())
 	}
-	if files, err := filepath.Glob(filepath.Join(s.status().Metrics.CaptureDir, "frame-*.jpeg")); err != nil || len(files) != 2 {
+	if files, err := filepath.Glob(filepath.Join(s.status().Metrics.AlertCaptureDir, "frame-*.nv12")); err != nil || len(files) != 2 {
 		t.Fatalf("capture limit stopped inference or saved extra frames: %v, %v", files, err)
 	}
 }
