@@ -17,6 +17,10 @@ import (
 // A single consumer serializes renders. Only service shutdown or a timeout
 // cancels FFmpeg. New prints own independent scratch directories.
 func (r *recorder) renderer(manualRetry <-chan os.Signal) {
+	r.rendererWith(manualRetry, r.finalize)
+}
+
+func (r *recorder) rendererWith(manualRetry <-chan os.Signal, finalizeJob func(*job) error) {
 	for {
 		select {
 		case <-r.ctx.Done():
@@ -24,8 +28,8 @@ func (r *recorder) renderer(manualRetry <-chan os.Signal) {
 		case <-r.render:
 		case <-manualRetry:
 		}
-		finalize := renderBatch(r.finalize)
-		for attempt := 0; attempt < 3; attempt++ {
+		finalize := renderBatch(finalizeJob)
+		for attempt := 0; attempt < 3; {
 			if !r.processQueueWith(finalize) || attempt == 2 {
 				break
 			}
@@ -33,7 +37,11 @@ func (r *recorder) renderer(manualRetry <-chan os.Signal) {
 			case <-r.ctx.Done():
 				return
 			case <-time.After(time.Minute):
+				attempt++
 			case <-manualRetry:
+				// An explicit retry starts a fresh batch, even during backoff.
+				finalize = renderBatch(finalizeJob)
+				attempt = 0
 			}
 		}
 	}
