@@ -291,13 +291,26 @@ func (p *platform) stagePackages(ctx context.Context, s packageState, dir string
 // directly to catch prints submitted during staging or shutdown.
 func (p *platform) klipperIdle() bool { return p.klipperReadyForUpdate(false) }
 func (p *platform) klipperReadyForUpdate(firmware bool) bool {
+	status, err := p.klipperUpdateStatus(firmware)
+	if err != nil {
+		return !firmware
+	}
+	if !firmware {
+		return updateBlockReason(status, false) == "" && (!klipperReady(status) || !status.Status.Config.Pending)
+	}
+	s := status.Status
+	return updateIdle(status) && firmwareFilamentCheck(status) == nil && s.Extruder.off() && s.Bed.off() && s.Chamber.off()
+}
+
+func (p *platform) klipperUpdateStatus(firmware bool) (printerStatus, error) {
+	var status printerStatus
 	c, err := net.DialTimeout("unix", filepath.Join(p.runtime, "klipper/klippy.sock"), 2*time.Second)
 	if err != nil {
-		return false
+		return status, err
 	}
 	defer c.Close()
-	if c.SetDeadline(time.Now().Add(3*time.Second)) != nil {
-		return false
+	if err = c.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		return status, err
 	}
 	objects := `"extruder":["target","power"],"heater_bed":["target","power"],"heater_generic chamber_heater":["target","power"],
 		"webhooks":["state"],"print_stats":["state"],"idle_timeout":["state"],"motor_control":["motor_ready","is_homing"],
@@ -307,7 +320,7 @@ func (p *platform) klipperReadyForUpdate(firmware bool) bool {
 	}
 	_, err = io.WriteString(c, `{"id":1,"method":"objects/query","params":{"objects":{`+objects+`}}}`+"\x03")
 	if err != nil {
-		return false
+		return status, err
 	}
 	var response struct{ Result printerStatus }
 	var buf bytes.Buffer
@@ -316,18 +329,15 @@ func (p *platform) klipperReadyForUpdate(firmware bool) bool {
 		n, err := c.Read(b)
 		if end := bytes.IndexByte(b[:n], 3); end >= 0 {
 			buf.Write(b[:end])
-			if json.Unmarshal(buf.Bytes(), &response) != nil || !updateIdle(response.Result) {
-				return false
-			}
-			s := response.Result.Status
-			return !firmware || (firmwareFilamentCheck(response.Result) == nil && s.Extruder.off() && s.Bed.off() && s.Chamber.off())
+			err = json.Unmarshal(buf.Bytes(), &response)
+			return response.Result, err
 		}
 		if err != nil {
-			return false
+			return status, err
 		}
 		buf.Write(b[:n])
 	}
-	return false
+	return status, errors.New("Klipper status response exceeds its limit")
 }
 
 func rc(service, action string) bool {
@@ -357,18 +367,15 @@ func (p *platform) applyPackages(s packageState) string {
 	if !p.packageSpace(ctx, dir, s.Packages) {
 		return "Could not confirm enough space for the update."
 	}
-	status, err := p.printer(ctx)
-	if err != nil || !updateIdle(status) {
-		return busy
+	status, err := p.prepareUpdate(ctx, false)
+	if err != nil {
+		return err.Error()
 	}
 	services := []string{"k2-system", "k2-klipper", "k2-moonraker"}
 	for _, name := range []string{"k2-touchscreen-backend", "k2-touchscreen", "k2-camera", "k2-print-watch", "k2-creality-bridge", "nginx"} {
 		if _, err := os.Stat("/run/openrc/started/" + name); err == nil {
 			services = append(services, name)
 		}
-	}
-	if _, err := os.Stat("/run/openrc/started/k2-moonraker"); err != nil {
-		return busy
 	}
 	if !rc("k2-moonraker", "stop") {
 		return "Could not pause print submissions."
@@ -391,7 +398,7 @@ func (p *platform) applyPackages(s packageState) string {
 	for wait.Err() == nil {
 		status, err = p.printer(wait)
 		var current packageState
-		if err == nil && klipperReady(status) && status.Status.Motor.Ready &&
+		if err == nil && klipperReady(status) &&
 			control.Call(wait, filepath.Join(p.runtime, "system.sock"), "packages.status", &current) == nil &&
 			current.Updating && current.Job == s.Job &&
 			!slices.ContainsFunc(services, func(name string) bool { return !rc(name, "status") }) {

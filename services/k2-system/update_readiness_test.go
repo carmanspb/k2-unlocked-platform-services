@@ -81,7 +81,7 @@ func TestUpdateSaveFailuresStopInstallation(t *testing.T) {
 			}))
 			defer srv.Close()
 			p := platform{moonraker: srv.URL}
-			_, err := p.prepareUpdate(t.Context(), false)
+			_, err := p.prepareUpdate(t.Context(), failure == "connection_lost")
 			var oe operationError
 			if !saved || !errors.As(err, &oe) || !strings.Contains(oe.message, map[string]string{
 				"write_failed": "Could not save", "still_pending": "still unsaved", "connection_lost": "Could not verify", "printing_after_save": "print to finish",
@@ -100,9 +100,7 @@ func TestUpdateReadinessExplainsBlockersWithoutSaving(t *testing.T) {
 		{"printing", "print to finish", func(s *printerStatus) { s.Status.PrintStats.State = "printing" }},
 		{"paused", "paused print", func(s *printerStatus) { s.Status.PrintStats.State = "paused" }},
 		{"error", "print error", func(s *printerStatus) { s.Status.PrintStats.State = "error" }},
-		{"startup", "Klipper", func(s *printerStatus) { s.Status.Webhooks.State = "startup" }},
 		{"homing", "homing", func(s *printerStatus) { s.Status.Motor.Homing = true }},
-		{"motors", "motors", func(s *printerStatus) { s.Status.Motor.Ready = false }},
 		{"filament", "filament change", func(s *printerStatus) { s.Status.CFS.Pending = true }},
 		{"loading", "filament change", func(s *printerStatus) { s.Status.CFS.Activity.Action = "load" }},
 		{"unloading", "filament change", func(s *printerStatus) { s.Status.CFS.Activity.Action = "unload" }},
@@ -187,9 +185,62 @@ func TestUpdateExplainsUnavailablePrinter(t *testing.T) {
 	}))
 	defer srv.Close()
 	p := platform{moonraker: srv.URL}
-	_, err := p.prepareUpdate(t.Context(), false)
+	if _, err := p.prepareUpdate(t.Context(), false); err != nil {
+		t.Fatalf("unavailable Klipper blocked package update: %v", err)
+	}
+	_, err := p.prepareUpdate(t.Context(), true)
 	var oe operationError
 	if !errors.As(err, &oe) || oe.code != "printer_unavailable" || !strings.Contains(oe.message, "connection") {
 		t.Fatal(err)
+	}
+}
+
+func TestPackagesDoNotRequireKlipperOrReadyMotors(t *testing.T) {
+	for _, change := range []struct {
+		name string
+		edit func(*printerStatus)
+	}{
+		{"motors_starting", func(s *printerStatus) { s.Status.Motor.Ready = false }},
+		{"klipper_starting", func(s *printerStatus) { s.Status.Webhooks.State = "startup" }},
+		{"klipper_shutdown", func(s *printerStatus) { s.Status.Webhooks.State = "shutdown" }},
+		{"unknown_print_state", func(s *printerStatus) { s.Status.PrintStats.State = "" }},
+	} {
+		t.Run(change.name, func(t *testing.T) {
+			status := readyUpdateStatus()
+			change.edit(&status)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					t.Errorf("unexpected save")
+				}
+				json.NewEncoder(w).Encode(map[string]any{"result": status})
+			}))
+			defer srv.Close()
+			p := platform{moonraker: srv.URL}
+			if _, err := p.prepareUpdate(t.Context(), false); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestPackagesCheckKnownActivityEvenWhenKlipperIsNotReady(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*printerStatus)
+	}{
+		{"printing", func(s *printerStatus) { s.Status.PrintStats.State = "printing" }},
+		{"paused", func(s *printerStatus) { s.Status.PrintStats.State = "paused" }},
+		{"print_error", func(s *printerStatus) { s.Status.PrintStats.State = "error" }},
+		{"filament", func(s *printerStatus) { s.Status.CFS.Pending = true }},
+		{"homing", func(s *printerStatus) { s.Status.Motor.Homing = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status := readyUpdateStatus()
+			status.Status.Webhooks.State = "shutdown"
+			tc.change(&status)
+			if updateBlockReason(status, false) == "" {
+				t.Fatal("known activity was ignored")
+			}
+		})
 	}
 }
