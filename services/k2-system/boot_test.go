@@ -3,7 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestBootMethods(t *testing.T) {
@@ -36,5 +39,27 @@ func TestBootReadback(t *testing.T) {
 		if _, err := readBootResult([]byte(bad), "unlocked"); err == nil {
 			t.Fatal(bad)
 		}
+	}
+}
+
+func TestBootSetDoesNotQueryPrinterOrApplyHardwareDraft(t *testing.T) {
+	queries := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries++
+		http.Error(w, "Klipper unavailable", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	p := platform{runtime: t.TempDir(), moonraker: srv.URL, hardwareDraft: &hardwareDraft{token: "unapplied", expires: time.Now().Add(time.Minute)}}
+	calls := 0
+	set := p.changeMethod(p.outsidePackageUpdate(bootSetMethod(func(ctx context.Context, id string) (any, error) {
+		calls++
+		if id != "creality" {
+			t.Errorf("selection=%s", id)
+		}
+		return bootSelection{ID: id, Running: "unlocked"}, nil
+	})))
+	result, err := set(t.Context(), json.RawMessage(`{"id":"creality"}`))
+	if err != nil || result.(bootSelection).ID != "creality" || calls != 1 || queries != 0 || p.hardwareDraft.token != "unapplied" {
+		t.Fatalf("result=%v calls=%d queries=%d err=%v", result, calls, queries, err)
 	}
 }

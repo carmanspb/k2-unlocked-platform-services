@@ -27,7 +27,7 @@ func bootFirmware(ctx context.Context, selection string) (any, error) {
 	// slot identities again before writing. Never invoke the shared UDISK copy.
 	data, err := command.Run(ctx, 1024, "/usr/bin/k2-switch", "--firmware", selection)
 	if err != nil {
-		return nil, operationError{"unavailable", "Boot firmware unavailable. Check both installations and printer readiness."}
+		return nil, operationError{"unavailable", "Boot firmware unavailable. Check both installations and the boot state."}
 	}
 	return readBootResult(data, selection)
 }
@@ -36,13 +36,11 @@ func (p *platform) bootGet(ctx context.Context) (any, error) {
 	return bootFirmware(ctx, "get")
 }
 
-func (p *platform) bootSet(ctx context.Context, input struct{ ID string }) (any, error) {
-	if !firmwareID(input.ID) {
-		return nil, operationError{"invalid_params", "Choose K2 Unlocked or Creality."}
-	}
-	status, err := p.printer(ctx)
-	if err != nil || !idle(status) || status.Status.PrintStats.State == "error" || p.activeHardwareDraft() != nil {
-		return nil, operationError{"busy", "Wait for the printer to be idle and finish hardware changes."}
-	}
-	return bootFirmware(ctx, input.ID)
+func bootSetMethod(selectFirmware func(context.Context, string) (any, error)) method {
+	return params(func(ctx context.Context, input struct{ ID string }) (any, error) {
+		if !firmwareID(input.ID) {
+			return nil, operationError{"invalid_params", "Choose K2 Unlocked or Creality."}
+		}
+		return selectFirmware(ctx, input.ID)
+	})
 }

@@ -327,4 +327,8 @@ current system in `running`. Both use `unlocked` or `creality`. Send `boot.set`
 with an `id` to change the default for subsequent boots. The service checks
 printer readiness and serializes changes. The root filesystem helper
 `/usr/bin/k2-switch` verifies both slots and reads back the saved selection.
-Neither method reboots. If the reply is lost, call `boot.get` before retrying.
+Neither method reboots. Saving the next boot choice does not depend on printer activity,
+Klipper readiness, pending calibration, or unapplied hardware drafts. Conflicting
+system changes and software updates remain excluded, and the platform helper
+validates the installed pair, boot state, and saved selection. If the reply is lost,
+call `boot.get` before retrying.
