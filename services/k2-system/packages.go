@@ -217,9 +217,8 @@ func (p *platform) startPackages(ctx context.Context, a startPackages) (any, err
 	if p.activeHardwareDraft() != nil {
 		return nil, operationError{"busy", "Finish or discard pending hardware changes before updating."}
 	}
-	status, err := p.printer(ctx)
-	if err != nil || !updateIdle(status) {
-		return nil, operationError{"printer_busy", "Wait until the printer is ready and idle."}
+	if _, err := p.prepareUpdate(ctx, false); err != nil {
+		return nil, err
 	}
 	s.Updating = true
 	s.Job = rand.Text()

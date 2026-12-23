@@ -204,6 +204,16 @@ a successful check. It retries an unavailable feed or a busy printer every
 five minutes. Automatic installation defaults to off. It uses the same
 worker as a manual update and never installs a full firmware image.
 
+Before package or firmware updates, K2 System checks the live printer state.
+It reports printing, paused prints, print errors, homing, motor startup, and
+filament changes separately. A failed status read reports a connection problem.
+Pending calibration/configuration changes are saved with `SAVE_CONFIG RESTART=0`
+once the printer is otherwise ready and idle. K2 System queries the printer
+again to verify the save and readiness before proceeding. A failed or unverified
+save stops the update with instructions, preserving the pending calibration.
+Saving does not restart Klipper; installation may still restart services.
+The worker retains its independent readiness check and rejects new pending saves.
+
 Manual and automatic updates select every `k2-*` package in the signed feed
 for the installed platform, including newly published packages. APK resolves
 the group in one transaction. A package outside that namespace can change
