@@ -17,6 +17,10 @@ import (
 // A single consumer serializes renders. Only service shutdown or a timeout
 // cancels FFmpeg. New prints own independent scratch directories.
 func (r *recorder) renderer(manualRetry <-chan os.Signal) {
+	r.rendererWith(manualRetry, r.finalize)
+}
+
+func (r *recorder) rendererWith(manualRetry <-chan os.Signal, finalizeJob func(*job) error) {
 	for {
 		select {
 		case <-r.ctx.Done():
@@ -24,21 +28,30 @@ func (r *recorder) renderer(manualRetry <-chan os.Signal) {
 		case <-r.render:
 		case <-manualRetry:
 		}
-		for attempt := 0; attempt < 3; attempt++ {
-			if !r.processQueue() || attempt == 2 {
+		finalize := renderBatch(finalizeJob)
+		for attempt := 0; attempt < 3; {
+			if !r.processQueueWith(finalize) || attempt == 2 {
 				break
 			}
 			select {
 			case <-r.ctx.Done():
 				return
 			case <-time.After(time.Minute):
+				attempt++
 			case <-manualRetry:
+				// An explicit retry starts a fresh batch, even during backoff.
+				finalize = renderBatch(finalizeJob)
+				attempt = 0
 			}
 		}
 	}
 }
 
 func (r *recorder) processQueue() bool {
+	return r.processQueueWith(r.finalize)
+}
+
+func (r *recorder) processQueueWith(finalize func(*job) error) bool {
 	entries, err := os.ReadDir(r.dir)
 	if err != nil {
 		log.Print(err)
@@ -53,12 +66,16 @@ func (r *recorder) processQueue() bool {
 		path := filepath.Join(r.dir, entry.Name())
 		j, err := readJob(path)
 		if err == nil {
-			err = r.finalize(j)
+			err = finalize(j)
 		}
 		if err != nil {
 			log.Printf("finalize timelapse %s: %v", entry.Name(), err)
 			if r.ctx.Err() != nil {
 				return false
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				log.Print("timelapse render timed out; frames retained for manual retry")
+				continue
 			}
 			if errors.Is(err, errNoRecordingSpace) || errors.Is(err, syscall.ENOSPC) {
 				log.Print("timelapse frames retained. Free space and run: rc-service k2-timelapse retry")
@@ -94,7 +111,7 @@ func (r *recorder) finalize(j *job) error {
 	if err := space(j.path, renderSpaceFactor*(j.Bytes+int64(len(opener)))); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(r.ctx, 5*time.Minute)
+	ctx, cancel := context.WithTimeout(r.ctx, renderTimeout(j.Count+fps))
 	defer cancel()
 	tmp := filepath.Join(j.path, "render.mp4")
 	defer os.Remove(tmp)
@@ -110,7 +127,7 @@ func (r *recorder) finalize(j *job) error {
 	}
 	rate := strconv.Itoa(fps)
 	args := []string{"-nostdin", "-v", "error", "-y",
-		"-threads", "2", "-framerate", rate, "-f", "h264", "-i", raw}
+		"-threads", "1", "-framerate", rate, "-f", "h264", "-i", raw}
 	videoStream, coverStream := "0:v:0", "1:v:0"
 	timing := "N/(" + rate + "*TB)"
 	framesExpected := j.Count
@@ -134,13 +151,13 @@ func (r *recorder) finalize(j *job) error {
 		videoStream, coverStream = "[video]", "2:v:0"
 		videoOptions = []string{
 			"-r:v:0", rate, "-fps_mode:v:0", "cfr",
-			"-c:v:0", "libx264", "-threads:v:0", "2",
+			"-c:v:0", "libx264", "-threads:v:0", "1",
 			"-preset", "ultrafast", "-crf", "23", "-pix_fmt:v:0", "yuv420p"}
 	} else {
 		log.Printf("timelapse opener unavailable for the video format of %q", j.Filename)
 	}
 	if coverReady {
-		args = append(args, "-i", stagedCover)
+		args = append(args, "-threads", "1", "-i", stagedCover)
 	}
 	args = append(args, "-map", videoStream)
 	if coverReady {
@@ -159,6 +176,9 @@ func (r *recorder) finalize(j *job) error {
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	out, err := cmd.Output()
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			detail := strings.TrimSpace(string(exit.Stderr))
@@ -219,4 +239,26 @@ func (r *recorder) finalize(j *job) error {
 	}
 	log.Printf("saved timelapse %q (%d frames)", name, j.Count)
 	return nil
+}
+
+// Low-priority rendering needs a frame-proportional budget, especially when a
+// new print competes for CPU. Bound each attempt and keep timed-out captures.
+func renderTimeout(frames int) time.Duration {
+	return max(5*time.Minute, min(2*time.Hour, time.Duration(min(max(frames, 0), 3600))*2*time.Second))
+}
+
+// A low-space job can keep the batch retrying. Do not re-encode another job
+// that already exhausted its CPU budget until a new queue or manual trigger.
+func renderBatch(finalize func(*job) error) func(*job) error {
+	timedOut := make(map[string]bool)
+	return func(j *job) error {
+		if timedOut[j.path] {
+			return context.DeadlineExceeded
+		}
+		err := finalize(j)
+		if errors.Is(err, context.DeadlineExceeded) {
+			timedOut[j.path] = true
+		}
+		return err
+	}
 }

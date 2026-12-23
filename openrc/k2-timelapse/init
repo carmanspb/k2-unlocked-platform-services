@@ -4,6 +4,7 @@ description="Record selected K2 camera keyframes and finalize completed prints"
 command=/usr/sbin/k2-timelapse
 command_user=moonraker:moonraker
 supervisor=supervise-daemon
+supervise_daemon_args="--nicelevel ${timelapse_nicelevel:-15}"
 respawn_delay=5
 respawn_max=5
 respawn_period=60
