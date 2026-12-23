@@ -8,12 +8,9 @@ import (
 // Ignore pending saves only during preflight. The worker still requires a
 // clean configuration before stopping services or installing packages.
 func updateBlockReason(s printerStatus, firmware bool) string {
-	if !firmware && !klipperReady(s) {
-		return ""
-	}
 	v := s.Status
 	switch {
-	case !klipperReady(s):
+	case firmware && !klipperReady(s):
 		return "Wait for Klipper to become ready before updating."
 	case v.PrintStats.State == "printing":
 		return "Wait for the print to finish before updating."

@@ -222,3 +222,25 @@ func TestPackagesDoNotRequireKlipperOrReadyMotors(t *testing.T) {
 		})
 	}
 }
+
+func TestPackagesCheckKnownActivityEvenWhenKlipperIsNotReady(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*printerStatus)
+	}{
+		{"printing", func(s *printerStatus) { s.Status.PrintStats.State = "printing" }},
+		{"paused", func(s *printerStatus) { s.Status.PrintStats.State = "paused" }},
+		{"print_error", func(s *printerStatus) { s.Status.PrintStats.State = "error" }},
+		{"filament", func(s *printerStatus) { s.Status.CFS.Pending = true }},
+		{"homing", func(s *printerStatus) { s.Status.Motor.Homing = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status := readyUpdateStatus()
+			status.Status.Webhooks.State = "shutdown"
+			tc.change(&status)
+			if updateBlockReason(status, false) == "" {
+				t.Fatal("known activity was ignored")
+			}
+		})
+	}
+}
