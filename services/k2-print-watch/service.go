@@ -223,6 +223,15 @@ func (s *service) frameURL(ctx context.Context, cameraURL string, nv12 bool) ([]
 	if mediaType != expectedType {
 		return nil, fmt.Errorf("camera returned unexpected content type %q", mediaType)
 	}
+	if nv12 {
+		// Read one extra byte to reject oversized frames without growing buffers.
+		data := make([]byte, nv12FrameSize+1)
+		n, err := io.ReadFull(res.Body, data)
+		if err != io.ErrUnexpectedEOF || n != nv12FrameSize {
+			return nil, errors.New("camera returned invalid frame size")
+		}
+		return data[:nv12FrameSize], nil
+	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, int64(maxSize+1)))
 	if err != nil || len(data) == 0 || len(data) > maxSize || (nv12 && len(data) != nv12FrameSize) {
 		return nil, errors.New("camera returned invalid frame size")
