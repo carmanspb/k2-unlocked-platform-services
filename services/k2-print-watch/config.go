@@ -57,6 +57,8 @@ type config struct {
 	CaptureIntervalMS  int     `json:"failed_print_capture_interval_ms"`
 	PrintCaptureDir    string  `json:"failed_print_capture_dir"`
 
+	PrintThresholdCaptureDir string `json:"failed_print_threshold_capture_dir"`
+
 	PrintInferenceTimeoutMS int     `json:"failed_print_inference_timeout_ms"`
 	NoExtrusionEnabled      bool    `json:"no_extrusion_enabled"`
 	NoExtrusionResultURL    string  `json:"no_extrusion_result_url"`
@@ -95,8 +97,9 @@ func readConfig(path string) (config, error) {
 		CaptureMaxFrames: 512, CPUTicksPerSecond: 100,
 		PrintStartMethod: "print_watch.print_start",
 		PrintEndMethod:   "print_watch.print_end", PrintThreshold: 0.67,
-		PrintInferenceTimeoutMS: maxPrintInferenceTimeoutMS,
-		MinLayerMS:              10000, CaptureIntervalMS: 5000,
+		PrintInferenceTimeoutMS:  maxPrintInferenceTimeoutMS,
+		PrintThresholdCaptureDir: defaultThresholdCaptureDir,
+		MinLayerMS:               10000, CaptureIntervalMS: 5000,
 		NoExtrusionResultURL: "http://127.0.0.1:7125/printer/print_watch/no_extrusion",
 		NoExtrusionWindow:    8, NoExtrusionWindows: 3, NoExtrusionMinForward: 12,
 		NoExtrusionMinDuty: .35, NoExtrusionSlack: 20, NoExtrusionRatio: .5,
@@ -142,8 +145,13 @@ func readConfig(path string) (config, error) {
 	if c.PrintModelPath != "" && !filepath.IsAbs(c.PrintModelPath) {
 		return config{}, errors.New("failed-print model path must be absolute")
 	}
-	if c.PrintCaptureDir != "" && !filepath.IsAbs(c.PrintCaptureDir) {
-		return config{}, errors.New("failed-print capture directory must be absolute")
+	for _, path := range []string{c.PrintCaptureDir, c.PrintThresholdCaptureDir} {
+		if path != "" && !filepath.IsAbs(path) {
+			return config{}, errors.New("failed-print capture directory must be absolute")
+		}
+	}
+	if c.PrintThresholdCaptureDir != "" && !validThresholdCaptureDir(c.PrintThresholdCaptureDir) {
+		return config{}, errors.New("failed_print_threshold_capture_dir must be inside " + thresholdCaptureBase)
 	}
 	if c.CameraURL == "" || c.CameraNV12URL == "" || c.PrintCameraNV12URL == "" || c.ResultURL == "" {
 		return config{}, errors.New("camera NV12, JPEG, and result URLs are required")

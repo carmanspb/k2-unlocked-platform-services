@@ -93,6 +93,40 @@ func TestFailedPrintInferenceTimeoutCannotExceedFiveSeconds(t *testing.T) {
 	}
 }
 
+func TestThresholdCaptureConfig(t *testing.T) {
+	data, err := os.ReadFile("config.cfg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	setting := "failed_print_threshold_capture_dir=" + defaultThresholdCaptureDir
+	for _, test := range []struct {
+		name, setting, want string
+		invalid             bool
+	}{
+		{"default", setting, defaultThresholdCaptureDir, false},
+		{"upgrade", "", defaultThresholdCaptureDir, false},
+		{"disabled", "failed_print_threshold_capture_dir=", "", false},
+		{"custom", "failed_print_threshold_capture_dir=" + thresholdCaptureBase + "/trial", thresholdCaptureBase + "/trial", false},
+		{"ram", "failed_print_threshold_capture_dir=/tmp/captures", "", true},
+		{"traversal", "failed_print_threshold_capture_dir=" + thresholdCaptureBase + "/../../tmp", "", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "print-watch.cfg")
+			if err := os.WriteFile(path, []byte(strings.Replace(string(data), setting, test.setting, 1)), 0600); err != nil {
+				t.Fatal(err)
+			}
+			c, err := readConfig(path)
+			if test.invalid {
+				if err == nil {
+					t.Fatal("accepted unsafe capture path")
+				}
+			} else if err != nil || c.PrintThresholdCaptureDir != test.want {
+				t.Fatalf("capture path = %q, %v", c.PrintThresholdCaptureDir, err)
+			}
+		})
+	}
+}
+
 func TestSavedPrintWatchMethods(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "print-watch.cfg")
 	for _, test := range []struct{ saved, want string }{
