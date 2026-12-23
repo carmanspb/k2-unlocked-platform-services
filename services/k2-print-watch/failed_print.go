@@ -352,6 +352,8 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 	var remaining []time.Duration
 	frameNumber := session.status.Frames
 	alerted := false
+	var retryAt time.Time
+	retryDelay := min(30*time.Second, max(time.Second, interval))
 	state := &monitorState{capture: session.capture, previousAt: time.Now()}
 	if session.capture != nil {
 		state.previousRunner, _ = sampleProcess(runner.cmd.Process.Pid)
@@ -476,9 +478,13 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 							return
 						}
 					}
-					if err == nil && confirm.Score >= s.config.PrintThreshold {
-						alerted = !s.config.PrintObserveOnly
-						s.printAlert(ctx, session)
+					if err == nil && confirm.Score >= s.config.PrintThreshold && !time.Now().Before(retryAt) {
+						accepted := s.printAlert(ctx, session)
+						alerted = !s.config.PrintObserveOnly && accepted
+						if !s.config.PrintObserveOnly && !accepted {
+							retryAt = time.Now().Add(retryDelay)
+							retryDelay = min(30*time.Second, 2*retryDelay)
+						}
 					}
 				}
 			}
@@ -538,12 +544,12 @@ func (s *service) printFrame(ctx context.Context, session *printSession, runner 
 	return frame, nil
 }
 
-func (s *service) printAlert(ctx context.Context, session *printSession) {
+func (s *service) printAlert(ctx context.Context, session *printSession) bool {
 	s.mu.Lock()
 	session.status.Alerts++
 	s.mu.Unlock()
 	if s.config.PrintObserveOnly {
-		return
+		return true
 	}
 	started := time.Now()
 	err := s.notifyURL(ctx, s.config.PrintResultURL)
@@ -552,7 +558,10 @@ func (s *service) printAlert(ctx context.Context, session *printSession) {
 	session.status.NotifyAccepted = err == nil
 	if err != nil {
 		session.status.LastError = err.Error()
+	} else {
+		session.status.LastError = ""
 	}
 	s.mu.Unlock()
 	log.Printf("failed print notification: result_ms=%d error=%v", time.Since(started).Milliseconds(), err)
+	return err == nil
 }
