@@ -98,7 +98,7 @@ func TestPackageLockAcrossDaemonRestart(t *testing.T) {
 	}
 }
 func TestPackagesRefuseBusyPrinter(t *testing.T) {
-	for _, state := range []string{"printing", "paused", "error", "unknown"} {
+	for _, state := range []string{"printing", "paused", "error"} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Write([]byte(`{"result":{"status":{"motor_control":{"motor_ready":true},"webhooks":{"state":"ready"},"print_stats":{"state":"` + state + `"},"idle_timeout":{"state":"Ready"}}}}`))
 		}))
@@ -125,15 +125,15 @@ func TestPackageKlipperInterlock(t *testing.T) {
 	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if p.klipperIdle() {
-		t.Fatal("missing socket")
+	if !p.klipperIdle() {
+		t.Fatal("unavailable Klipper blocked package update")
 	}
 	l, err := net.Listen("unix", filepath.Join(path, "klippy.sock"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	for _, state := range []string{"standby", "printing", "paused"} {
+	for _, state := range []string{"standby", "printing", "paused", "error"} {
 		go func() {
 			c, err := l.Accept()
 			if err != nil {
@@ -146,7 +146,7 @@ func TestPackageKlipperInterlock(t *testing.T) {
 			if !strings.Contains(string(b[:n]), "objects/query") {
 				return
 			}
-			c.Write([]byte(`{"id":1,"result":{"status":{"motor_control":{"motor_ready":true},"webhooks":{"state":"ready"},"print_stats":{"state":"` + state + `"},"idle_timeout":{"state":"Idle"}}}}` + "\x03"))
+			c.Write([]byte(`{"id":1,"result":{"status":{"motor_control":{"motor_ready":false},"webhooks":{"state":"ready"},"print_stats":{"state":"` + state + `"},"idle_timeout":{"state":"Idle"}}}}` + "\x03"))
 		}()
 		if p.klipperIdle() != (state == "standby") {
 			t.Fatal(state)

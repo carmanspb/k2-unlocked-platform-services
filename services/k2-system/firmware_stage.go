@@ -102,7 +102,7 @@ func (p *platform) beginFirmware(ctx context.Context, req firmwareRequest, insta
 	if p.activeHardwareDraft() != nil {
 		return nil, operationError{"busy", "Finish or discard pending hardware changes before updating."}
 	}
-	status, err := p.prepareUpdate(ctx, install)
+	status, err := p.prepareUpdate(ctx, true)
 	if err != nil {
 		return nil, err
 	}

@@ -204,15 +204,19 @@ a successful check. It retries an unavailable feed or a busy printer every
 five minutes. Automatic installation defaults to off. It uses the same
 worker as a manual update and never installs a full firmware image.
 
-Before package or firmware updates, K2 System checks the live printer state.
-It reports printing, paused prints, print errors, homing, motor startup, and
-filament changes separately. A failed status read reports a connection problem.
+Package updates do not require Klipper to be connected, ready, or reporting
+ready motors. When status is available, K2 System rejects known printing,
+paused prints, print errors, homing, motion, and filament changes with a specific
+message. An unavailable status source does not block a package repair update.
+The worker repeats this check directly with Klipper after closing Moonraker to
+prevent new print submissions. Full firmware updates retain their readiness,
+filament, and heater checks.
+
 Pending calibration/configuration changes are saved with `SAVE_CONFIG RESTART=0`
-once the printer is otherwise ready and idle. K2 System queries the printer
-again to verify the save and readiness before proceeding. A failed or unverified
-save stops the update with instructions, preserving the pending calibration.
-Saving does not restart Klipper; installation may still restart services.
-The worker retains its independent readiness check and rejects new pending saves.
+when Klipper is ready and no activity is known. Save failures stop the update
+with instructions in the touchscreen's existing popup. A confirmed save is
+checked again when status remains available; known pending changes still stop
+installation. Saving does not restart Klipper; installation may restart services.
 
 Manual and automatic updates select every `k2-*` package in the signed feed
 for the installed platform, including newly published packages. APK resolves
