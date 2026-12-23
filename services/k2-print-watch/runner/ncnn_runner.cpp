@@ -44,6 +44,10 @@ int main(int argc, char** argv) {
     std::vector<unsigned char> frame;
     tjhandle decoder = tj3Init(TJINIT_DECOMPRESS);
     if (!decoder) return 12;
+    constexpr int width = 640;
+    constexpr int height = 360;
+    // Both decoders overwrite the complete fixed-size image on every frame.
+    std::vector<unsigned char> rgb(size_t(width) * height * 3);
     for (;;) {
         unsigned char length[4];
         if (!read_exact(length, sizeof(length))) return std::feof(stdin) ? 0 : 5;
@@ -55,9 +59,6 @@ int main(int argc, char** argv) {
         frame.resize(size);
         if (!read_exact(frame.data(), size)) return 7;
         const auto decode_start = std::chrono::steady_clock::now();
-        constexpr int width = 640;
-        constexpr int height = 360;
-        std::vector<unsigned char> rgb(size_t(width) * height * 3);
         if (nv12) {
             ncnn::yuv420sp2rgb_nv12(frame.data(), width, height, rgb.data());
         } else {
