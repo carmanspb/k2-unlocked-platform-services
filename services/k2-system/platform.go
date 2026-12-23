@@ -104,6 +104,11 @@ func (p *platform) register(methods map[string]method) {
 		_, err := checkedCommand(ctx, "/sbin/reboot")
 		return err
 	})
+	methods["system.shutdown"] = p.powerMethod("shutdown", func(ctx context.Context, action string) error {
+		// Only the two validated shutdown actions reach this privileged command.
+		_, err := checkedCommand(ctx, "/sbin/"+action)
+		return err
+	})
 	methods["web.get"] = noParams(p.webGet)
 	methods["web.set"] = p.changeMethod(params(p.webSet))
 	methods["service.get"] = params(p.serviceGet)
