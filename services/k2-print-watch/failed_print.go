@@ -102,14 +102,29 @@ func captureOffsets(estimate, minimum, preferred time.Duration) []time.Duration 
 }
 
 func (s *service) printStart() (bool, error) {
+	s.setPrintEligible(true)
+	return s.ensurePrintMonitoring()
+}
+
+func (s *service) setPrintEligible(eligible bool) {
 	s.mu.Lock()
-	if !s.printEnabled || !s.failedPrintAvailable() {
+	s.printEligible = eligible
+	s.mu.Unlock()
+}
+
+func (s *service) ensurePrintMonitoring() (bool, error) {
+	s.mu.Lock()
+	if !s.printEligible || !s.printEnabled || !s.failedPrintAvailable() {
 		s.mu.Unlock()
 		return false, nil
 	}
-	if s.printing != nil {
+	if session := s.printing; session != nil {
+		restart := session.done == nil && !session.closing && !s.active
 		s.mu.Unlock()
-		return false, nil
+		if !restart {
+			return false, nil
+		}
+		return true, s.startPrintRunner(session)
 	}
 	session := &printSession{events: make(chan layerEvent, 1)}
 	if s.config.PrintCaptureDir != "" {
@@ -234,6 +249,11 @@ func (s *service) layerStart() bool {
 }
 
 func (s *service) printEnd(ctx context.Context) error {
+	s.setPrintEligible(false)
+	return s.stopPrintSession(ctx)
+}
+
+func (s *service) stopPrintSession(ctx context.Context) error {
 	s.mu.Lock()
 	session := s.printing
 	if session == nil {
@@ -320,6 +340,9 @@ func (s *service) setPrintEnabled(ctx context.Context, enabled bool) error {
 	}
 	if s.printEnabled == enabled {
 		s.mu.Unlock()
+		if enabled {
+			return s.enableCurrentPrint(ctx)
+		}
 		return nil
 	}
 	if err := saveFeatureSwitch(s.configPath, "failed_print_enabled", enabled); err != nil {
@@ -329,9 +352,22 @@ func (s *service) setPrintEnabled(ctx context.Context, enabled bool) error {
 	s.printEnabled = enabled
 	s.mu.Unlock()
 	if !enabled {
-		return s.printEnd(ctx)
+		return s.stopPrintSession(ctx)
 	}
-	return nil
+	return s.enableCurrentPrint(ctx)
+}
+
+func (s *service) enableCurrentPrint(ctx context.Context) error {
+	s.mu.Lock()
+	eligible := s.printEligible
+	s.mu.Unlock()
+	if eligible && s.config.MoonrakerSocket != "" {
+		if err := restorePrintLight(ctx, s.config.MoonrakerSocket); err != nil {
+			return err
+		}
+	}
+	_, err := s.ensurePrintMonitoring()
+	return err
 }
 
 // Keep the interval anchored to the scheduled capture, skipping missed ticks.
@@ -366,7 +402,6 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 	defer timer.Stop()
 	var current layerEvent
 	var remaining []time.Duration
-	alerted := false
 	var retryAt time.Time
 	retryDelay := min(30*time.Second, max(time.Second, interval))
 	state := &monitorState{capture: session.capture, previousAt: time.Now()}
@@ -460,9 +495,6 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 				continue
 			default:
 			}
-			if alerted {
-				continue
-			}
 			if due.Equal(current.started) || time.Since(due) < interval {
 				frame, err := s.printFrame(ctx, session, runner, cancelRunner, state)
 				if err != nil {
@@ -493,16 +525,15 @@ func (s *service) monitorPrint(ctx context.Context, session *printSession, runne
 					}
 					if err == nil && confirm.Score >= s.config.PrintThreshold && !time.Now().Before(retryAt) {
 						accepted := s.printAlert(ctx, session)
-						alerted = !s.config.PrintObserveOnly && accepted
+						if !s.config.PrintObserveOnly && accepted {
+							return
+						}
 						if !s.config.PrintObserveOnly && !accepted {
 							retryAt = time.Now().Add(retryDelay)
 							retryDelay = min(30*time.Second, 2*retryDelay)
 						}
 					}
 				}
-			}
-			if alerted {
-				continue
 			}
 			if len(remaining) > 0 {
 				due = current.started.Add(remaining[0])
