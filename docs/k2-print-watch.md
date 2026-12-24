@@ -1,5 +1,7 @@
 # Print Watch developer guide
 
+[Owner guide to responding to Print Watch](https://k2unlocked.org/walkthrough-print-watch.html).
+
 `k2-print-watch` monitors the upward bed movement used for debris inspection.
 Klipper calls its start and end methods through Moonraker. Between those events,
 the service requests fresh chamber-camera AI frames, runs one model at a time,

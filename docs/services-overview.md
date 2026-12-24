@@ -1,5 +1,7 @@
 # K2 firmware services overview
 
+[System services overview for printer owners](https://k2unlocked.org/features/platform-services/index.html).
+
 This document defines the intended service layout for assembled K2 firmware
 and Developer Boot. Firmware assembly selects the services for each build.
 Platform supplies the Linux base. Firmware assembly adds the K2 boot splash
