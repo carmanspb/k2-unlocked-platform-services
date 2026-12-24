@@ -1,0 +1,27 @@
+#!/sbin/openrc-run
+
+description="Record selected K2 camera keyframes and finalize completed prints"
+command=/usr/sbin/k2-timelapse
+command_user=moonraker:moonraker
+supervisor=supervise-daemon
+supervise_daemon_args="--nicelevel ${timelapse_nicelevel:-15}"
+respawn_delay=5
+respawn_max=5
+respawn_period=60
+output_logger="/usr/bin/logger -t k2-timelapse"
+error_logger="$output_logger"
+umask=0027
+extra_started_commands="retry"
+description_retry="Retry assembling queued timelapses"
+
+retry() {
+    ebegin "Retrying queued timelapses"
+    supervise-daemon "$RC_SVCNAME" --signal USR1
+    eend $?
+}
+
+depend() {
+    need k2-application-settings
+    after k2-camera k2-moonraker
+    use logger
+}

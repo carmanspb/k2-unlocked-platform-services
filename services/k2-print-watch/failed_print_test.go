@@ -2,11 +2,15 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
+	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -47,12 +51,12 @@ func TestFailedPrintUnavailableWithoutModelPair(t *testing.T) {
 	}
 }
 
-func TestFailedPrintConfirmsFreshFrameAndUnloads(t *testing.T) {
+func TestFailedPrintRecoversActiveJobFromKlipperStatus(t *testing.T) {
 	var frames atomic.Int32
 	camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		frames.Add(1)
-		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write([]byte{0xff, 0xd8, 0xff, 0xd9})
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write(make([]byte, nv12FrameSize))
 	}))
 	defer camera.Close()
 	alert := make(chan struct{}, 1)
@@ -72,23 +76,35 @@ func TestFailedPrintConfirmsFreshFrameAndUnloads(t *testing.T) {
 	if err := os.WriteFile(model+"-manifest.json", []byte(manifest), 0600); err != nil {
 		t.Fatal(err)
 	}
-	// Two probabilities of 0.875 must pass the deployed 0.75 threshold.
+	// Two probabilities of 0.875 must pass an explicit 0.75 override.
 	runner := filepath.Join(dir, "runner")
-	if err := os.WriteFile(runner, []byte("#!/bin/sh\nprintf 'R\\000\\000\\140\\077\\000\\000\\140\\077'\nsleep 2\n"), 0755); err != nil {
+	if err := os.WriteFile(runner, []byte("#!/bin/sh\nexec 3<&0\ncat <&3 >/dev/null &\nprintf 'R\\000\\000\\140\\077\\000\\000\\140\\077'\nsleep 2\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	c := config{RunnerPath: runner, PrintModelPath: model, PrintCameraURL: camera.URL,
+	c := config{RunnerPath: runner, PrintModelPath: model, PrintCameraNV12URL: camera.URL,
 		PrintResultURL: result.URL, PrintThreshold: 0.75, PrintEnabled: true,
-		PrintCaptureDir: filepath.Join(dir, "captures"), CaptureMaxFrames: 10,
-		CameraTimeoutMS: 1000, InferenceTimeoutMS: 1000, ResultTimeoutMS: 1000,
-		ModelLoadTimeoutMS: 1000, MinLayerMS: 10000, CaptureIntervalMS: 5000}
+		CaptureMaxFrames: 10,
+		CameraTimeoutMS:  1000, PrintInferenceTimeoutMS: 1000, ResultTimeoutMS: 1000,
+		ModelLoadTimeoutMS: 1000, MinLayerMS: 10000, CaptureIntervalMS: 30}
 	s := newService(c)
-	started, err := s.printStart()
-	if err != nil || !started {
-		t.Fatalf("print start = %v, %v", started, err)
+	a := &agent{service: s}
+	preparing := rpcMessage{ID: []byte(`"chamber-light-subscribe"`),
+		Result: []byte(`{"status":{"print_watch":{"print_active":false},"print_stats":{"state":"printing"}}}`)}
+	if err := a.dispatch(c, preparing); err != nil || s.status().FailedPrint.Active {
+		t.Fatalf("started during preparation: %v", err)
 	}
-	if !s.layerStart() {
-		t.Fatal("layer start rejected")
+	paused := rpcMessage{ID: []byte(`"chamber-light-subscribe"`),
+		Result: []byte(`{"status":{"print_watch":{"print_active":true},"print_stats":{"state":"paused"}}}`)}
+	if err := a.dispatch(c, paused); err != nil || s.status().FailedPrint.Active {
+		t.Fatalf("started while paused: %v", err)
+	}
+	resumed := rpcMessage{Method: "notify_status_update",
+		Params: []byte(`[{"print_stats":{"state":"printing"}},5]`)}
+	if err := a.dispatch(c, resumed); err != nil || !s.status().FailedPrint.Monitoring {
+		t.Fatalf("did not reattach to printing job: %v", err)
+	}
+	if err := a.dispatch(c, resumed); err != nil {
+		t.Fatalf("duplicate update: %v", err)
 	}
 	select {
 	case <-alert:
@@ -102,20 +118,16 @@ func TestFailedPrintConfirmsFreshFrameAndUnloads(t *testing.T) {
 	for !s.status().FailedPrint.NotifyAccepted && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	if err := s.printEnd(ctx); err != nil {
+	complete := rpcMessage{Method: "notify_status_update",
+		Params: []byte(`[{"print_stats":{"state":"complete"}},10]`)}
+	if err := a.dispatch(c, complete); err != nil {
 		t.Fatal(err)
 	}
 	got := s.status().FailedPrint
 	if got.Active || got.LastScore != 0.875 || got.Frames != 2 || got.Alerts != 1 || !got.NotifyAccepted {
 		t.Fatalf("failed-print status after end: %+v", got)
 	}
-	for _, name := range []string{"frame-0001.jpeg", "frame-0002.jpeg", "frames.jsonl", "summary.json"} {
-		if _, err := os.Stat(filepath.Join(got.CaptureDir, name)); err != nil {
-			t.Fatalf("missing %s: %v", name, err)
-		}
-	}
+
 }
 
 func TestObserveOnlyContinuesAfterDetection(t *testing.T) {
@@ -145,7 +157,7 @@ func TestObserveOnlyContinuesAfterDetection(t *testing.T) {
 	}
 	c := config{RunnerPath: runner, PrintModelPath: model, PrintCameraNV12URL: camera.URL,
 		PrintResultURL: result.URL, PrintThreshold: 0.7, PrintEnabled: true,
-		PrintObserveOnly: true, CameraTimeoutMS: 1000, InferenceTimeoutMS: 1000,
+		PrintObserveOnly: true, CameraTimeoutMS: 1000, PrintInferenceTimeoutMS: 1000,
 		ModelLoadTimeoutMS: 1000, MinLayerMS: 10000, CaptureIntervalMS: 5000}
 	s := newService(c)
 	if started, err := s.printStart(); err != nil || !started {
@@ -187,13 +199,13 @@ func TestBedRiseTemporarilyReplacesPrintModel(t *testing.T) {
 		}
 	}
 	runner := filepath.Join(dir, "runner")
-	if err := os.WriteFile(runner, []byte("#!/bin/sh\nprintf 'R'\nsleep 5\n"), 0755); err != nil {
+	if err := os.WriteFile(runner, []byte("#!/bin/sh\nexec 3<&0\ncat <&3 >/dev/null &\nprintf 'R'\nsleep 5\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	c := config{RunnerPath: runner, ModelPath: filepath.Join(dir, "bed"), PrintModelPath: model,
-		CameraURL: camera.URL, PrintCameraURL: camera.URL, PrintResultURL: camera.URL,
+		CameraNV12URL: camera.URL, PrintCameraNV12URL: camera.URL, PrintResultURL: camera.URL,
 		Enabled: true, PrintEnabled: true, CameraTimeoutMS: 1000,
-		InferenceTimeoutMS: 1000, ModelLoadTimeoutMS: 1000,
+		PrintInferenceTimeoutMS: 1000, ModelLoadTimeoutMS: 1000,
 		MinLayerMS: 10000, CaptureIntervalMS: 5000}
 	s := newService(c)
 	if started, err := s.printStart(); err != nil || !started || !s.status().FailedPrint.Monitoring {
@@ -218,13 +230,11 @@ func TestBedRiseTemporarilyReplacesPrintModel(t *testing.T) {
 	}
 }
 
-func TestFailedPrintRecoversAtNextLayerAfterCameraError(t *testing.T) {
-	first := make(chan struct{}, 1)
+func TestFailedPrintRetriesCamera503InSameSlot(t *testing.T) {
 	var requests atomic.Int32
 	camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if requests.Add(1) == 1 {
 			w.WriteHeader(http.StatusServiceUnavailable)
-			first <- struct{}{}
 			return
 		}
 		w.Header().Set("Content-Type", "application/octet-stream")
@@ -250,7 +260,7 @@ func TestFailedPrintRecoversAtNextLayerAfterCameraError(t *testing.T) {
 	}
 	c := config{RunnerPath: runner, PrintModelPath: model, PrintCameraNV12URL: camera.URL,
 		PrintResultURL: result.URL, PrintThreshold: 0.7, PrintEnabled: true,
-		CameraTimeoutMS: 1000, InferenceTimeoutMS: 1000, ResultTimeoutMS: 1000,
+		CameraTimeoutMS: 1000, PrintInferenceTimeoutMS: 1000, ResultTimeoutMS: 1000,
 		ModelLoadTimeoutMS: 1000, MinLayerMS: 10000, CaptureIntervalMS: 5000}
 	s := newService(c)
 	if started, err := s.printStart(); err != nil || !started {
@@ -259,15 +269,9 @@ func TestFailedPrintRecoversAtNextLayerAfterCameraError(t *testing.T) {
 	defer func() { _ = s.printEnd(context.Background()) }()
 	s.layerStart()
 	select {
-	case <-first:
-	case <-time.After(time.Second):
-		t.Fatal("first camera request missing")
-	}
-	s.layerStart()
-	select {
 	case <-alert:
 	case <-time.After(2 * time.Second):
-		t.Fatal("monitor did not recover on the next layer")
+		t.Fatal("monitor did not recover before the next scheduled capture")
 	}
 	if requests.Load() != 3 {
 		t.Fatalf("camera requests = %d, want failed request and two confirmation frames", requests.Load())
@@ -354,15 +358,31 @@ func TestPrintWatchFallbackAndLayerHandoff(t *testing.T) {
 			t.Fatal("missing camera request")
 		}
 	}
-	send("print_watch.print_start")
+	if err := a.dispatch(c, rpcMessage{
+		ID:     []byte(`"chamber-light-subscribe"`),
+		Result: []byte(`{"status":{"print_watch":{"print_active":true},"print_stats":{"state":"printing","info":{"current_layer":3,"total_layer":22}}}}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
 	defer a.service.printEnd(context.Background())
 	waitFrame()
 	waitFrame()
 	if got := a.service.status().FailedPrint; got.Layers != 0 || !got.Monitoring {
 		t.Fatalf("fallback: %+v", got)
 	}
-	send("print_watch.layer_start")
+	layer := func(current int) {
+		t.Helper()
+		if err := a.dispatch(c, rpcMessage{
+			Method: "notify_status_update",
+			Params: []byte(fmt.Sprintf(`[{"print_stats":{"info":{"current_layer":%d,"total_layer":22}}},10]`, current)),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	layer(4)
 	waitFrame()
+	layer(4)
+	layer(3)
 	if got := a.service.status().FailedPrint; got.Layers != 1 {
 		t.Fatalf("layer: %+v", got)
 	}
@@ -375,6 +395,11 @@ func TestPrintWatchFallbackAndLayerHandoff(t *testing.T) {
 	waitFrame()
 	if got := a.service.status().FailedPrint; got.Layers != 1 || got.Frames < 4 {
 		t.Fatalf("stalled layer: %+v", got)
+	}
+	layer(5)
+	waitFrame()
+	if got := a.service.status().FailedPrint; got.Layers != 2 || got.LastLayerMS <= 0 {
+		t.Fatalf("adaptive layer timing: %+v", got)
 	}
 	send("print_watch.print_end")
 	if a.service.status().FailedPrint.Active {
@@ -398,5 +423,179 @@ func TestFallbackTiming(t *testing.T) {
 		if got.Sub(start) != tc.want*time.Second {
 			t.Errorf("%s: got %v, want %ds", tc.name, got.Sub(start), tc.want)
 		}
+	}
+}
+
+func TestFailedPrintRecoversFromInferenceTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		first       string
+		replacement string
+		wantError   string
+	}{
+		{"consecutive timeouts", "printf R\nexec sleep 30", "printf R\nexec sleep 30",
+			"inference timed out: frame=2 timeout_ms=100"},
+		{"confirmation timeout", `printf 'R\000\000\140\077'` + "\nexec sleep 30", "printf R\nexec sleep 30",
+			"inference timed out: frame=3 timeout_ms=100"},
+		{"replacement load fails", "printf R\nexec sleep 30", "exit 7",
+			"restart runner after inference timeout: model load failed"},
+		{"recovers again after a successful frame", "printf R\nexec sleep 30",
+			`printf 'R\000\000\000\077'` + "\nexec sleep 30", ""},
+		{"print ends during replacement load", "printf R\nexec sleep 30", "exec sleep 30", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/octet-stream")
+				_, _ = w.Write(make([]byte, nv12FrameSize))
+			}))
+			defer camera.Close()
+
+			dir := t.TempDir()
+			model := filepath.Join(dir, "failed-print")
+			for _, suffix := range []string{".param", ".bin"} {
+				if err := os.WriteFile(model+suffix, []byte("fixture"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			manifest := `{"model_id":"failed-print","runtime_io":{"output_type":"failure_probability"}}`
+			if err := os.WriteFile(model+"-manifest.json", []byte(manifest), 0600); err != nil {
+				t.Fatal(err)
+			}
+			runner := filepath.Join(dir, "runner")
+			script := "#!/bin/sh\nexec 3<&0\ncat <&3 >/dev/null &\nif [ -f \"$0.started\" ]; then\n: > \"$0.restarting\"\n" +
+				tc.replacement + "\nelse\n: > \"$0.started\"\n" + tc.first + "\nfi\n"
+			if err := os.WriteFile(runner, []byte(script), 0755); err != nil {
+				t.Fatal(err)
+			}
+
+			s := newService(config{RunnerPath: runner, PrintModelPath: model,
+				PrintCameraNV12URL: camera.URL, CaptureMaxFrames: 10,
+				PrintResultURL: camera.URL, PrintThreshold: 0.75,
+				PrintEnabled: true, CameraTimeoutMS: 1000, ModelLoadTimeoutMS: 30000,
+				PrintInferenceTimeoutMS: 100, CaptureIntervalMS: 5000, MinLayerMS: 10000})
+			if started, err := s.printStart(); err != nil || !started {
+				t.Fatalf("print start = %v, %v", started, err)
+			}
+			t.Cleanup(func() { _ = s.printEnd(context.Background()) })
+			s.mu.Lock()
+			done := s.printing.done
+			s.mu.Unlock()
+			if !s.layerStart() {
+				t.Fatal("layer start rejected")
+			}
+
+			switch tc.name {
+			case "recovers again after a successful frame":
+				for _, frame := range []int{2, 4} {
+					waitForPrintState(t, func() bool {
+						status := s.status().FailedPrint
+						return status.Monitoring && status.LastError == "" &&
+							len(status.LastFrames) > 0 && status.LastFrames[len(status.LastFrames)-1].Number == frame
+					})
+					if frame == 2 && !s.layerStart() {
+						t.Fatal("layer start rejected after recovery")
+					}
+				}
+			case "print ends during replacement load":
+				waitForPrintState(t, func() bool {
+					_, err := os.Stat(runner + ".restarting")
+					return err == nil
+				})
+				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				defer cancel()
+				if err := s.printEnd(ctx); err != nil {
+					t.Fatalf("ending the print did not cancel model load: %v", err)
+				}
+			default:
+				select {
+				case <-done:
+				case <-time.After(3 * time.Second):
+					t.Fatal("monitoring did not stop after recovery failed")
+				}
+				status := s.status().FailedPrint
+				if status.Monitoring || !strings.Contains(status.LastError, tc.wantError) {
+					t.Fatalf("failed-print status after inference timeout: %+v, want %q", status, tc.wantError)
+				}
+			}
+		})
+	}
+}
+
+func waitForPrintState(t *testing.T, ready func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for !ready() {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for Print Watch recovery")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestFailedPrintConfirmationBoundary(t *testing.T) {
+	// Adjacent wire float32 values straddle the configured decimal threshold.
+	hit := float32(.67)
+	below := math.Nextafter32(hit, 0)
+	for _, tc := range []struct {
+		name           string
+		first, second  float32
+		frames, alerts int
+	}{
+		{"below", below, hit, 1, 0},
+		{"confirmation below", hit, below, 2, 0},
+		{"confirmed", hit, hit, 2, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := readConfig("config.cfg")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var calls atomic.Int32
+			camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Content-Type", "application/octet-stream")
+				_, _ = w.Write(make([]byte, nv12FrameSize))
+			}))
+			defer camera.Close()
+			dir := t.TempDir()
+			c.PrintModelPath = filepath.Join(dir, "failed-print")
+			c.RunnerPath = filepath.Join(dir, "runner")
+			c.PrintCameraNV12URL = camera.URL
+			c.PrintEnabled, c.PrintObserveOnly = true, true
+			c.PrintResultURL = camera.URL
+			for suffix, content := range map[string]string{".param": "fixture", ".bin": "fixture", "-manifest.json": `{"model_id":"failed-print","runtime_io":{"output_type":"failure_probability"}}`} {
+				if err := os.WriteFile(c.PrintModelPath+suffix, []byte(content), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			script := "#!/bin/sh\nexec 3<&0\ncat <&3 >/dev/null &\nprintf 'R"
+			for _, score := range []float32{tc.first, tc.second} {
+				for _, b := range binary.LittleEndian.AppendUint32(nil, math.Float32bits(score)) {
+					script += fmt.Sprintf("\\%03o", b)
+				}
+			}
+			if err := os.WriteFile(c.RunnerPath, []byte(script+"'\nexec sleep 10\n"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			s := newService(c)
+			if started, err := s.printStart(); err != nil || !started {
+				t.Fatalf("start: %v %v", started, err)
+			}
+			defer func() { _ = s.printEnd(context.Background()) }()
+			if !s.layerStart() {
+				t.Fatal("layer rejected")
+			}
+			waitForPrintState(t, func() bool {
+				status := s.status().FailedPrint
+				return status.Frames >= tc.frames && status.Alerts >= tc.alerts
+			})
+			if err := s.printEnd(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			got := s.status().FailedPrint
+			if got.Frames != tc.frames || int(calls.Load()) != tc.frames || got.Alerts != tc.alerts || got.LastError != "" {
+				t.Fatalf("calls=%d status=%+v", calls.Load(), got)
+			}
+		})
 	}
 }

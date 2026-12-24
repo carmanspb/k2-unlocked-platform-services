@@ -164,15 +164,37 @@ func (p *platform) moon(ctx context.Context, method, path string, result any) er
 	return json.Unmarshal(raw, &reply)
 }
 
+type heaterStatus struct{ Target, Power *float64 }
+
+func (h heaterStatus) off() bool {
+	return h.Target != nil && h.Power != nil && *h.Target == 0 && *h.Power == 0
+}
+
 type printerStatus struct {
 	Status struct {
-		Webhooks   struct{ State string }
+		Extruder heaterStatus
+		Bed      heaterStatus `json:"heater_bed"`
+		Chamber  heaterStatus `json:"heater_generic chamber_heater"`
+		Webhooks struct{ State string }
+		Motor    struct {
+			Ready  bool `json:"motor_ready"`
+			Homing bool `json:"is_homing"`
+		} `json:"motor_control"`
 		PrintStats struct{ State string } `json:"print_stats"`
 		Idle       struct{ State string } `json:"idle_timeout"`
 		Config     struct {
 			Settings map[string]map[string]json.RawMessage
 			Pending  bool `json:"save_config_pending"`
 		} `json:"configfile"`
+		Filament struct {
+			Detected *bool `json:"filament_detected"`
+		} `json:"filament_switch_sensor filament_sensor"`
+		Box struct {
+			Operation struct{ State string }
+		}
+		BoxAPI struct {
+			Active string `json:"active_request_id"`
+		} `json:"box_api"`
 		CFS struct {
 			Pending  bool                    `json:"change_pending"`
 			Activity struct{ Action string } `json:"filament_activity"`
@@ -181,8 +203,24 @@ type printerStatus struct {
 }
 
 func (p *platform) printer(ctx context.Context) (printerStatus, error) {
+	return p.queryPrinter(ctx, false)
+}
+
+func (p *platform) queryPrinter(ctx context.Context, firmwareInstall bool) (printerStatus, error) {
+	return p.queryPrinterFields(ctx, firmwareInstall, false)
+}
+
+func (p *platform) queryPrinterFields(ctx context.Context, firmwareInstall, hardwareSettings bool) (printerStatus, error) {
 	var result printerStatus
-	err := p.moon(ctx, http.MethodGet, "/printer/objects/query?webhooks&print_stats&idle_timeout&configfile=settings,save_config_pending&k2_cfs", &result)
+	fields := "save_config_pending"
+	if hardwareSettings {
+		fields += ",settings"
+	}
+	path := "/printer/objects/query?webhooks&print_stats&idle_timeout&motor_control=motor_ready,is_homing&configfile=" + fields + "&k2_cfs"
+	if firmwareInstall {
+		path += "&filament_switch_sensor%20filament_sensor=filament_detected&box=operation&box_api=active_request_id"
+	}
+	err := p.moon(ctx, http.MethodGet, path, &result)
 	return result, err
 }
 
@@ -191,14 +229,34 @@ func klipperReady(s printerStatus) bool {
 }
 
 func idle(s printerStatus) bool {
+	return idleBlocker(s) == ""
+}
+
+func idleBlocker(s printerStatus) string {
+	if !klipperReady(s) {
+		return "The printer isn't ready. Check the home screen."
+	}
 	switch s.Status.PrintStats.State {
 	case "standby", "complete", "cancelled", "error":
+	case "printing", "paused":
+		return "Finish or cancel the print."
 	default:
-		return false
+		return "Can't check the print status. Try again."
 	}
-	return klipperReady(s) && (s.Status.Idle.State == "Idle" || s.Status.Idle.State == "Ready") &&
-		!s.Status.Config.Pending && !s.Status.CFS.Pending &&
-		s.Status.CFS.Activity.Action != "load" && s.Status.CFS.Activity.Action != "unload"
+	if s.Status.CFS.Pending || s.Status.CFS.Activity.Action == "load" || s.Status.CFS.Activity.Action == "unload" {
+		return "Wait for the filament change to finish."
+	}
+	switch s.Status.Idle.State {
+	case "Idle", "Ready":
+	case "Printing":
+		return "The printer is busy. Try again in a moment."
+	default:
+		return "Can't tell if the printer is idle. Try again."
+	}
+	if s.Status.Config.Pending {
+		return "Unsaved changes. Open Calibration and tap Save configuration."
+	}
+	return ""
 }
 
 func verifyOverlay(s printerStatus, name string, enabled bool) bool {
@@ -226,7 +284,7 @@ func (p *platform) restartAndVerify(ctx context.Context, name string, enabled bo
 		return err
 	}
 	for {
-		status, err := p.printer(ctx)
+		status, err := p.queryPrinterFields(ctx, false, true)
 		if err == nil && verifyOverlay(status, name, enabled) {
 			return nil
 		}

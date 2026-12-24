@@ -18,7 +18,7 @@ import (
 	"github.com/carmanspb/k2-unlocked-platform-services/internal/bootfile"
 )
 
-var scopes = []string{"printer", "moonraker", "camera", "touchscreen", "creality-bridge", "print-watch"}
+var scopes = []string{"printer", "moonraker", "camera", "touchscreen", "creality-bridge", "print-watch", "timelapse"}
 
 func scopePrefix(scope string) string {
 	if scope == "printer" {
@@ -36,9 +36,11 @@ func targetInScope(scope, target string) bool {
 	case "touchscreen":
 		return target == "k2-unlocked-services/touchscreen.cfg"
 	case "camera":
-		return target == "k2-unlocked-services/camera.json"
+		return target == "k2-unlocked-services/camera.cfg"
 	case "creality-bridge":
 		return target == "k2-unlocked-services/creality-bridge.cfg" || target == "k2-unlocked-services/creality-bridge.json"
+	case "timelapse":
+		return target == "k2-unlocked-services/timelapse.cfg"
 	case "print-watch":
 		return target == "k2-unlocked-services/print-watch.cfg"
 	default:
@@ -154,8 +156,6 @@ func readScopeState(state *os.Root, name string) (map[string]string, error) {
 			flat = strings.TrimPrefix(target, "klipper/")
 		} else if name == "moonraker.json" && target == "moonraker/moonraker.conf" {
 			flat = "moonraker.conf"
-		} else if name == "camera.json" && target == "camera/camera.json" {
-			flat = "k2-unlocked-services/camera.json"
 		} else if name == "creality-bridge.json" && target == "creality-bridge/creality-bridge.json" {
 			flat = "k2-unlocked-services/creality-bridge.json"
 		}
@@ -190,16 +190,31 @@ type settingChange struct {
 	old   []byte
 }
 
+// Recognize the one default-only Print Watch migration, including an
+// upgrade before the first scope state was recorded. Subsequent unrelated
+// updates must continue to follow the normal provisioning policy.
+func printThresholdUpgrade(entry plannedSetting, previous string) bool {
+	if entry.name != "k2-unlocked-services/print-watch.cfg" || entry.existing == nil {
+		return false
+	}
+	before := bytes.Replace(entry.content, []byte(newPrintThreshold), []byte(oldPrintThreshold), 1)
+	return !bytes.Equal(before, entry.content) && (previous == "" || previous == settingsDigest(before))
+}
+
+const oldPrintThreshold = "\nfailed_print_threshold=0.75\n"
+const newPrintThreshold = "\nfailed_print_threshold=0.67\n"
+
 func changesForScope(target *os.Root, plan []plannedSetting, previous map[string]string, explicit bool) ([]settingChange, map[string]string, error) {
 	var changes []settingChange
 	next := map[string]string{}
 	for _, entry := range plan {
 		digest := settingsDigest(entry.content)
 		next[entry.name] = digest
-		// These printer-local files contain user calibration and are not replaceable defaults.
-		preserved := entry.name == "printer-overrides.cfg" || entry.name == "cartographer.cfg"
+		// These printer-local files contain user tuning or calibration and are not replaceable defaults.
+		preserved := entry.name == "k2-unlocked-services/timelapse.cfg" || entry.name == "printer-overrides.cfg" || entry.name == "cartographer.cfg"
 		changed := previous != nil && previous[entry.name] != "" && previous[entry.name] != digest
-		if entry.existing != nil && (preserved || (!changed && !(explicit && previous[entry.name] == ""))) {
+		migratePrint := printThresholdUpgrade(entry, previous[entry.name])
+		if entry.existing != nil && !migratePrint && (preserved || (!changed && !(explicit && previous[entry.name] == ""))) {
 			continue
 		}
 		change := settingChange{entry: entry}
@@ -210,7 +225,12 @@ func changesForScope(target *os.Root, plan []plannedSetting, previous map[string
 				return nil, nil, fmt.Errorf("active settings changed before update: %s", entry.name)
 			}
 			change.old = old
-			if bytes.Equal(old, entry.content) {
+			if migratePrint {
+				// Only the exact bundled CFG line is a migration target.
+				// Preserve explicit overrides, legacy JSON and unrelated keys.
+				change.entry.content = bytes.Replace(old, []byte(oldPrintThreshold), []byte(newPrintThreshold), 1)
+			}
+			if bytes.Equal(old, change.entry.content) {
 				continue
 			}
 		}
@@ -320,15 +340,7 @@ func updateScope(defaults, target, storage, state *os.Root, model, scope string,
 				defer tree.Close()
 				prefix = "config/" + child
 			}
-			var include func(string) bool
-			if scope == "printer" {
-				include = func(name string) bool { return strings.HasSuffix(name, ".cfg") }
-			} else if scope == "moonraker" {
-				include = func(name string) bool { return name == "moonraker.conf" }
-			} else {
-				filename := strings.TrimPrefix(change.entry.name, "k2-unlocked-services/")
-				include = func(name string) bool { return name == filename }
-			}
+			include := scopeBackupFilter(scope, changes)
 			if err := backupConfigTreeSelected(tree, backups, scope, prefix, time.Now(), include); err != nil {
 				return fmt.Errorf("back up settings before %s update: %w", scope, err)
 			}
@@ -339,6 +351,22 @@ func updateScope(defaults, target, storage, state *os.Root, model, scope string,
 		return nil
 	}
 	return applyScope(target, state, name, changes, next)
+}
+
+func scopeBackupFilter(scope string, changes []settingChange) func(string) bool {
+	switch scope {
+	case "printer":
+		return func(name string) bool { return strings.HasSuffix(name, ".cfg") }
+	case "moonraker":
+		return func(name string) bool { return name == "moonraker.conf" }
+	}
+	names := make(map[string]bool)
+	for _, change := range changes {
+		if change.entry.existing != nil {
+			names[strings.TrimPrefix(change.entry.name, "k2-unlocked-services/")] = true
+		}
+	}
+	return func(name string) bool { return names[name] }
 }
 
 func provisionScoped(defaults, target, storage *os.Root, model, selected string, manifests map[string][]setting) error {

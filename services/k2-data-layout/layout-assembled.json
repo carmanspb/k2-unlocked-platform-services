@@ -2,9 +2,9 @@
   "directories": [
     {
       "path": ".k2-unlocked",
-      "mode": "0711",
+      "mode": "0751",
       "user": "root",
-      "group": "root"
+      "group": "moonraker"
     },
     {
       "path": ".k2-unlocked/printer_data",
@@ -84,8 +84,8 @@
       "group": "moonraker"
     },
     {
-      "path": ".k2-unlocked/printer_data/backups",
-      "mode": "0750",
+      "path": ".k2-unlocked/printer_data/config/backups",
+      "mode": "3770",
       "user": "root",
       "group": "k2-config"
     },
@@ -124,6 +124,13 @@
       "mode": "0750",
       "user": "touchscreen",
       "group": "touchscreen"
+    },
+    {
+      "path": ".k2-unlocked/scratch/creality-bridge",
+      "mode": "0700",
+      "application": "creality-bridge",
+      "user": "creality-bridge",
+      "group": "creality-bridge"
     },
     {
       "path": ".k2-unlocked/scratch/nginx",

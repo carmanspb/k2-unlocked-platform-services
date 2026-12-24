@@ -164,6 +164,9 @@ func run() error {
 			if err := repair(root, *mount, *uid, *gid, plan); err != nil {
 				return err
 			}
+			if err := restoreTools(root); err != nil {
+				log.Printf("Restore firmware tools: %v", err)
+			}
 			if err := importRadio(root); err != nil {
 				log.Printf("Wi-Fi radio storage import: %v", err)
 			}

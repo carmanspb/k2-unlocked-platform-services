@@ -120,7 +120,7 @@ func settingParent(root *os.Root, name string) (*os.Root, func(), error) {
 
 func applySettings(target *os.Root, plan []plannedSetting, replace bool) error {
 	for _, entry := range plan {
-		if entry.existing != nil && !replace {
+		if entry.existing != nil && (!replace || entry.name == "k2-unlocked-services/timelapse.cfg") {
 			continue
 		}
 		if err := installSetting(target, entry.name, entry.content, nil, entry.existing, replace); err != nil {

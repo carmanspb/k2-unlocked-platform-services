@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -40,7 +41,11 @@ func handle(conn net.Conn, methods map[string]method) {
 	case methods[request.Method] == nil:
 		response.Error = apiError("method_not_found", "This feature is not available in the installed system service. Update the firmware.")
 	default:
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		timeout := 45 * time.Second
+		if request.Method == "usb.logs" {
+			timeout = 10 * time.Minute
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		response.Result, response.Error = methods[request.Method](ctx, request.Params)
 		cancel()
 		if response.Error != nil {
@@ -147,10 +152,14 @@ func serviceScope(inner method, allowed []string) method {
 	}
 }
 
-func moonrakerServiceMethods(methods map[string]method, allowed []string) map[string]method {
+func (p *platform) moonrakerServiceMethods(methods map[string]method, allowed []string) map[string]method {
 	setService := serviceScope(methods["service.set"], allowed)
-	return map[string]method{
-		"service.get": serviceScope(methods["service.get"], allowed),
+	scopedMethods := map[string]method{
+		"system.reboot":   methods["system.reboot"],
+		"system.shutdown": methods["system.shutdown"],
+		"timelapse.get":   methods["timelapse.get"],
+		"timelapse.set":   methods["timelapse.set"],
+		"service.get":     serviceScope(methods["service.get"], allowed),
 		"service.set": func(ctx context.Context, params json.RawMessage) (any, *control.APIError) {
 			var request struct{ Action string }
 			if err := json.Unmarshal(params, &request); err != nil ||
@@ -160,6 +169,11 @@ func moonrakerServiceMethods(methods map[string]method, allowed []string) map[st
 			return setService(ctx, params)
 		},
 	}
+	if slices.Contains(allowed, "k2-print-watch") {
+		scopedMethods["print_watch.get"] = p.localPrintWatchMethod("print_watch.get")
+		scopedMethods["print_watch.set"] = p.changeMethod(p.outsidePackageUpdate(p.localPrintWatchMethod("print_watch.set")))
+	}
+	return scopedMethods
 }
 
 func run() error {
@@ -170,6 +184,7 @@ func run() error {
 	factory := flag.String("factory-device", "/dev/mmcblk0", "factory eMMC block device")
 	fallback := flag.String("hostname-file", "/etc/hostname", "hostname fallback file")
 	var platform platform
+	worker := flag.Bool("package-worker", false, "apply an accepted K2 package transaction")
 	flag.StringVar(&platform.usbMount, "usb-mount", "/mnt/exUDISK", "managed USB mount point")
 	flag.StringVar(&platform.mount, "mount", udisk.Mount, "UDISK mount")
 	flag.StringVar(&platform.device, "udisk-device", udisk.Device, "expected UDISK device")
@@ -181,12 +196,16 @@ func run() error {
 	flag.StringVar(&platform.internetURL, "internet-url", "https://connectivitycheck.gstatic.com/generate_204", "Internet probe URL")
 	flag.StringVar(&platform.moonraker, "moonraker", "http://127.0.0.1:7125", "local Moonraker base URL")
 	flag.StringVar(&platform.printWatchAgent, "print-watch-agent", "k2-print-watch", "Print Watch Moonraker agent name")
+	flag.StringVar(&platform.printWatchSocket, "print-watch-socket", "/run/k2-unlocked/print-watch/control.sock", "local Print Watch control socket")
 	flag.StringVar(&platform.printWatchFeatureMethod, "print-watch-feature-method", "print_watch_feature_get", "Print Watch feature get method")
 	flag.StringVar(&platform.printWatchEnabledMethod, "print-watch-enabled-method", "print_watch_set_enabled", "Print Watch enable method")
 	flag.StringVar(&platform.backlight, "backlight", "", "backlight sysfs directory, defaults to the only installed panel")
 	approved := flag.String("services", "", "comma-separated services on the system API")
 	moonrakerApproved := flag.String("moonraker-services", "", "comma-separated services on the Moonraker API")
 	flag.Parse()
+	if *worker {
+		return platform.packageWorker()
+	}
 	generalServices := strings.Split(*approved, ",")
 	moonrakerServices := strings.Split(*moonrakerApproved, ",")
 	platform.approvedServices = append(generalServices, moonrakerServices...)
@@ -204,7 +223,9 @@ func run() error {
 	cache := &identityCache{read: func() (identity, error) { return readFactory(*factory) }}
 	methods := identityMethods(cache, *fallback)
 	platform.register(methods)
-	serviceMethods := moonrakerServiceMethods(methods, moonrakerServices)
+	go platform.confirmFirmware(ctx)
+	go platform.packageSchedule(ctx)
+	serviceMethods := platform.moonrakerServiceMethods(methods, moonrakerServices)
 	methods["service.get"] = serviceScope(methods["service.get"], generalServices)
 	methods["service.set"] = serviceScope(methods["service.set"], generalServices)
 	serviceErrors := make(chan error, 1)

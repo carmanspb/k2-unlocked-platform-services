@@ -16,14 +16,19 @@ privileged operations.
 
 Moonraker uses a separate socket at
 `/run/k2-unlocked/moonraker-services.sock`. Set `service_socket_gid` to
-the `moonraker` group. This socket accepts only `service.get` and
-`service.set`; `service.set` permits only `start`, `stop`, and `restart`.
-Its service list comes from `moonraker_services`. The general socket
-keeps its existing permissions and `approved_services` scope.
+the `moonraker` group. On this socket, `service.get` and `service.set`
+use the `moonraker_services` list, and `service.set` permits start, stop,
+and restart. Host controls use `system.reboot` and `system.shutdown` on
+the same socket, with the same confirmation, busy-printer, pending-calibration,
+and software-update checks as the general API. The socket also accepts timelapse settings and exposes
+Print Watch settings when `k2-print-watch` is on that list. The general
+socket uses the separate `approved_services` list.
 
 The general socket also exposes `print_watch.get` and `print_watch.set` for
-the touchscreen. K2 System forwards the arguments through Moonraker and
-returns the Print Watch agent's result. Print Watch owns feature validation,
+older touchscreen builds. Current builds use the
+[Print Watch control socket](k2-print-watch.md#feature-switches-and-failed-print-monitoring).
+K2 System forwards the arguments through Moonraker and returns the Print Watch
+agent's result. Print Watch owns feature validation,
 availability, and state. The `print-watch-agent`, `print-watch-feature-method`,
 and `print-watch-enabled-method` startup flags select the agent and method
 names when they differ from Print Watch's config.
@@ -50,11 +55,17 @@ error codes, and safe failure categories. Wi-Fi connection errors also record
 the failing stage, such as saved profile validation. Credentials, request
 parameters, backend response contents, and raw backend errors are not logged.
 
+`wifi.connect` returns `wrong_password` when the supplicant reports a suspected
+key mismatch for the selected network. An association timeout returns
+`not_connected`.
+
 | Method | Parameters | Result or effect | Source and lifetime |
 | --- | --- | --- | --- |
 | `factory.model` | None | Returns `model`, such as `K2Plus`. | Factory eMMC identity cached for the life of the process. |
 | `factory.serial` | None | Returns the 14-character `serial` to authorized local clients. | Factory eMMC identity cached for the life of the process. |
 | `factory.hostname` | None | Returns `hostname`, such as `K2Plus-65DF`. | Derived from cached factory identity. On identity failure, reads the fallback from `/etc/hostname` on request. |
+| `system.reboot` | `confirm: true` | Requests a full system reboot and returns `accepted: true` when the reboot command succeeds. | Blocks known printing, homing, filament changes, and active software updates. Klipper connectivity/readiness and unapplied hardware drafts are not required. Saves pending settings without restarting when Klipper is available, then calls `/sbin/reboot` with the current default firmware selection. |
+| `system.shutdown` | `confirm: true`, optional `action: poweroff` or `halt` | Requests a full system shutdown and returns `accepted: true` when the command succeeds. Defaults to `poweroff`. | Uses the same printer, calibration-save, and software-update safeguards as `system.reboot`, then calls `/sbin/poweroff` or `/sbin/halt` without forcing shutdown. |
 | `hardware.get` | `id` | Returns `enabled` for `cartographer`, `dxc2`, or `micro-swiss-flowtech`. Cartographer also returns `x_offset`, `y_offset`, `mesh_min`, `mesh_max`, `mesh_direction`, and `mesh_max_corner_radius`. | Reads the active managed Klipper configuration on verified UDISK. |
 | `hardware.patch` | `id`, `key`, `value`, `confirm: true`, optional `transaction` | Stages one `enabled` value or one Cartographer offset or mesh bound. Returns a `transaction` token to pass with later patches and the restart. | Keeps changes in memory for five minutes. Requires an idle managed printer. Does not write files or restart Klipper. |
 | `hardware.discard` | `transaction` | Discards a pending hardware draft. | Leaves the files unchanged. |
@@ -77,6 +88,7 @@ parameters, backend response contents, and raw backend errors are not logged.
 | `usb.eject` | `id` | Unmounts the verified drive and returns `ejected: true`. | Rechecks the selected drive and mount, and refuses unmanaged or busy mounts. |
 | `usb.format` | `id`, `confirm: true` | Formats a verified 256 MB to 2 TB drive as FAT32 and returns `formatted: true` after remounting. | Rechecks the selected drive, unmounts it, and verifies the device before formatting, then mounts the new filesystem. A `mount_failed` error means formatting completed but remounting did not. |
 | `usb.export` | `id`, `kind` (`logs` or `timelapse`), `name` | Copies one file and returns the exported `name` and byte count in `bytes`. | Reads the file from Moonraker and checks that the verified USB destination stays mounted. |
+| `usb.logs` | `id` | Collects all firmware logs into one ZIP and returns its `name` and `bytes`. | Verifies the mounted USB drive before running `/usr/bin/k2-logs`. Streams directly to a unique USB `.part` file, syncs and renames on success, and removes incomplete output on failure. No archive or scratch files are created on printer storage. Allows up to ten minutes. Requires firmware containing `k2-logs`. |
 | `sleep.get` | None | Returns `seconds`, defaulting to 600 when no setting is stored. | Reads the managed setting on verified UDISK. |
 | `sleep.set` | `seconds` (integer from 0 to 86400) | Stores and returns `seconds`. Zero disables automatic sleep. | Persists the setting on verified UDISK. The touchscreen tracks activity and controls when to dim or wake the display. |
 | `backlight.set` | Exactly one of `percent` (integer from 0 to 100) or `on` (boolean) | Applies the requested brightness or power state and returns `applied: true`. | Writes the printer's sysfs backlight interface. The daemon remembers the last nonzero brightness in memory and uses maximum brightness on wake if it has no saved value. |
@@ -143,3 +155,184 @@ before a successful response. This flow requires the image's `dosfstools`,
 
 Host tests do not qualify physical USB hotplug, storage transfers, or formatting.
 Use a disposable drive for the on-printer acceptance checks.
+
+## Package updates
+
+K2 System owns package discovery and installation. Only the general system
+socket exposes these methods. The client never supplies repository URLs,
+package names, service names or shell commands.
+
+| Method | Parameters | Response |
+| --- | --- | --- |
+| `packages.status` | None | Current plan, automatic setting, active job and last result |
+| `packages.check` | None | Refresh the signed feed and return APK's complete upgrade plan |
+| `packages.start` | `package_id` from the reviewed plan | Accepted job with `package_updating` set |
+| `packages.automatic` | Boolean `enabled` | Save the preference and return the current state |
+
+Each item in `packages.check` and `packages.status` can include a `notes`
+string. Display it as plain text with links and markup disabled. A check
+with proposed changes looks for `release-notes.json` beside the verified
+`Packages.adb` in the installed K2 feed. The optional document looks like this.
+
+```json
+{
+  "index_sha256": "<lowercase SHA-256 of Packages.adb>",
+  "packages": [
+    {"name": "k2-system", "version": "2-r0", "notes": "Fixed startup after an update."}
+  ]
+}
+```
+
+When multiple APKs share a source repository and tag, the document also
+supports a `releases` array. Each entry has `repository`, `tag`, one plain
+text `notes` field (up to 8 KiB), and a `packages` list of name/version
+pairs. The response includes only members in the proposed update. The
+top-level package list remains the complete install plan.
+
+The digest ties the text to this index revision. The notes themselves are
+unsigned. K2 System only returns exact package name and target version
+matches in the proposed transaction. Notes never affect the transaction ID,
+solver checks or installation. Status reuses the saved text. The optional
+download has a two-second timeout and a 256 KiB limit. Missing, invalid or
+stale notes are ignored. Each individual package note can contain up to 1 KiB of UTF-8 text.
+The service omits notes that would exceed the control socket response budget.
+
+After a start request, read `packages.status` even if the connection closed
+before the reply. Never replay a start on a timeout. The job ID identifies
+the same transaction across service restarts. Wait for `package_updating`
+to clear and read `package_result`. An empty plan means there is nothing
+to install. A check replaces the previous plan and result.
+
+The daemon checks 30 seconds after startup, then every 24 hours following
+a successful check. It retries an unavailable feed or a busy printer every
+five minutes. Automatic installation defaults to off. It uses the same
+worker as a manual update and never installs a full firmware image.
+
+Package updates do not require Klipper to be connected, ready, or reporting
+ready motors. When status is available, K2 System rejects known printing,
+paused prints, print errors, homing, motion, and filament changes with a specific
+message. An unavailable status source does not block a package repair update.
+The worker repeats this check directly with Klipper after closing Moonraker to
+prevent new print submissions. Full firmware updates retain their readiness,
+filament, and heater checks.
+
+Pending calibration/configuration changes are saved with `SAVE_CONFIG RESTART=0`
+when Klipper is ready and no activity is known. Save failures stop the update
+with instructions in the touchscreen's existing popup. A confirmed save is
+checked again when status remains available; known pending changes still stop
+installation. Saving does not restart Klipper; installation may restart services.
+
+Manual and automatic updates select every `k2-*` package in the signed feed
+for the installed platform, including newly published packages. APK resolves
+the group in one transaction. A package outside that namespace can change
+only if it is a named dependency of a K2 package, directly or transitively,
+and its version matches the signed feed. Other Alpine repositories are
+disabled. An empty K2 selection skips installation.
+
+The installed repository file selects the K2 feed. APK verifies the index
+and packages with the K2 signing key. The worker stages the reviewed files
+on verified UDISK and solves the transaction again offline. It checks space
+for the uncompressed packages and leaves 16 MiB of headroom. Before committing
+it pauses Moonraker and checks Klipper directly for a print or motion.
+APK triggers restart affected services. The worker starts Moonraker again
+and checks installed versions, running services, K2 System and Klipper.
+
+The worker runs in its own session with an inherited lock. It continues if
+OpenRC replaces K2 System or the touchscreen. State lives under
+`/run/k2-unlocked/packages` for this boot. An abandoned job is reported as
+interrupted. The automatic setting lives in `/etc/k2-unlocked/automatic-packages`.
+A power loss can interrupt APK writes. This version does not restore a prior
+filesystem or configuration snapshot. Verify recovery and real OpenRC restart
+behavior on a test printer before deployment.
+
+## Firmware discovery and download
+
+The same K2 System APK can deliver firmware discovery to printers on an
+older compatible feed. The RAM installer belongs to the target release.
+Only an explicit `firmware.install` starts the handoff. The automatic
+package setting never starts a firmware installation.
+
+| Method | Parameters | Result |
+| --- | --- | --- |
+| `firmware.check` | None | `release` with ID, version, Platform and kernel, or null |
+| `firmware.stage` | `release_id` from the check | Acknowledges the download after verifying the offer, idle printer and UDISK |
+| `firmware.install` | Reviewed `release_id` and `confirmed: true` | Download or reuse matching verified files, then boot the RAM installer |
+| `firmware.status` | None | Release ID and stage (empty, downloading, staged, preparing, restarting, confirming, complete or failed) |
+
+The publisher must serve `/firmware/latest.json` on k2unlocked.org or
+`/firmware/<channel>/latest.json` on the same site for alpha and beta.
+Sign the exact JSON bytes with RSA PKCS#1 v1.5 and SHA-256 using the key
+corresponding to the installed K2 APK public key. Serve the binary signature
+at the same URL with `.sig` appended. The client follows the installed feed's
+channel.
+
+Use unprefixed `version`, `platform` and full `kernel` strings. Include
+`firmware_sha256` for the existing `k2-unlocked-v<version>.zip` and
+`installer_sha256` for `updater.cpio.gz` on the same GitHub release
+tagged `v<version>`. The verified updater is staged as `installer.cpio.gz`
+for the Platform handoff. Use lowercase hex. For printers without
+`/etc/k2-unlocked/firmware-version`, the optional `assemblies` object
+maps existing assembly-inputs.sha256 values to installed release versions.
+Unknown builds cannot stage an update.
+
+Only a newer version that changes Platform or kernel produces an offer.
+The offer ID binds the entire signed document. Staging holds the APK lock,
+checks both downloads and publishes the files together under
+`/mnt/UDISK/.k2-firmware-update`. The download limits are 384 MiB for the ZIP
+and 64 MiB for the installer, with 32 MiB of additional free space required.
+A different release cannot replace an existing staged folder.
+
+Before accepting `firmware.install`, K2 System checks the printhead switch
+and requires an idle filament path. If the API returns `filament_loaded`,
+unload the filament and retry. For `filament_unknown`, wait for a valid
+sensor reading. A running CFS operation returns `printer_busy` even if the
+switch has already cleared. The worker repeats these checks directly with
+Klipper before loading the kernel and before stopping Klipper. These
+checks do not require a connected CFS or affect APK updates.
+
+A confirmed installation rechecks the matching installer in RAM, verifies the ZIP and
+loads the new kernel. The printer must be idle with all heater targets and
+power at zero. The worker stops Moonraker and checks Klipper again before
+stopping printer services. Failed handoffs attempt to restart those services.
+
+After a trial boot, K2 System checks the slot, assembly identity, running
+kernel, boot cleanup, Klipper, Moonraker and touchscreen. It restores the
+previous default boot slot and the automatic package update preference.
+Confirmation does not require a copy of the previous writable layer.
+K2 System renames the stage to `.k2-firmware-update.retired` before deleting
+files so a restart can finish cleanup without the release metadata.
+
+A full installation replaces the slot's writable layer. If an older RAM
+installer already staged `previous-writable.ext4`, K2 System preserves it at
+`/mnt/UDISK/.k2-previous-<release-id>.ext4`. It leaves existing backups alone.
+If both copies exist, cleanup stops and keeps the staged files.
+
+Failed checks leave the staging folder for recovery. A power loss
+during download can leave a partial folder. After a failed write, use the
+Creality fallback.
+
+### Timelapse
+
+The general and Moonraker service sockets accept `timelapse.get` without
+parameters and `timelapse.set` with one boolean `enabled` parameter. Both
+return the persisted `enabled` preference. See
+[the recorder lifecycle](k2-timelapse.md).
+
+Moonraker exposes the same preference through GET and POST
+`/machine/timelapse/state`. Its OpenRC provider also forwards GET and POST
+`/machine/print_watch/state` to the Print Watch local socket through K2 System.
+Print Watch accepts `bed_debris`, `failed_print`, and `no_extrusion` as the
+`feature` parameter. A POST includes a boolean `enabled` parameter.
+
+## Boot firmware
+
+On the general socket, `boot.get` returns the saved default in `id` and the
+current system in `running`. Both use `unlocked` or `creality`. Send `boot.set`
+with an `id` to change the default for subsequent boots. The service checks
+printer readiness and serializes changes. The root filesystem helper
+`/usr/bin/k2-switch` verifies both slots and reads back the saved selection.
+Neither method reboots. Saving the next boot choice does not depend on printer activity,
+Klipper readiness, pending calibration, or unapplied hardware drafts. Conflicting
+system changes and software updates remain excluded, and the platform helper
+validates the installed pair, boot state, and saved selection. If the reply is lost,
+call `boot.get` before retrying.

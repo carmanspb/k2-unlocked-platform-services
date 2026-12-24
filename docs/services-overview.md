@@ -1,5 +1,7 @@
 # K2 firmware services overview
 
+[System services overview for printer owners](https://k2unlocked.org/features/platform-services/index.html).
+
 This document defines the intended service layout for assembled K2 firmware
 and Developer Boot. Firmware assembly selects the services for each build.
 Platform supplies the Linux base. Firmware assembly adds the K2 boot splash
@@ -18,6 +20,11 @@ and boot cleanup services.
 | 3 | [k2-dev-wifi](k2-dev-wifi.md) | `k2-data-layout` for verified UDISK and `k2-network` for baseline interface settings | Prepare the staged Wi-Fi profile and radio before Alpine networking starts. Keep the baseline settings when no profile was staged. | One-shot on every boot | — | Yes | — | — |
 | 4 | [k2-ssh-prepare](k2-network.md#ssh-startup) | `k2-data-layout`. Ordered after Alpine networking and before Dropbear. | Prepare persistent Dropbear credentials independently of network startup. | One-shot when started as an SSH dependency | — | — | — | Required by Dropbear in the assembled trial image |
 | 5 | [k2-print-watch](k2-print-watch.md) | Ordered after Camera and Moonraker; no SSH dependency | Receive bed-rise and print-layer events, request camera snapshots, and manage one inference model at a time. | Enabled at boot and stays running; detection features are controlled separately | — | — | — | Yes |
+| 5 | [k2-timelapse](k2-timelapse.md) | Requires Application Settings and starts after Camera and Moonraker | Capture layer starts and long-layer samples within a storage budget, then assemble or retry queued recordings. | Starts at boot with capture off by default | — | — | — | Yes |
+
+Creality Bridge stages LAN and Cloud file transfers in its private UDISK
+scratch directory before passing them to Moonraker or Cloud storage. See [the storage layout](k2-data-layout.md#layout-file) for the
+default path and configuration setting.
 
 The build columns show which K2 services each build includes or enables.
 Base Linux supplies the base filesystem and packaged Linux services. In the table, **Platform** means the base archive used by firmware assembly.
@@ -163,11 +170,10 @@ only the contents of `printer_data/config/` and verify the archive
 before replacing the directory. Include calibration values stored in those
 settings files and exclude any one-time registration keys.
 
-`printer_data/backups/` can already contain archives from previous
-repairs. Keep those archives as separate files and add the new archive
-alongside them. If the parent config directory must be rebuilt, preserve the
-previous archives separately and restore them to `backups/` after the rebuild.
-Create `backups/` when there is an archive to store.
+Store archives in `printer_data/config/backups/` so users can download them
+from Moonraker. Exclude this directory from new archives and preserve it
+when rebuilding the config directory. K2 Application Settings migrates
+older archives from the sibling `printer_data/backups/` directory.
 
 ### Web selection
 

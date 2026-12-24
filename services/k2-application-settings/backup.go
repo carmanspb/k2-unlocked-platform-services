@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strings"
 	"syscall"
@@ -19,6 +20,14 @@ import (
 type archiveEntry struct {
 	typeflag byte
 	digest   [sha256.Size]byte
+}
+
+const sharedBackupMode = fs.ModeSetgid | fs.ModeSticky | 0770
+
+func safeBackupDirectory(info fs.FileInfo) bool {
+	mode := info.Mode()
+	return int(info.Sys().(*syscall.Stat_t).Uid) == os.Geteuid() &&
+		(mode.Perm()&0022 == 0 || mode == fs.ModeDir|sharedBackupMode)
 }
 
 func archiveTree(root *os.Root, prefix string, writer *tar.Writer, contents map[string]archiveEntry, include func(string) bool) (int, error) {
@@ -35,8 +44,9 @@ func archiveTree(root *os.Root, prefix string, writer *tar.Writer, contents map[
 		if prefix == "config" && entry.Name() == "backups" {
 			continue
 		}
-		// Whole-tree backups can reach the exported key before registration.
-		if prefix == "config/k2-unlocked-services" && strings.HasSuffix(strings.ToLower(entry.Name()), ".tk") {
+		// Legacy trees can contain a registration key before the bridge imports it.
+		lower := strings.ToLower(entry.Name())
+		if strings.HasSuffix(lower, ".tk") || lower == "moonraker.secrets" || lower == ".moonraker.secrets" {
 			continue
 		}
 		if include != nil && !include(entry.Name()) {
@@ -98,7 +108,7 @@ func archiveFile(root *os.Root, child, name string, writer *tar.Writer, expected
 	}
 	defer file.Close()
 	info, err := file.Stat()
-	if err != nil || !sameSetting(expected, info) {
+	if err != nil || !sameSetting(expected, info) || info.Sys().(*syscall.Stat_t).Nlink != 1 {
 		return digest, fmt.Errorf("printer config %q changed during backup", name)
 	}
 	header, err := tar.FileInfoHeader(info, "")
@@ -177,8 +187,8 @@ func backupConfigTreeSelected(target, backups *os.Root, previous, prefix string,
 		return err
 	}
 	owner := info.Sys().(*syscall.Stat_t)
-	if int(owner.Uid) != os.Geteuid() || info.Mode().Perm()&0022 != 0 {
-		return errors.New("config backups directory must be privately writable by the service owner")
+	if !safeBackupDirectory(info) {
+		return errors.New("config backups directory must be owner-writable or protected by the sticky bit")
 	}
 	temp := ".k2-backup-" + rand.Text()
 	file, err := backups.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)

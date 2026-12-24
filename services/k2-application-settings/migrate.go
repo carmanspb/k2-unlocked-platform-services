@@ -8,6 +8,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/carmanspb/k2-unlocked-platform-services/internal/bootfile"
@@ -86,7 +87,6 @@ func migrateLegacyConfig(config, storage *os.Root) error {
 // Preserve unknown files in the old directories for manual review.
 func migrateServiceConfig(config, storage *os.Root) error {
 	files := []legacyMove{
-		{"camera/camera.json", "k2-unlocked-services/camera.json"},
 		{"creality-bridge/creality-bridge.json", "k2-unlocked-services/creality-bridge.json"},
 	}
 	var moves []legacyMove
@@ -121,7 +121,7 @@ func migrateServiceConfig(config, storage *os.Root) error {
 		return err
 	}
 	defer backups.Close()
-	oldDirs := map[string]bool{"camera": true, "creality-bridge": true}
+	oldDirs := map[string]bool{"creality-bridge": true}
 	if err := backupConfigTreeSelected(config, backups, "service-layout", "config", time.Now(),
 		func(name string) bool { return oldDirs[name] }); err != nil {
 		return fmt.Errorf("back up service settings: %w", err)
@@ -200,52 +200,107 @@ func (plan *legacyMovePlan) entry(from, to string) error {
 	return nil
 }
 
+// APK hooks can run before OpenRC has applied the new layout. The sticky
+// bit protects owner-created archives alongside runtime config backups.
+func prepareBackups(config *os.Root) (*os.Root, error) {
+	parent, err := config.Stat(".")
+	if err != nil {
+		return nil, err
+	}
+	if err := config.Mkdir("backups", 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, err
+	}
+	dir, err := bootfile.OpenDir(config, "backups")
+	if err != nil {
+		return nil, err
+	}
+	info, err := dir.Stat(".")
+	if err != nil || !safeBackupDirectory(info) {
+		dir.Close()
+		return nil, errors.Join(err, errors.New("unsafe config backups directory"))
+	}
+	if err := dir.Chown(".", -1, int(parent.Sys().(*syscall.Stat_t).Gid)); err != nil {
+		dir.Close()
+		return nil, err
+	}
+	if err := dir.Chmod(".", sharedBackupMode); err != nil {
+		dir.Close()
+		return nil, err
+	}
+	return dir, nil
+}
+
 func migrateLegacyBackups(config, storage *os.Root) error {
-	info, err := config.Lstat("backups")
+	dest, err := prepareBackups(config)
+	if err != nil {
+		return err
+	}
+	defer dest.Close()
+	const previous = ".k2-unlocked/printer_data/backups"
+	old, err := bootfile.OpenDir(storage, previous)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() {
-		return errors.New("legacy backups path is not a directory")
-	}
-	old, err := bootfile.OpenDir(config, "backups")
-	if err != nil {
-		return err
-	}
 	defer old.Close()
-	newDir, err := bootfile.OpenDir(storage, backupDir)
+	entries, err := legacyArchives(old, dest)
+	if err != nil || len(entries) == 0 {
+		return err
+	}
+	// Both parent directories are writable by other services. Pin the two
+	// private archive directories rather than resolving them again per file.
+	from, err := old.Open(".")
 	if err != nil {
 		return err
 	}
-	defer newDir.Close()
-	listing, err := old.Open(".")
+	defer from.Close()
+	to, err := dest.Open(".")
 	if err != nil {
 		return err
 	}
-	entries, err := listing.ReadDir(-1)
-	listing.Close()
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if !entry.Type().IsRegular() {
-			return fmt.Errorf("unsupported legacy backup %s", entry.Name())
+	defer to.Close()
+	for _, name := range entries {
+		if err := syscall.Renameat(int(from.Fd()), name, int(to.Fd()), name); err != nil {
+			return err
 		}
-		if _, err := newDir.Lstat(entry.Name()); err == nil {
-			return fmt.Errorf("backup %s already exists", entry.Name())
+	}
+	return errors.Join(to.Sync(), from.Sync())
+}
+
+func legacyArchives(old, dest *os.Root) ([]string, error) {
+	info, err := old.Stat(".")
+	if err != nil {
+		return nil, err
+	}
+	if int(info.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() || info.Mode().Perm()&0022 != 0 {
+		return nil, errors.New("unsafe legacy backup directory")
+	}
+	entries, err := readDirectory(old, ".")
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".tar.gz") {
+			continue
+		}
+		file, err := old.Lstat(name)
+		if err != nil {
+			return nil, err
+		}
+		owner := file.Sys().(*syscall.Stat_t)
+		if !file.Mode().IsRegular() || int(owner.Uid) != os.Geteuid() || file.Mode().Perm()&0022 != 0 || owner.Nlink != 1 {
+			return nil, fmt.Errorf("unsupported legacy backup %s", name)
+		}
+		if _, err := dest.Lstat(name); err == nil {
+			return nil, fmt.Errorf("backup %s already exists", name)
 		} else if !errors.Is(err, fs.ErrNotExist) {
-			return err
+			return nil, err
 		}
+		names = append(names, name)
 	}
-	for _, entry := range entries {
-		if err := storage.Rename(
-			".k2-unlocked/printer_data/config/backups/"+entry.Name(),
-			backupDir+"/"+entry.Name()); err != nil {
-			return err
-		}
-	}
-	return config.Remove("backups")
+	return names, nil
 }

@@ -41,6 +41,22 @@ For an image that runs [application settings](k2-application-settings.md),
 also declare its destination root and each parent directory needed by
 `settings.json`.
 
+On assembled firmware, the layout prepares
+`/mnt/UDISK/.k2-unlocked/system/creality-bridge-state/` for Creality Bridge.
+The private temporary directory is
+`/mnt/UDISK/.k2-unlocked/scratch/creality-bridge/`, owned by the Bridge
+service with mode `0700`. It stages LAN uploads, Cloud downloads and decoded
+G-code, and Cloud timelapse uploads. Data Layout repairs the directory each
+boot; Bridge holds an exclusive process lock, removes only its abandoned
+staging files at startup, and deletes completed transfers. Its aggregate
+staging reservation is bounded to 768 MiB, with 16 MiB of free space retained.
+State and registration remain outside temporary storage.
+
+The Bridge configuration sets `temporary_directory` under `[bridge]`.
+An explicit `[lan] upload_directory` continues to override LAN staging only.
+Install the matching Bridge update before expecting cleanup and budget
+management; this layout change alone only provisions ownership and mode.
+
 ## Startup and repair
 
 OpenRC starts this one-shot after `localmount`. The job validates the
@@ -61,6 +77,13 @@ publishes the selected web root at `/run/k2-unlocked/web/current`.
 Include `.k2-unlocked/system/platform` in the layout and leave
 `web-current` to the web selection step.
 
+The assembled layout creates `printer_data/config/backups/` as
+`root:k2-config` with mode `3770`. Klipper and Moonraker write their
+configuration backups here. The setgid bit assigns new entries to
+`k2-config`, and the sticky bit protects entries from removal by other
+service accounts. [K2 Application Settings](k2-application-settings.md)
+publishes verified archives with mode `0640` for Moonraker to read.
+
 ## OpenRC and sockets
 
 Set these values in `/etc/conf.d/k2-data-layout`.
@@ -76,3 +99,10 @@ Set these values in `/etc/conf.d/k2-data-layout`.
 The job requires no socket. Dependent services wait for its OpenRC result.
 For direct invocation, use `-mount`, `-device`, `-attempts`, and
 `-interval` to override mount verification settings.
+
+## Firmware tools
+
+After verifying UDISK, the service restores missing or outdated copies of
+`k2-switch.py` and `k2-cleanup.py` under `.k2-unlocked/tools` from the
+installed image. It rejects unsafe paths and logs failures without blocking
+startup. The copies support manual recovery from either firmware.

@@ -16,20 +16,27 @@ import (
 )
 
 type service struct {
-	config       config
-	configPath   string
-	client       *http.Client
-	mu           sync.Mutex
-	enabled      bool
-	active       bool
-	cancel       context.CancelFunc
-	done         chan struct{}
-	lastError    string
-	metrics      metrics
-	startedAt    time.Time
-	printEnabled bool
-	printing     *printSession
-	printLast    failedPrintStatus
+	config        config
+	configPath    string
+	client        *http.Client
+	featureMu     sync.Mutex
+	mu            sync.Mutex
+	enabled       bool
+	active        bool
+	cancel        context.CancelFunc
+	done          chan struct{}
+	lastError     string
+	metrics       metrics
+	startedAt     time.Time
+	printEligible bool
+	printEnabled  bool
+	printing      *printSession
+	printLast     failedPrintStatus
+	noExtrusion   noExtrusionStatus
+	motionSeen    time.Time
+	motion        noExtrusionDetector
+	motionCapable bool
+	thresholdOpen func(string) (*thresholdCapture, error)
 }
 
 type metrics struct {
@@ -48,7 +55,7 @@ type metrics struct {
 	NotifyMS          int64        `json:"notify_ms,omitempty"`
 	DurationMS        int64        `json:"duration_ms,omitempty"`
 	UnloadMS          int64        `json:"unload_ms,omitempty"`
-	CaptureDir        string       `json:"capture_dir,omitempty"`
+	AlertCaptureDir   string       `json:"alert_capture_dir,omitempty"`
 	NotifyRequestedAt string       `json:"notify_requested_at,omitempty"`
 	NotifyCompletedAt string       `json:"notify_completed_at,omitempty"`
 	NotifyAccepted    bool         `json:"notify_accepted"`
@@ -71,7 +78,7 @@ func newService(c config) *service {
 	if c.CPUTicksPerSecond == 0 {
 		c.CPUTicksPerSecond = 100
 	}
-	return &service{config: c, client: &http.Client{}, enabled: c.Enabled, printEnabled: c.PrintEnabled}
+	return &service{thresholdOpen: openThresholdCapture, config: c, client: &http.Client{}, enabled: c.Enabled, printEnabled: c.PrintEnabled, motion: noExtrusionDetector{config: c}}
 }
 
 func (s *service) start(ctx context.Context) (bool, error) {
@@ -83,32 +90,26 @@ func (s *service) start(ctx context.Context) (bool, error) {
 		}
 		return false, nil
 	}
+
+	// Reserve bed inspection before cancelling the print runner; concurrent
+	// end requests must not resume it in the gap before the bed model loads.
+	runCtx, cancel := context.WithCancel(context.Background())
+	s.active, s.cancel, s.done, s.lastError, s.metrics = true, cancel, make(chan struct{}), "", metrics{}
+	s.startedAt = time.Now()
+	s.metrics.StartedAt = s.startedAt.UTC().Format(time.RFC3339Nano)
+	startedAt, done := s.startedAt, s.done
 	s.mu.Unlock()
-	if err := s.pausePrint(ctx); err != nil {
-		return false, err
-	}
 	bedStarted := false
 	defer func() {
 		if !bedStarted {
 			s.resumePrint()
 		}
 	}()
-	s.mu.Lock()
-	if !s.enabled {
-		s.mu.Unlock()
-		return false, nil
+	if err := s.pausePrint(ctx); err != nil {
+		cancel()
+		s.finish(done, err)
+		return false, err
 	}
-	if s.active {
-		s.mu.Unlock()
-		return false, errors.New("bed rise already active")
-	}
-	runCtx, cancel := context.WithCancel(context.Background())
-	s.active, s.cancel, s.done, s.lastError, s.metrics = true, cancel, make(chan struct{}), "", metrics{}
-	s.startedAt = time.Now()
-	s.metrics.StartedAt = s.startedAt.UTC().Format(time.RFC3339Nano)
-	startedAt := s.startedAt
-	done := s.done
-	s.mu.Unlock()
 
 	loadStart := time.Now()
 	runner, err := startRunner(runCtx, s.config)
@@ -121,31 +122,15 @@ func (s *service) start(ctx context.Context) (bool, error) {
 	s.metrics.LoadMS = time.Since(loadStart).Milliseconds()
 	s.mu.Unlock()
 	log.Printf("bed rise start: model_load_ms=%d", time.Since(loadStart).Milliseconds())
-	var capture *captureSession
-	if s.config.CaptureDir != "" {
-		capture, err = newCaptureSession(s.config.CaptureDir)
-		if err != nil {
-			cancel()
-			runner.stop()
-			s.finish(done, fmt.Errorf("capture setup: %w", err))
-			return false, err
-		}
-		s.mu.Lock()
-		s.metrics.CaptureDir = capture.dir
-		s.mu.Unlock()
-	}
 	select {
 	case <-ctx.Done():
 		cancel()
 		runner.stop()
-		if capture != nil {
-			_ = capture.close(s.status().Metrics)
-		}
 		s.finish(done, ctx.Err())
 		return false, ctx.Err()
 	default:
 	}
-	go s.monitor(runCtx, cancel, done, runner, startedAt, capture)
+	go s.monitor(runCtx, cancel, done, runner, startedAt)
 	bedStarted = true
 	return true, nil
 }
@@ -189,11 +174,13 @@ func (s *service) end(ctx context.Context) error {
 }
 
 func (s *service) frame(ctx context.Context) ([]byte, error) {
-	frame, _, _, _, err := s.nextFrame(ctx, false, s.config.CameraURL, s.config.CameraNV12URL)
+	frame, _, _, err := s.nextFrame(ctx, s.config.CameraNV12URL)
 	return frame, err
 }
 
-func (s *service) frameURL(ctx context.Context, cameraURL string, nv12 bool) ([]byte, error) {
+var errCameraUnavailable = errors.New("camera returned 503")
+
+func (s *service) frameURL(ctx context.Context, cameraURL string) ([]byte, error) {
 	requestCtx, cancel := context.WithTimeout(ctx, s.config.cameraTimeout())
 	defer cancel()
 	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, cameraURL, nil)
@@ -205,24 +192,24 @@ func (s *service) frameURL(ctx context.Context, cameraURL string, nv12 bool) ([]
 		return nil, fmt.Errorf("camera: %w", err)
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusServiceUnavailable {
+		return nil, errCameraUnavailable
+	}
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("camera returned %d", res.StatusCode)
 	}
 	mediaType, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
-	expectedType := "image/jpeg"
-	maxSize := maxJPEG
-	if nv12 {
-		expectedType = "application/octet-stream"
-		maxSize = nv12FrameSize
-	}
-	if mediaType != expectedType {
+	if mediaType != "application/octet-stream" {
 		return nil, fmt.Errorf("camera returned unexpected content type %q", mediaType)
 	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, int64(maxSize+1)))
-	if err != nil || len(data) == 0 || len(data) > maxSize || (nv12 && len(data) != nv12FrameSize) {
+	// Read one extra byte to reject oversized frames without growing buffers.
+	data := make([]byte, nv12FrameSize+1)
+	n, err := io.ReadFull(res.Body, data)
+	if err != io.ErrUnexpectedEOF || n != nv12FrameSize {
 		return nil, errors.New("camera returned invalid frame size")
 	}
-	return data, nil
+	return data[:nv12FrameSize], nil
+
 }
 
 func (s *service) notify(ctx context.Context) error {
@@ -230,14 +217,18 @@ func (s *service) notify(ctx context.Context) error {
 }
 
 func (s *service) notifyURL(ctx context.Context, resultURL string) error {
+	return s.postResult(ctx, s.client, resultURL, strings.NewReader("{}"))
+}
+
+func (s *service) postResult(ctx context.Context, client *http.Client, resultURL string, payload io.Reader) error {
 	requestCtx, cancel := context.WithTimeout(ctx, s.config.resultTimeout())
 	defer cancel()
-	req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, resultURL, strings.NewReader("{}"))
+	req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, resultURL, payload)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	res, err := s.client.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("result delivery: %w", err)
 	}
@@ -265,6 +256,7 @@ type status struct {
 	LastError   string            `json:"last_error,omitempty"`
 	Metrics     metrics           `json:"metrics"`
 	FailedPrint failedPrintStatus `json:"failed_print"`
+	NoExtrusion noExtrusionStatus `json:"no_extrusion"`
 }
 
 func (s *service) status() status {
@@ -283,7 +275,14 @@ func (s *service) status() status {
 	}
 	failed.LastFrames = append([]frameTrace(nil), failed.LastFrames...)
 	failed.PlannedMS = append([]int64(nil), failed.PlannedMS...)
-	return status{Enabled: s.enabled, Active: s.active, LastError: s.lastError, Metrics: s.metrics, FailedPrint: failed}
+	motion := s.noExtrusion
+	if !s.motion.config.NoExtrusionEnabled {
+		motion.State = "disabled"
+	} else if motion.State == "" || (motion.State == "observing" &&
+		time.Since(s.motionSeen).Seconds() > s.config.NoExtrusionMaxAge) {
+		motion.State = "unknown"
+	}
+	return status{NoExtrusion: motion, Enabled: s.enabled, Active: s.active, LastError: s.lastError, Metrics: s.metrics, FailedPrint: failed}
 }
 
 func (s *service) featureState(feature string) (any, error) {
@@ -298,9 +297,38 @@ func (s *service) featureState(feature string) (any, error) {
 		available, enabled := s.failedPrintAvailable(), s.printEnabled
 		s.mu.Unlock()
 		return map[string]any{"feature": feature, "available": available, "enabled": available && enabled}, nil
+	case "no_extrusion":
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return map[string]any{"feature": feature, "available": s.motionCapable,
+			"enabled": s.motion.config.NoExtrusionEnabled}, nil
 	default:
 		return nil, errors.New("unsupported feature")
 	}
+}
+
+func (s *service) setFeature(ctx context.Context, feature string, enabled bool) (any, error) {
+	s.featureMu.Lock()
+	defer s.featureMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	var err error
+	switch feature {
+	case "bed_debris":
+		err = s.setEnabled(ctx, enabled)
+	case "failed_print":
+		err = s.setPrintEnabled(ctx, enabled)
+	case "no_extrusion":
+		err = s.setNoExtrusionEnabled(enabled)
+	default:
+		return nil, errors.New("unsupported feature")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.featureState(feature)
 }
 
 func (s *service) setEnabled(ctx context.Context, enabled bool) error {

@@ -64,20 +64,32 @@ jobs:
             service-payloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', '.github/scripts/package-services.py') }}-
       - name: Test OpenRC startup and service packaging
         run: python3 -B -m unittest discover -s tests
-      - name: Validate nginx configuration on Alpine
+      - name: Validate nginx and Creality Print export on Alpine
         if: steps.changes.outputs.build == 'true'
         run: |
           docker run --rm -v "$PWD/services/k2-unlocked-ngnix-config:/configuration:ro" alpine:3.24.4 sh -ec '
-            apk add --no-cache nginx
+            apk add --no-cache nginx curl
             rm -f /etc/nginx/http.d/default.conf
             mkdir -p /etc/nginx/snippets
             cp /configuration/k2-unlocked.conf /etc/nginx/http.d/k2-unlocked.conf
             cp /configuration/snippets/*.conf /etc/nginx/snippets/
             nginx -t
+            mkdir -p /tmp/mock-media/downloads/video
+            printf "test media bytes" >/tmp/mock-media/downloads/video/recording.mp4
+            printf "%s\n" "server { listen 127.0.0.1:17128; root /tmp/mock-media; }" >/etc/nginx/http.d/mock-media.conf
+            nginx
+            url=http://127.0.0.1/downloads/video/recording.mp4
+            test "$(curl -fsS "$url")" = "test media bytes"
+            test "$(curl -fsS -H "Range: bytes=0-3" "$url")" = test
+            test "$(curl -s -o /dev/null -w "%{http_code}" "$url.missing")" = 404
           '
       - name: Check formatting and run tests
         if: steps.changes.outputs.build == 'true'
         run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
           test -z "$(gofmt -l .)"
           for script in openrc/*/init; do sh -n "$script"; done
           go vet ./...
@@ -89,6 +101,10 @@ jobs:
           python3 .github/scripts/package-services.py . --cache .service-cache
           tar -xOf k2-platform-services-linux-armv7.tar.gz ./etc/init.d/k2-boot-cleanup \
             | cmp openrc/k2-boot-cleanup/init -
+          tar -xOf k2-platform-services-linux-armv7.tar.gz ./etc/init.d/k2-timelapse | cmp openrc/k2-timelapse/init -
+          tar -xOf k2-platform-services-linux-armv7.tar.gz ./usr/sbin/k2-timelapse > /tmp/k2-timelapse
+          readelf -h /tmp/k2-timelapse | grep -q 'Machine:.*ARM'
+          ! readelf -l /tmp/k2-timelapse | grep -q INTERP
           tar -xOf k2-platform-services-linux-armv7.tar.gz ./usr/lib/k2-unlocked/print-watch/runner \
             > /tmp/k2-print-watch-runner
           readelf -h /tmp/k2-print-watch-runner | grep -q 'Machine:.*ARM'

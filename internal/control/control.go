@@ -62,6 +62,10 @@ func ReadLine(src io.Reader, max int) ([]byte, error) {
 }
 
 func Call(ctx context.Context, socket, method string, result any) error {
+	return CallWithParams(ctx, socket, method, nil, result)
+}
+
+func CallWithParams(ctx context.Context, socket, method string, params json.RawMessage, result any) error {
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "unix", socket)
 	if err != nil {
@@ -75,7 +79,7 @@ func Call(ctx context.Context, socket, method string, result any) error {
 	if err := conn.SetDeadline(deadline); err != nil {
 		return err
 	}
-	if err := json.NewEncoder(conn).Encode(Request{Version: 1, Method: method}); err != nil {
+	if err := json.NewEncoder(conn).Encode(Request{Version: 1, Method: method, Params: params}); err != nil {
 		return err
 	}
 	line, err := ReadLine(conn, ResponseLimit)
