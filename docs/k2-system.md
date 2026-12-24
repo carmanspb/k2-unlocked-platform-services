@@ -18,7 +18,9 @@ Moonraker uses a separate socket at
 `/run/k2-unlocked/moonraker-services.sock`. Set `service_socket_gid` to
 the `moonraker` group. On this socket, `service.get` and `service.set`
 use the `moonraker_services` list, and `service.set` permits start, stop,
-and restart. The socket also accepts timelapse settings and exposes
+and restart. Host controls use `system.reboot` and `system.shutdown` on
+the same socket, with the same confirmation, busy-printer, pending-calibration,
+and software-update checks as the general API. The socket also accepts timelapse settings and exposes
 Print Watch settings when `k2-print-watch` is on that list. The general
 socket uses the separate `approved_services` list.
 
@@ -63,6 +65,7 @@ key mismatch for the selected network. An association timeout returns
 | `factory.serial` | None | Returns the 14-character `serial` to authorized local clients. | Factory eMMC identity cached for the life of the process. |
 | `factory.hostname` | None | Returns `hostname`, such as `K2Plus-65DF`. | Derived from cached factory identity. On identity failure, reads the fallback from `/etc/hostname` on request. |
 | `system.reboot` | `confirm: true` | Requests a full system reboot and returns `accepted: true` when the reboot command succeeds. | Blocks known printing, homing, filament changes, and active software updates. Klipper connectivity/readiness and unapplied hardware drafts are not required. Saves pending settings without restarting when Klipper is available, then calls `/sbin/reboot` with the current default firmware selection. |
+| `system.shutdown` | `confirm: true`, optional `action: poweroff` or `halt` | Requests a full system shutdown and returns `accepted: true` when the command succeeds. Defaults to `poweroff`. | Uses the same printer, calibration-save, and software-update safeguards as `system.reboot`, then calls `/sbin/poweroff` or `/sbin/halt` without forcing shutdown. |
 | `hardware.get` | `id` | Returns `enabled` for `cartographer`, `dxc2`, or `micro-swiss-flowtech`. Cartographer also returns `x_offset`, `y_offset`, `mesh_min`, `mesh_max`, `mesh_direction`, and `mesh_max_corner_radius`. | Reads the active managed Klipper configuration on verified UDISK. |
 | `hardware.patch` | `id`, `key`, `value`, `confirm: true`, optional `transaction` | Stages one `enabled` value or one Cartographer offset or mesh bound. Returns a `transaction` token to pass with later patches and the restart. | Keeps changes in memory for five minutes. Requires an idle managed printer. Does not write files or restart Klipper. |
 | `hardware.discard` | `transaction` | Discards a pending hardware draft. | Leaves the files unchanged. |
