@@ -113,3 +113,20 @@ class ServiceVersionInputTests(unittest.TestCase):
         self.assertIn('internal/command', paths)
         self.assertIn('openrc/k2-network', paths)
         self.assertIn('services/k2-network', paths)
+
+    def test_verified_stable_history_without_independent_service_tags(self):
+        stable = {'version': '2.0.1', 'source_commit': 'a' * 40, 'input_sha256': 'b' * 64}
+        self.packager.update(fingerprint=lambda *args: 'c' * 64, run=lambda *args: 'compiler')
+        for candidate, expected in [('2.0.0-beta.1', stable), ('2.0.1-beta.2', stable),
+                                    ('2.0.2-alpha.1', None), (None, stable)]:
+            history = [stable]
+            if candidate:
+                history.append({'version': candidate, 'source_commit': 'd' * 40})
+            with self.subTest(candidate=candidate), patch.dict(GLOBALS, PACKAGER=self.packager), \
+                    patch('subprocess.check_output', return_value='v1.0.0-k2-network\n'):
+                record = MATRIX({}, baseline={'k2-system': stable}, history={'k2-system': history})['include'][1]
+                anchor = expected or history[-1]
+                self.assertEqual(record['bootstrap_version'], anchor['version'].split('-')[0])
+                self.assertEqual(record['bootstrap_source'], anchor['source_commit'])
+                self.assertEqual(record['initial_version'], '')
+                self.assertEqual(record['reuse_version'], '')
