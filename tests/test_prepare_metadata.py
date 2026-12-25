@@ -38,3 +38,19 @@ class PrepareMetadataTests(unittest.TestCase):
 
     def test_new_version_retains_published_collision_guard(self):
         self.assertNotIn('--allow-existing-version', self.command(True)[0])
+
+    def test_release_build_uses_verified_baseline_without_ci_cache(self):
+        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/prepare-release.yml').read_text()
+        step = workflow.split('      - name: Build or reuse individual service payloads\n', 1)[1]
+        script = step.split('        run: |\n', 1)[1].split('\n      - ', 1)[0]
+        for tag in ('v1.2.3', 'v1.2.3-beta.1', 'v1.2.3-alpha.1'):
+            for force in ('true', 'false'):
+                with self.subTest(tag=tag, force=force):
+                    probe = 'python3() { printf "%s\\n" "$@"; }\nsha256sum() { :; }\n'
+                    args = subprocess.check_output(['bash', '-euc', probe + script], text=True, env={
+                        **os.environ, 'FORCE_REBUILD': force, 'RELEASE_TAG': tag,
+                        'GITHUB_REPOSITORY': 'owner/services',
+                    }).splitlines()
+                    self.assertNotIn('--cache', args)
+                    self.assertEqual(args[args.index('--baseline') + 1], '.service-baseline')
+                    self.assertEqual('--force-rebuild' in args, force == 'true')

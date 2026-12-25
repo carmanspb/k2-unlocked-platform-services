@@ -157,14 +157,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.mod
-      - name: Restore verified service payloads
-        if: '!inputs.force-rebuild'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .service-cache
-          key: service-payloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', '.github/scripts/package-services.py') }}-${{ needs.select.outputs.source-sha }}
-          restore-keys: |
-            service-payloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', '.github/scripts/package-services.py') }}-
       - name: Collect dependencies centrally and assign service versions
         env:
           GH_TOKEN: ${{ github.token }}
@@ -205,6 +197,8 @@ jobs:
           for script in openrc/*/init; do sh -n "$script"; done
           go vet ./...
           go test -race ./...
+      # CI caches can contain matching bytes built at a different commit.
+      # Only the verified baseline may supply unchanged release payloads.
       - name: Build or reuse individual service payloads
         env:
           FORCE_REBUILD: ${{ inputs.force-rebuild }}
@@ -214,7 +208,7 @@ jobs:
           args=()
           if [[ "$FORCE_REBUILD" == true ]]; then args+=(--force-rebuild); fi
           python3 .github/scripts/package-services.py . --tag "$RELEASE_TAG" \
-            --repo "$GITHUB_REPOSITORY" --metadata release-metadata.json --cache .service-cache --baseline .service-baseline "${args[@]}"
+            --repo "$GITHUB_REPOSITORY" --metadata release-metadata.json --baseline .service-baseline "${args[@]}"
           sha256sum -c k2-platform-services-linux-armv7.tar.gz.sha256
       - name: Record selected source and workflow identity
         env:
