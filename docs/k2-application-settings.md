@@ -55,19 +55,46 @@ The model changes only the source.
 5. It verifies the archive, then atomically replaces the mapped files. The
    existing model-specific source selection still applies. Unmapped files
    remain untouched.
-   Existing `cartographer.cfg` and `printer-overrides.cfg`
-   are preserved because they contain printer-local hardware settings and
-   calibration. A missing Cartographer file is installed from the current
-   model's bundled profile.
+   Before replacing `printer.cfg`, it reads the live Klipper `SAVE_CONFIG`
+   block into memory and appends that entire block, including its header, to
+   the new configuration. Saved cutter position, bed meshes, PID tuning and
+   other calibration remain active without restoring a backup. Matching
+   options in the new main configuration are commented out, including their
+   continuation lines, so bundled defaults do not override saved values.
+   The complete configuration is installed in one atomic replacement. An
+   incomplete or malformed saved block stops the update before files are
+   replaced. This applies to both scoped package updates and the older
+   version-based installer.
+   For `printer-overrides.cfg`, it installs the new template with the
+   previously enabled includes and settings enabled again. Local values,
+   multiline settings and sections absent from the template are retained;
+   optional entries remain commented unless previously enabled. The template's
+   updated comments and new hardware choices become available without losing
+   the printer's selections.
+   Existing `cartographer.cfg` is preserved because it contains printer-local
+   hardware settings and calibration. A missing Cartographer file is installed
+   from the current model's bundled profile.
 6. It records the applied version on rootfs after every mapped file is installed.
+
+## Firmware upgrades
+
+The RAM updater runs `k2-application-settings -merge-printer <template>`
+with the live printer file on standard input. It reads no device settings
+and writes only the merged file to standard output. Empty output means
+there was no saved calibration. A failed merge stops the upgrade before
+partition writes. This mode carries over only the Klipper autosave block.
+The full backup retains the original file and custom settings.
 
 ## Configuration backups
 
 Open the `backups/` folder under Moonraker's `config` root to download archives.
-Each archive name includes the scope or previous version, a UTC timestamp and a
-unique suffix. Package hooks invoke the settings service with `-scope`
-when applying new defaults. The service backs up the relevant settings before
-replacing an existing file.
+Each new archive name identifies K2 Unlocked, the purpose (`before-update`),
+the scope or previous version, a readable UTC date and time, and a unique
+suffix. For example:
+`k2-unlocked-before-update-printer-2026-12-23_18-45-01-UTC-<unique>.tar.gz`.
+Existing archives keep their names. Package hooks invoke the settings service
+with `-scope` when applying new defaults. The service backs up the relevant
+settings before replacing an existing file.
 
 | Scope | Archive contents |
 | --- | --- |

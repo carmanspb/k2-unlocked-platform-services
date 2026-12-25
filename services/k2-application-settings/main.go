@@ -203,7 +203,11 @@ func run() error {
 	scope := flag.String("scope", "", "apply only this package settings scope")
 	mount := flag.String("mount", udisk.Mount, "UDISK mount")
 	device := flag.String("device", udisk.Device, "expected UDISK block device")
+	merge := flag.String("merge-printer", "", "merge stdin calibration into a firmware printer template")
 	flag.Parse()
+	if *merge != "" {
+		return mergeFirmwarePrinter(os.Stdin, os.Stdout, *merge)
+	}
 
 	model, err := modelAt(*socket)
 	if err != nil {
