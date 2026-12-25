@@ -191,3 +191,25 @@ func TestOversizedSavedCalibrationStopsPrinterUpdate(t *testing.T) {
 	}
 	expectConfig(t, f.target, "printer.cfg", old)
 }
+
+func TestFirmwareMergeUsesSameCalibrationAsAPK(t *testing.T) {
+	f := newVersionFixture(t)
+	writeConfig(t, f.defaults, "model.cfg", newPrinterDefaults)
+	path := f.defaults.Name() + "/model.cfg"
+	for _, tt := range []struct {
+		old, want string
+		invalid   bool
+	}{
+		{"", "", false}, {"[box]\n", "", false},
+		{"[old]\n\n" + savedCalibration, calibratedPrinterDefaults + "\n" + savedCalibration, false},
+		{autoSaveHeader + "#*# [probe]\n#*# invalid\n", "", true},
+		{autoSaveHeader + "#*# [include custom.cfg]\n#*# x = 1\n", "", true},
+		{autoSaveHeader, "", true},
+	} {
+		var out strings.Builder
+		err := mergeFirmwarePrinter(strings.NewReader(tt.old), &out, path)
+		if (err != nil) != tt.invalid || out.String() != tt.want {
+			t.Fatalf("merge returned %q, %v", out.String(), err)
+		}
+	}
+}

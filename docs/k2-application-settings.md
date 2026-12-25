@@ -76,6 +76,15 @@ The model changes only the source.
    from the current model's bundled profile.
 6. It records the applied version on rootfs after every mapped file is installed.
 
+## Firmware upgrades
+
+The RAM updater runs `k2-application-settings -merge-printer <template>`
+with the live printer file on standard input. It reads no device settings
+and writes only the merged file to standard output. Empty output means
+there was no saved calibration. A failed merge stops the upgrade before
+partition writes. This mode carries over only the Klipper autosave block.
+The full backup retains the original file and custom settings.
+
 ## Configuration backups
 
 Open the `backups/` folder under Moonraker's `config` root to download archives.

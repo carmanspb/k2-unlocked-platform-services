@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/carmanspb/k2-unlocked-platform-services/internal/bootfile"
 )
@@ -40,14 +42,41 @@ func validateAutoSave(saved []byte) error {
 	if !strings.HasPrefix(normalized, autoSaveHeader) {
 		return errors.New("printer.cfg has an incomplete SAVE_CONFIG header")
 	}
-	body := strings.TrimSpace(normalized[len(autoSaveHeader):])
-	if strings.Contains(body, autoSaveMarker) {
-		return errors.New("printer.cfg has multiple SAVE_CONFIG blocks")
+	body := strings.TrimSuffix(normalized[len(autoSaveHeader):], "\n")
+	if strings.Contains(body, autoSaveMarker) || !utf8.ValidString(body) || strings.ContainsAny(body, "\x00\r") {
+		return errors.New("printer.cfg has invalid or multiple SAVE_CONFIG blocks")
 	}
-	for _, line := range strings.Split(body, "\n") {
-		if body != "" && line != "#*#" && !strings.HasPrefix(line, "#*# ") {
-			return errors.New("printer.cfg has invalid data after the SAVE_CONFIG header")
+	section, option := "", ""
+	fields := 0
+	for _, raw := range strings.Split(body, "\n") {
+		if raw == "#*#" {
+			continue
 		}
+		line, ok := strings.CutPrefix(raw, "#*# ")
+		if !ok {
+			return errors.New("invalid data after SAVE_CONFIG header")
+		}
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			section, option = strings.TrimSpace(line[1:len(line)-1]), ""
+			if section == "" || strings.HasPrefix(strings.ToLower(section), "include ") {
+				return errors.New("invalid SAVE_CONFIG section")
+			}
+			continue
+		}
+		if option != "" && (line[0] == ' ' || line[0] == '\t') {
+			continue
+		}
+		option = configOption(line, &section)
+		if section == "" || option == "" {
+			return errors.New("invalid SAVE_CONFIG setting")
+		}
+		fields++
+	}
+	if fields == 0 {
+		return errors.New("empty SAVE_CONFIG block")
 	}
 	return nil
 }
@@ -165,4 +194,23 @@ func preservePrinterSettings(name string, old, bundled []byte) ([]byte, error) {
 	default:
 		return bundled, nil
 	}
+}
+
+// The RAM updater supplies the target model's template and streams the verified
+// live file. Empty output means the normal first-boot defaults are sufficient.
+func mergeFirmwarePrinter(input io.Reader, output io.Writer, path string) error {
+	old, err := io.ReadAll(io.LimitReader(input, maxDefault+1))
+	if err != nil || len(old) > maxDefault {
+		return errors.New("cannot read live printer.cfg within size limit")
+	}
+	template, err := os.ReadFile(path)
+	if err != nil || len(template) == 0 || len(template) > maxDefault || bytes.Contains(template, []byte("#*#")) {
+		return errors.New("invalid firmware printer template")
+	}
+	merged, err := preserveAutoSave(old, template)
+	if err != nil || bytes.Equal(merged, template) {
+		return err
+	}
+	_, err = output.Write(merged)
+	return err
 }
