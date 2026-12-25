@@ -43,6 +43,20 @@ func Verify(ctx context.Context, sys *os.Root, bundlePath, country, mac string, 
 	if err := verifyHardware(sys, country); err != nil {
 		return err
 	}
+	if err := verifyNetwork(ctx, sys, country, mac, run); err != nil {
+		return err
+	}
+	output, err := run(ctx, "iw", "dev", "wlan0", "vendor", "recvbin", "0x001018", "0x1", filepath.Join(bundlePath, "radio-country.get"))
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(output, expected) {
+		return errors.New("radio-country readback disagrees with staged profile")
+	}
+	return nil
+}
+
+func verifyNetwork(ctx context.Context, sys *os.Root, country, mac string, run radioCommand) error {
 	address, err := sys.ReadFile("class/net/wlan0/address")
 	if err != nil || strings.TrimSpace(string(address)) != mac {
 		return errors.New("radio interface address failed verification")
@@ -57,13 +71,6 @@ func Verify(ctx context.Context, sys *os.Root, bundlePath, country, mac string, 
 		return err == nil && RegulatoryMatch(string(output), country)
 	}); err != nil {
 		return err
-	}
-	output, err := run(ctx, "iw", "dev", "wlan0", "vendor", "recvbin", "0x001018", "0x1", filepath.Join(bundlePath, "radio-country.get"))
-	if err != nil {
-		return err
-	}
-	if !bytes.Equal(output, expected) {
-		return errors.New("radio-country readback disagrees with staged profile")
 	}
 	return nil
 }
