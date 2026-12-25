@@ -55,8 +55,8 @@ func TestFailedPrintRecoversActiveJobFromKlipperStatus(t *testing.T) {
 	var frames atomic.Int32
 	camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		frames.Add(1)
-		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write([]byte{0xff, 0xd8, 0xff, 0xd9})
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write(make([]byte, nv12FrameSize))
 	}))
 	defer camera.Close()
 	alert := make(chan struct{}, 1)
@@ -78,13 +78,13 @@ func TestFailedPrintRecoversActiveJobFromKlipperStatus(t *testing.T) {
 	}
 	// Two probabilities of 0.875 must pass an explicit 0.75 override.
 	runner := filepath.Join(dir, "runner")
-	if err := os.WriteFile(runner, []byte("#!/bin/sh\nprintf 'R\\000\\000\\140\\077\\000\\000\\140\\077'\nsleep 2\n"), 0755); err != nil {
+	if err := os.WriteFile(runner, []byte("#!/bin/sh\nexec 3<&0\ncat <&3 >/dev/null &\nprintf 'R\\000\\000\\140\\077\\000\\000\\140\\077'\nsleep 2\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	c := config{RunnerPath: runner, PrintModelPath: model, PrintCameraURL: camera.URL,
+	c := config{RunnerPath: runner, PrintModelPath: model, PrintCameraNV12URL: camera.URL,
 		PrintResultURL: result.URL, PrintThreshold: 0.75, PrintEnabled: true,
-		PrintCaptureDir: filepath.Join(dir, "captures"), CaptureMaxFrames: 10,
-		CameraTimeoutMS: 1000, PrintInferenceTimeoutMS: 1000, ResultTimeoutMS: 1000,
+		CaptureMaxFrames: 10,
+		CameraTimeoutMS:  1000, PrintInferenceTimeoutMS: 1000, ResultTimeoutMS: 1000,
 		ModelLoadTimeoutMS: 1000, MinLayerMS: 10000, CaptureIntervalMS: 30}
 	s := newService(c)
 	a := &agent{service: s}
@@ -127,11 +127,7 @@ func TestFailedPrintRecoversActiveJobFromKlipperStatus(t *testing.T) {
 	if got.Active || got.LastScore != 0.875 || got.Frames != 2 || got.Alerts != 1 || !got.NotifyAccepted {
 		t.Fatalf("failed-print status after end: %+v", got)
 	}
-	for _, name := range []string{"frame-0001.jpeg", "frame-0002.jpeg", "frames.jsonl", "summary.json"} {
-		if _, err := os.Stat(filepath.Join(got.CaptureDir, name)); err != nil {
-			t.Fatalf("missing %s: %v", name, err)
-		}
-	}
+
 }
 
 func TestObserveOnlyContinuesAfterDetection(t *testing.T) {
@@ -203,11 +199,11 @@ func TestBedRiseTemporarilyReplacesPrintModel(t *testing.T) {
 		}
 	}
 	runner := filepath.Join(dir, "runner")
-	if err := os.WriteFile(runner, []byte("#!/bin/sh\nprintf 'R'\nsleep 5\n"), 0755); err != nil {
+	if err := os.WriteFile(runner, []byte("#!/bin/sh\nexec 3<&0\ncat <&3 >/dev/null &\nprintf 'R'\nsleep 5\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	c := config{RunnerPath: runner, ModelPath: filepath.Join(dir, "bed"), PrintModelPath: model,
-		CameraURL: camera.URL, PrintCameraURL: camera.URL, PrintResultURL: camera.URL,
+		CameraNV12URL: camera.URL, PrintCameraNV12URL: camera.URL, PrintResultURL: camera.URL,
 		Enabled: true, PrintEnabled: true, CameraTimeoutMS: 1000,
 		PrintInferenceTimeoutMS: 1000, ModelLoadTimeoutMS: 1000,
 		MinLayerMS: 10000, CaptureIntervalMS: 5000}
@@ -449,8 +445,8 @@ func TestFailedPrintRecoversFromInferenceTimeout(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "image/jpeg")
-				_, _ = w.Write([]byte{0xff, 0xd8, 0xff, 0xd9})
+				w.Header().Set("Content-Type", "application/octet-stream")
+				_, _ = w.Write(make([]byte, nv12FrameSize))
 			}))
 			defer camera.Close()
 
@@ -466,14 +462,14 @@ func TestFailedPrintRecoversFromInferenceTimeout(t *testing.T) {
 				t.Fatal(err)
 			}
 			runner := filepath.Join(dir, "runner")
-			script := "#!/bin/sh\nif [ -f \"$0.started\" ]; then\n: > \"$0.restarting\"\n" +
+			script := "#!/bin/sh\nexec 3<&0\ncat <&3 >/dev/null &\nif [ -f \"$0.started\" ]; then\n: > \"$0.restarting\"\n" +
 				tc.replacement + "\nelse\n: > \"$0.started\"\n" + tc.first + "\nfi\n"
 			if err := os.WriteFile(runner, []byte(script), 0755); err != nil {
 				t.Fatal(err)
 			}
 
 			s := newService(config{RunnerPath: runner, PrintModelPath: model,
-				PrintCameraURL: camera.URL, PrintCaptureDir: filepath.Join(dir, "captures"), CaptureMaxFrames: 10,
+				PrintCameraNV12URL: camera.URL, CaptureMaxFrames: 10,
 				PrintResultURL: camera.URL, PrintThreshold: 0.75,
 				PrintEnabled: true, CameraTimeoutMS: 1000, ModelLoadTimeoutMS: 30000,
 				PrintInferenceTimeoutMS: 100, CaptureIntervalMS: 5000, MinLayerMS: 10000})
@@ -557,15 +553,14 @@ func TestFailedPrintConfirmationBoundary(t *testing.T) {
 			var calls atomic.Int32
 			camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
-				w.Header().Set("Content-Type", "image/jpeg")
-				_, _ = w.Write([]byte{0xff, 0xd8, 0xff, 0xd9})
+				w.Header().Set("Content-Type", "application/octet-stream")
+				_, _ = w.Write(make([]byte, nv12FrameSize))
 			}))
 			defer camera.Close()
 			dir := t.TempDir()
 			c.PrintModelPath = filepath.Join(dir, "failed-print")
 			c.RunnerPath = filepath.Join(dir, "runner")
-			c.PrintCameraURL, c.PrintCameraNV12URL = camera.URL, ""
-			c.PrintCaptureDir = filepath.Join(dir, "captures")
+			c.PrintCameraNV12URL = camera.URL
 			c.PrintEnabled, c.PrintObserveOnly = true, true
 			c.PrintResultURL = camera.URL
 			for suffix, content := range map[string]string{".param": "fixture", ".bin": "fixture", "-manifest.json": `{"model_id":"failed-print","runtime_io":{"output_type":"failure_probability"}}`} {
@@ -573,7 +568,7 @@ func TestFailedPrintConfirmationBoundary(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			script := "#!/bin/sh\nprintf 'R"
+			script := "#!/bin/sh\nexec 3<&0\ncat <&3 >/dev/null &\nprintf 'R"
 			for _, score := range []float32{tc.first, tc.second} {
 				for _, b := range binary.LittleEndian.AppendUint32(nil, math.Float32bits(score)) {
 					script += fmt.Sprintf("\\%03o", b)

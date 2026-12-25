@@ -1,5 +1,7 @@
 # Print Watch developer guide
 
+[Owner guide to responding to Print Watch](https://k2unlocked.org/walkthrough-print-watch.html).
+
 `k2-print-watch` monitors the upward bed movement used for debris inspection.
 Klipper calls its start and end methods through Moonraker. Between those events,
 the service requests fresh chamber-camera AI frames, runs one model at a time,
@@ -33,7 +35,7 @@ assembled firmware. No model weights are included. For an offline build, set
 ## 2. Prepare and install a compatible model
 
 Export the model to NCNN `.param` and `.bin` files on a development machine.
-The runner accepts a JPEG or 640 × 360 NV12 frame for each request, converts it to RGB,
+The runner accepts a 640 × 360 NV12 frame for each request, converts it to RGB,
 normalizes with ImageNet mean and standard deviation, and expects one output
 logit. The Go controller applies sigmoid and compares the resulting score
 with `threshold` on two consecutive frames. Verify scores and two-frame
@@ -53,13 +55,11 @@ All external endpoints and Moonraker method names are in
 [`config.cfg`](../services/k2-print-watch/config.cfg). Package Feed installs
 it as a bundled default, and K2 application settings provisions the live
 `k2-unlocked-services/print-watch.cfg` file. On the printer, edit that file
-after supplying the model. The
-camera URL uses the local `/webcam/api/ai/frame.jpeg?src=chamber` proxy
-route. `camera_nv12_url` and `failed_print_camera_nv12_url` default to
-`/webcam/api/ai/frame.nv12?src=chamber` for inference. A failed NV12 request
-ends that inspection with a camera error. When diagnostic capture is enabled,
-the service uses JPEG for a full-sweep capture. Bed-debris alert capture keeps
-the NV12 input. The result URL points to Klipper's debris webhook through Moonraker.
+after supplying the model. `camera_nv12_url` and
+`failed_print_camera_nv12_url` use the local
+`/webcam/api/ai/frame.nv12?src=chamber` proxy route. A failed NV12 request
+ends that inspection with a camera error. All inference and saved alert inputs
+use NV12. The result URL points to Klipper's debris webhook through Moonraker.
 Check the camera and result URLs, method names, model path, threshold, and
 timeouts for this printer. Leave `enabled=false` initially.
 
@@ -111,7 +111,7 @@ The service identifies to Moonraker as `k2-print-watch` and registers the
 configured `start_method` and `end_method` as remote methods. Klipper
 sends start just before the monitored rise and end when it stops. Only one
 inspection runs at a time. Start loads the model; end, shutdown, or Moonraker
-disconnect unloads it. The next camera JPEG is requested only after the
+disconnect unloads it. The next camera NV12 frame is requested only after the
 previous one finishes inference, so there is no image queue.
 
 After two consecutive scores at or above `threshold`, the service POSTs
@@ -135,9 +135,8 @@ saved to the live `k2-unlocked-services/print-watch.cfg` file and restored on
 restart. The same applies to `feature:"failed_print"`.
 `print_watch_camera_probe` requests
 one configured AI frame and reports size and latency without loading a model.
-Pass `{"format":"jpeg"}` or `{"format":"nv12"}` as probe arguments to
-measure one format explicitly without changing the service configuration. Status
-reads do not drive monitoring.
+The probe accepts an empty argument object or `{"format":"nv12"}`; JPEG
+requests are rejected. Status reads do not drive monitoring.
 
 ## Feature switches and failed-print monitoring
 
@@ -148,7 +147,7 @@ The touchscreen uses Print Watch's local socket API:
 | `print_watch.get` | `feature: "bed_debris"` | Live `feature`, `available`, and `enabled` from Print Watch; a transport error if the agent cannot be reached. |
 | `print_watch.set` | `feature: "bed_debris"`, `enabled` (boolean) | Applied `feature`, `available`, and `enabled`, or an error if the agent cannot apply the change. |
 | `print_watch.get` | `feature: "failed_print"` | Live availability and enabled state. Availability requires a configured result URL and installed `.param` and `.bin` model files. |
-| `print_watch.set` | `feature: "failed_print"`, `enabled` (boolean) | Enables or disables failed-print monitoring while keeping the service running. Enabling without model files leaves it unavailable. |
+| `print_watch.set` | `feature: "failed_print"`, `enabled` (boolean) | Enables or disables failed-print monitoring while keeping the service running. Enabling during a prepared, running print restores an unlit chamber and starts monitoring immediately. A paused print waits for resume. Enabling without model files leaves it unavailable. |
 
 `enabled` controls bed-debris identification; `failed_print_enabled` controls
 failed-print identification. The `print_watch.set` method changes the running
@@ -213,8 +212,14 @@ notifying. By default, the service POSTs `{}` to
 `/printer/print_watch/failed`. Klipper schedules its existing `PAUSE` command
 and runs it only if the print is still active when the command executes. The
 endpoint uses the same `{"result":{"accepted":true}}` response contract as
-debris detection; acceptance does not guarantee that `PAUSE` ran. Print end or
-feature disable unloads the model.
+debris detection; acceptance does not guarantee that `PAUSE` ran. A rejected or
+timed-out notification leaves monitoring active. Fresh two-frame detections
+can retry delivery after an exponential delay, starting at the capture interval
+(at least one second) and capped at 30 seconds. Accepted notifications are not
+retried by that monitor session. Acceptance unloads the failed-print model
+while retaining the print session. Resuming a paused print starts a fresh
+monitor so a later failure can be detected. Observe-only monitoring stays
+loaded. Print end or feature disable also unloads the model.
 Bed-rise inspection takes priority: it unloads the failed-print model before
 loading debris detection, then resumes failed-print monitoring afterward.
 Only one runner is resident at a time.
@@ -228,19 +233,46 @@ service compares this score directly with the configured threshold. Older
 custom models without a manifest still use a logit. The default threshold
 has not been qualified on a printer.
 
+## Removed JPEG settings
+
+Print Watch no longer accepts JPEG inputs or full-session JPEG capture. The
+retired keys are `camera_url`, `failed_print_camera_url`, `capture_dir` and
+`failed_print_capture_dir`. They are absent from the configuration schema and
+packaged defaults and are rejected if supplied. There is no migration or
+compatibility handling for them. Gather Logs collects NV12 alert and threshold
+captures only.
+
 ## Diagnostics
 
-Set `capture_dir` to a writable directory on `/mnt/UDISK` to save JPEGs,
-`frames.jsonl`, and `summary.json` in a private `rise-*` directory for
-each inspection. An empty `capture_dir` disables capture. The
-`capture_max_frames` limit or a capture write failure stops capture, not
-inference. Remove captures after review; they are not release assets.
-Set `failed_print_capture_dir` to capture frames and metadata in a separate
-`print-*` directory during print-monitoring trials. Leave it empty to avoid
-disk writes in normal operation. The same `capture_max_frames` bound applies.
+Failed-print threshold capture defaults to
+`failed_print_threshold_capture_dir=/mnt/UDISK/.k2-unlocked/scratch/print-watch/failed-print-threshold`.
+It saves the exact input for each score at or above `failed_print_threshold`,
+including crossings that the next frame does not confirm. The input remains
+NV12 throughout inference and capture.
+A private `failed-print-threshold-*` directory is created on the first qualifying
+score. `frames.jsonl` records input filenames, scores and timestamps. Print end
+writes `summary.json`. These files remain available after service restarts and
+reboots until removed after review.
 
-To replay the exact input that caused a bed-debris alert, leave `capture_dir`
-empty and set `bed_debris_alert_capture_dir` to an absolute, writable path
+Threshold capture is confined to the verified writable UDISK partition under
+`/mnt/UDISK/.k2-unlocked/scratch/print-watch/`; `/tmp`, RAM filesystems and
+symlinks escaping UDISK are rejected. Frames are written directly from the
+inference buffer without an in-memory image queue. Capture stops at
+`capture_max_frames` saved inputs per print (512 by default), a conservative
+128 MiB budget across retained captures in the configured directory, or less
+than 64 MiB free-space headroom. Metadata and summary space are reserved too.
+Existing captures are counted after restarts. No captures are automatically
+deleted. Storage errors and limits stop capture for the rest of that print,
+log the reason and expose it as `threshold_capture_error` in failed-print
+status; inference and two-frame detection continue. Status also reports
+`threshold_captured_frames` and `threshold_capture_dir`.
+
+An empty `failed_print_threshold_capture_dir` disables this capture. Saved
+configurations without the key receive the default UDISK path; add an empty
+key to opt out. Remove reviewed captures to release the retention budget.
+
+To replay the exact input that caused a bed-debris alert, set
+`bed_debris_alert_capture_dir` to an absolute, writable path
 on `/mnt/UDISK`. The normal NV12 camera route stays active. After the first
 alert in each inspection, the service saves the two triggering 640 × 360
 NV12 frames and `summary.json` in a private `bed-debris-alert-*` directory.
@@ -254,7 +286,7 @@ diagnostic capture is complete and remove captures after review.
 `alerts` counts two-frame **model detections**, including observe-only
 checks and notifications Klipper rejects. Check `notify_accepted` and
 `notify_error` for the notification outcome. Frame records include camera
-and inference milliseconds, JPEG decode, preprocessing, and NCNN microseconds,
+and inference milliseconds, NV12 conversion, preprocessing, and NCNN microseconds,
 and process CPU and peak RSS. Resource sampling occurs only when capture is
 enabled. Go accepts both the timed runner response and the previous
 logit-only response; old runners cannot supply stage timings.
@@ -262,12 +294,12 @@ logit-only response; old runners cannot supply stage timings.
 ## Development checks and release
 
 Go builds without cgo. The native runner statically links NCNN `20261020`
-and libjpeg-turbo `3.2.0` for ARMv7/NEON with OpenMP disabled and one
+for ARMv7/NEON with OpenMP disabled and one
 inference thread. [`build-release.sh`](../services/k2-print-watch/runner/build-release.sh)
 fetches checksum-pinned sources and the Bootlin ARMv7 musl toolchain, then
 calls [`build-armv7.sh`](../services/k2-print-watch/runner/build-armv7.sh).
-For an offline build, set `CROSS_BIN`, `NCNN_SRC`, `NCNN_BUILD`,
-`JPEG_SRC`, and `JPEG_BUILD` to matching prebuilt inputs. Native library
+For an offline build, set `CROSS_BIN`, `NCNN_SRC` and `NCNN_BUILD` to
+matching prebuilt inputs. Native library
 notices ship with the service payload.
 
 The Platform Services packager publishes the Go binary, runner, init file,
@@ -301,6 +333,9 @@ priming and travel alone cannot start a comparison window.
 The agent also subscribes to Klipper's print state. After a service restart,
 camera monitoring resumes for a print that has finished preparation. If the
 print is paused when the service starts, monitoring begins after it resumes.
+A monitor that stopped after a runner error can restart on a later print
+start or resume event, preserving its session history and diagnostics. It
+does not repeatedly reload a failing runner between those events.
 
 The detector reports through the service log
 and the `no_extrusion` field of `print_watch_status`. A qualified episode

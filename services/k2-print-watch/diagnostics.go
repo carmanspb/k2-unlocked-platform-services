@@ -11,18 +11,16 @@ import (
 	"time"
 )
 
-// FrameTrace contains only metadata; the JPEG is stored separately on UDISK.
+// FrameTrace contains only metadata; the NV12 input is stored separately on UDISK.
 type frameTrace struct {
 	Number            int     `json:"number"`
-	JPEG              string  `json:"jpeg"`
-	JPEGBytes         int     `json:"jpeg_bytes"`
 	FrameFormat       string  `json:"frame_format,omitempty"`
 	FrameBytes        int     `json:"frame_bytes,omitempty"`
+	ImageFile         string  `json:"image_file,omitempty"`
 	RequestedAt       string  `json:"requested_at"`
 	ReceivedAt        string  `json:"received_at"`
 	ProcessedAt       string  `json:"processed_at,omitempty"`
 	CameraMS          int64   `json:"camera_ms"`
-	CaptureMS         int64   `json:"capture_ms"`
 	InferenceMS       int64   `json:"inference_ms"`
 	DecodeUS          uint32  `json:"decode_us,omitempty"`
 	PreprocessUS      uint32  `json:"preprocess_us,omitempty"`
@@ -97,36 +95,6 @@ func cpuPercent(previous, current processSample, elapsed time.Duration, ticksPer
 		(float64(ticksPerSecond) * float64(elapsed))
 }
 
-type captureSession struct {
-	dir  string
-	file *os.File
-	enc  *json.Encoder
-}
-
-func newCaptureSession(base string) (*captureSession, error) {
-	return newCaptureSessionNamed(base, "rise-")
-}
-
-func newCaptureSessionNamed(base, prefix string) (*captureSession, error) {
-	if err := os.MkdirAll(base, 0700); err != nil {
-		return nil, err
-	}
-	dir, err := os.MkdirTemp(base, prefix)
-	if err != nil {
-		return nil, err
-	}
-	file, err := os.OpenFile(filepath.Join(dir, "frames.jsonl"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return nil, err
-	}
-	return &captureSession{dir: dir, file: file, enc: json.NewEncoder(file)}, nil
-}
-
-func (c *captureSession) saveJPEG(number int, jpeg []byte) (string, error) {
-	name := fmt.Sprintf("frame-%04d.jpeg", number)
-	return name, os.WriteFile(filepath.Join(c.dir, name), jpeg, 0600)
-}
-
 func saveNV12Alert(base string, threshold float64, alert metrics, frames [2][]byte) (string, error) {
 	if len(alert.AlertFrames) != len(frames) {
 		return "", fmt.Errorf("expected %d bed debris alert frames, got %d", len(frames), len(alert.AlertFrames))
@@ -163,22 +131,4 @@ func saveNV12Alert(base string, threshold float64, alert metrics, frames [2][]by
 	}
 	saved = true
 	return dir, nil
-}
-
-func (c *captureSession) record(frame frameTrace) error {
-	return c.enc.Encode(frame)
-}
-
-func (c *captureSession) close(summary any) error {
-	data, err := json.MarshalIndent(summary, "", "  ")
-	if err == nil {
-		err = os.WriteFile(filepath.Join(c.dir, "summary.json"), data, 0600)
-	}
-	if syncErr := c.file.Sync(); err == nil {
-		err = syncErr
-	}
-	if closeErr := c.file.Close(); err == nil {
-		err = closeErr
-	}
-	return err
 }

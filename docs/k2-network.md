@@ -1,5 +1,7 @@
 # k2-network
 
+[Owner guide to connecting over SSH](https://k2unlocked.org/ssh.html).
+
 Sets the kernel hostname and stages network settings before Alpine
 configures its interfaces.
 

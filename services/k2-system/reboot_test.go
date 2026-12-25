@@ -7,11 +7,18 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
 
-func TestSystemReboot(t *testing.T) {
+func TestSystemPowerActions(t *testing.T) {
+	for _, action := range []string{"reboot", "shutdown"} {
+		t.Run(action, func(t *testing.T) { testSystemPowerAction(t, action) })
+	}
+}
+
+func testSystemPowerAction(t *testing.T, action string) {
 	for _, tc := range []struct {
 		name, params, printerState, errorCode, webhook string
 		homing, commandFailed                          bool
@@ -42,7 +49,7 @@ func TestSystemReboot(t *testing.T) {
 			defer server.Close()
 			p := platform{runtime: t.TempDir(), moonraker: server.URL}
 			calls := 0
-			reboot := p.rebootMethod(func(context.Context) error {
+			reboot := p.powerMethod(action, func(context.Context, string) error {
 				calls++
 				if tc.commandFailed {
 					return errors.New("command failed")
@@ -56,7 +63,7 @@ func TestSystemReboot(t *testing.T) {
 				}
 				return
 			}
-			if err == nil || err.Code != tc.errorCode || calls > 1 || (calls == 1) != tc.commandFailed {
+			if err == nil || err.Code != strings.ReplaceAll(tc.errorCode, "reboot", action) || calls > 1 || (calls == 1) != tc.commandFailed {
 				t.Fatalf("error = %v, reboot calls = %d, want %s", err, calls, tc.errorCode)
 			}
 		})
@@ -131,7 +138,13 @@ func TestSystemRebootAllowsUnappliedHardwareDraft(t *testing.T) {
 	}
 }
 
-func TestSystemRebootSavesPendingConfigWithoutRestart(t *testing.T) {
+func TestSystemPowerActionsSavePendingConfigWithoutRestart(t *testing.T) {
+	for _, action := range []string{"reboot", "shutdown"} {
+		t.Run(action, func(t *testing.T) { testSystemPowerActionSavesPendingConfig(t, action) })
+	}
+}
+
+func testSystemPowerActionSavesPendingConfig(t *testing.T, action string) {
 	for _, scenario := range []string{"saved", "write_failed", "still_pending", "print_started"} {
 		t.Run(scenario, func(t *testing.T) {
 			saved, saves, calls := false, 0, 0
@@ -161,7 +174,7 @@ func TestSystemRebootSavesPendingConfigWithoutRestart(t *testing.T) {
 			}))
 			defer srv.Close()
 			p := platform{runtime: t.TempDir(), moonraker: srv.URL}
-			reboot := p.rebootMethod(func(context.Context) error { calls++; return nil })
+			reboot := p.powerMethod(action, func(context.Context, string) error { calls++; return nil })
 			_, err := reboot(t.Context(), json.RawMessage(`{"confirm":true}`))
 			if saves != 1 {
 				t.Fatalf("save calls=%d", saves)
@@ -196,6 +209,44 @@ func TestSystemRebootRetainsSoftwareUpdateLock(t *testing.T) {
 	calls := 0
 	reboot := p.rebootMethod(func(context.Context) error { calls++; return nil })
 	_, apiErr := reboot(t.Context(), json.RawMessage(`{"confirm":true}`))
+	if apiErr == nil || apiErr.Code != "busy" || calls != 0 {
+		t.Fatalf("calls=%d err=%v", calls, apiErr)
+	}
+}
+
+func TestShutdownActions(t *testing.T) {
+	for _, tc := range []struct{ params, want, code string }{
+		{`{"confirm":true}`, "poweroff", ""},
+		{`{"confirm":true,"action":"poweroff"}`, "poweroff", ""},
+		{`{"confirm":true,"action":"halt"}`, "halt", ""},
+		{`{"confirm":true,"action":"reboot"}`, "", "invalid_params"},
+		{`{"confirm":true,"action":"poweroff -f"}`, "", "invalid_params"},
+	} {
+		t.Run(tc.params, func(t *testing.T) {
+			p := platform{runtime: t.TempDir(), moonraker: "http://127.0.0.1:0"}
+			called := ""
+			shutdown := p.powerMethod("shutdown", func(_ context.Context, action string) error { called = action; return nil })
+			result, err := shutdown(t.Context(), json.RawMessage(tc.params))
+			if called != tc.want || (tc.code == "" && (err != nil || result == nil)) || (tc.code != "" && (err == nil || err.Code != tc.code)) {
+				t.Fatalf("action=%q result=%v err=%v", called, result, err)
+			}
+		})
+	}
+}
+
+func TestShutdownRetainsSoftwareUpdateLock(t *testing.T) {
+	p := platform{runtime: t.TempDir()}
+	lock, err := p.packageLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err = p.savePackages(packageState{Updating: true}); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	shutdown := p.powerMethod("shutdown", func(context.Context, string) error { calls++; return nil })
+	_, apiErr := shutdown(t.Context(), json.RawMessage(`{"confirm":true}`))
 	if apiErr == nil || apiErr.Code != "busy" || calls != 0 {
 		t.Fatalf("calls=%d err=%v", calls, apiErr)
 	}

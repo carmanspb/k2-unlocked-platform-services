@@ -43,10 +43,19 @@ also declare its destination root and each parent directory needed by
 
 On assembled firmware, the layout prepares
 `/mnt/UDISK/.k2-unlocked/system/creality-bridge-state/` for Creality Bridge.
-Bridge creates `lan-uploads/` inside it when it first stages a LAN G-code
-upload. It removes the staging file when the request finishes. Moonraker
-saves the accepted G-code in the shared G-code directory. To change the
-staging path, set `upload_directory` under `[lan]` in `creality-bridge.cfg`.
+The private temporary directory is
+`/mnt/UDISK/.k2-unlocked/scratch/creality-bridge/`, owned by the Bridge
+service with mode `0700`. It stages LAN uploads, Cloud downloads and decoded
+G-code, and Cloud timelapse uploads. Data Layout repairs the directory each
+boot; Bridge holds an exclusive process lock, removes only its abandoned
+staging files at startup, and deletes completed transfers. Its aggregate
+staging reservation is bounded to 768 MiB, with 16 MiB of free space retained.
+State and registration remain outside temporary storage.
+
+The Bridge configuration sets `temporary_directory` under `[bridge]`.
+An explicit `[lan] upload_directory` continues to override LAN staging only.
+Install the matching Bridge update before expecting cleanup and budget
+management; this layout change alone only provisions ownership and mode.
 
 ## Startup and repair
 

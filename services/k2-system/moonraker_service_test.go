@@ -37,7 +37,7 @@ func TestMoonrakerServiceMethods(t *testing.T) {
 	p := platform{}
 	methods := p.moonrakerServiceMethods(backing, []string{"k2-klipper"})
 	backing["service.set"] = serviceScope(backing["service.set"], []string{"k2-camera"})
-	if len(methods) != 4 || methods["web.set"] != nil {
+	if len(methods) != 6 || methods["web.set"] != nil {
 		t.Fatal("Moonraker socket exposed an unrelated method")
 	}
 	for _, tc := range []struct {
@@ -128,6 +128,31 @@ func TestMoonrakerPrintWatchUsesLocalSocket(t *testing.T) {
 		}
 		if !state["available"] || state["enabled"] != tc.enabled {
 			t.Fatalf("%s: unexpected state %v", tc.method, state)
+		}
+	}
+}
+
+func TestMoonrakerHostControlUsesGuardedSystemMethods(t *testing.T) {
+	p := platform{runtime: t.TempDir(), moonraker: "http://127.0.0.1:0"}
+	backing := map[string]method{}
+	p.register(backing)
+	called := ""
+	backing["system.reboot"] = p.rebootMethod(func(context.Context) error { called = "reboot"; return nil })
+	backing["system.shutdown"] = p.powerMethod("shutdown", func(_ context.Context, action string) error { called = action; return nil })
+	methods := p.moonrakerServiceMethods(backing, nil)
+	for _, name := range []string{"system.reboot", "system.shutdown"} {
+		called = ""
+		_, err := methods[name](t.Context(), json.RawMessage(`{}`))
+		if err == nil || err.Code != "invalid_params" || called != "" {
+			t.Fatalf("unconfirmed %s: %v", name, err)
+		}
+		result, err := methods[name](t.Context(), json.RawMessage(`{"confirm":true}`))
+		want := "reboot"
+		if name == "system.shutdown" {
+			want = "poweroff"
+		}
+		if err != nil || result == nil || !result.(map[string]bool)["accepted"] || called != want {
+			t.Fatalf("%s: %v %v called=%q", name, result, err, called)
 		}
 	}
 }

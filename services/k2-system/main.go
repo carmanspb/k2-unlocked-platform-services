@@ -41,7 +41,11 @@ func handle(conn net.Conn, methods map[string]method) {
 	case methods[request.Method] == nil:
 		response.Error = apiError("method_not_found", "This feature is not available in the installed system service. Update the firmware.")
 	default:
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		timeout := 45 * time.Second
+		if request.Method == "usb.logs" {
+			timeout = 10 * time.Minute
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		response.Result, response.Error = methods[request.Method](ctx, request.Params)
 		cancel()
 		if response.Error != nil {
@@ -151,9 +155,11 @@ func serviceScope(inner method, allowed []string) method {
 func (p *platform) moonrakerServiceMethods(methods map[string]method, allowed []string) map[string]method {
 	setService := serviceScope(methods["service.set"], allowed)
 	scopedMethods := map[string]method{
-		"timelapse.get": methods["timelapse.get"],
-		"timelapse.set": methods["timelapse.set"],
-		"service.get":   serviceScope(methods["service.get"], allowed),
+		"system.reboot":   methods["system.reboot"],
+		"system.shutdown": methods["system.shutdown"],
+		"timelapse.get":   methods["timelapse.get"],
+		"timelapse.set":   methods["timelapse.set"],
+		"service.get":     serviceScope(methods["service.get"], allowed),
 		"service.set": func(ctx context.Context, params json.RawMessage) (any, *control.APIError) {
 			var request struct{ Action string }
 			if err := json.Unmarshal(params, &request); err != nil ||

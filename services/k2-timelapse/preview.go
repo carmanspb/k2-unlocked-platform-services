@@ -36,7 +36,7 @@ func previewFromVideo(ctx context.Context, video, output string, fps int) error 
 func writePreview(ctx context.Context, input io.Reader, source []string, output string) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	args := append([]string{"-nostdin", "-v", "error", "-y"}, source...)
+	args := append([]string{"-nostdin", "-v", "error", "-y", "-threads", "1", "-filter_threads", "1"}, source...)
 	args = append(args, "-map", "0:v:0", "-frames:v", "1",
 		"-vf", "scale=min(480\\,iw):-2", "-c:v", "mjpeg", "-threads", "1",
 		"-q:v", "3", "-update", "1", output)
@@ -59,7 +59,7 @@ func attachRecoveredPreview(ctx context.Context, video, cover string) error {
 	staged := video + ".covered.mp4"
 	defer os.Remove(staged)
 	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-y",
-		"-i", video, "-i", cover, "-map", "0:v:0", "-map", "1:v:0",
+		"-threads", "1", "-i", video, "-threads", "1", "-i", cover, "-map", "0:v:0", "-map", "1:v:0",
 		"-c", "copy", "-disposition:v:1", "attached_pic", "-movflags", "+faststart", staged)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("attach cover: %w: %s", err, strings.TrimSpace(string(output)))

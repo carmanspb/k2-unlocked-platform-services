@@ -18,7 +18,9 @@ Moonraker uses a separate socket at
 `/run/k2-unlocked/moonraker-services.sock`. Set `service_socket_gid` to
 the `moonraker` group. On this socket, `service.get` and `service.set`
 use the `moonraker_services` list, and `service.set` permits start, stop,
-and restart. The socket also accepts timelapse settings and exposes
+and restart. Host controls use `system.reboot` and `system.shutdown` on
+the same socket, with the same confirmation, busy-printer, pending-calibration,
+and software-update checks as the general API. The socket also accepts timelapse settings and exposes
 Print Watch settings when `k2-print-watch` is on that list. The general
 socket uses the separate `approved_services` list.
 
@@ -63,6 +65,7 @@ key mismatch for the selected network. An association timeout returns
 | `factory.serial` | None | Returns the 14-character `serial` to authorized local clients. | Factory eMMC identity cached for the life of the process. |
 | `factory.hostname` | None | Returns `hostname`, such as `K2Plus-65DF`. | Derived from cached factory identity. On identity failure, reads the fallback from `/etc/hostname` on request. |
 | `system.reboot` | `confirm: true` | Requests a full system reboot and returns `accepted: true` when the reboot command succeeds. | Blocks known printing, homing, filament changes, and active software updates. Klipper connectivity/readiness and unapplied hardware drafts are not required. Saves pending settings without restarting when Klipper is available, then calls `/sbin/reboot` with the current default firmware selection. |
+| `system.shutdown` | `confirm: true`, optional `action: poweroff` or `halt` | Requests a full system shutdown and returns `accepted: true` when the command succeeds. Defaults to `poweroff`. | Uses the same printer, calibration-save, and software-update safeguards as `system.reboot`, then calls `/sbin/poweroff` or `/sbin/halt` without forcing shutdown. |
 | `hardware.get` | `id` | Returns `enabled` for `cartographer`, `dxc2`, or `micro-swiss-flowtech`. Cartographer also returns `x_offset`, `y_offset`, `mesh_min`, `mesh_max`, `mesh_direction`, and `mesh_max_corner_radius`. | Reads the active managed Klipper configuration on verified UDISK. |
 | `hardware.patch` | `id`, `key`, `value`, `confirm: true`, optional `transaction` | Stages one `enabled` value or one Cartographer offset or mesh bound. Returns a `transaction` token to pass with later patches and the restart. | Keeps changes in memory for five minutes. Requires an idle managed printer. Does not write files or restart Klipper. |
 | `hardware.discard` | `transaction` | Discards a pending hardware draft. | Leaves the files unchanged. |
@@ -85,6 +88,7 @@ key mismatch for the selected network. An association timeout returns
 | `usb.eject` | `id` | Unmounts the verified drive and returns `ejected: true`. | Rechecks the selected drive and mount, and refuses unmanaged or busy mounts. |
 | `usb.format` | `id`, `confirm: true` | Formats a verified 256 MB to 2 TB drive as FAT32 and returns `formatted: true` after remounting. | Rechecks the selected drive, unmounts it, and verifies the device before formatting, then mounts the new filesystem. A `mount_failed` error means formatting completed but remounting did not. |
 | `usb.export` | `id`, `kind` (`logs` or `timelapse`), `name` | Copies one file and returns the exported `name` and byte count in `bytes`. | Reads the file from Moonraker and checks that the verified USB destination stays mounted. |
+| `usb.logs` | `id` | Collects all firmware logs into one ZIP and returns its `name` and `bytes`. | Verifies the mounted USB drive before running `/usr/bin/k2-logs`. Streams directly to a unique USB `.part` file, syncs and renames on success, and removes incomplete output on failure. No archive or scratch files are created on printer storage. Allows up to ten minutes. Requires firmware containing `k2-logs`. |
 | `sleep.get` | None | Returns `seconds`, defaulting to 600 when no setting is stored. | Reads the managed setting on verified UDISK. |
 | `sleep.set` | `seconds` (integer from 0 to 86400) | Stores and returns `seconds`. Zero disables automatic sleep. | Persists the setting on verified UDISK. The touchscreen tracks activity and controls when to dim or wake the display. |
 | `backlight.set` | Exactly one of `percent` (integer from 0 to 100) or `on` (boolean) | Applies the requested brightness or power state and returns `applied: true`. | Writes the printer's sysfs backlight interface. The daemon remembers the last nonzero brightness in memory and uses maximum brightness on wake if it has no saved value. |
@@ -271,7 +275,15 @@ for the Platform handoff. Use lowercase hex. For printers without
 maps existing assembly-inputs.sha256 values to installed release versions.
 Unknown builds cannot stage an update.
 
-Only a newer version that changes Platform or kernel produces an offer.
+K2 System offers newer firmware when the Platform major, kernel release
+or Alpine Linux version changes. Platform 2.0.1 and 2.0.2 share the v2 APK
+feed. A change between those versions alone leaves the printer on that feed.
+
+Publish the target image's `/etc/alpine-release` as the signed `alpine` string
+(for example, `3.25.1`). K2 System compares it with the same file on the
+printer. If older metadata omits `alpine`, only the Platform major and kernel
+are compared.
+
 The offer ID binds the entire signed document. Staging holds the APK lock,
 checks both downloads and publishes the files together under
 `/mnt/UDISK/.k2-firmware-update`. The download limits are 384 MiB for the ZIP

@@ -88,6 +88,7 @@ func (p *platform) register(methods map[string]method) {
 	methods["usb.eject"] = p.changeMethod(params(p.usbEject))
 	methods["usb.format"] = p.changeMethod(params(p.usbFormat))
 	methods["usb.export"] = p.changeMethod(params(p.usbExport))
+	methods["usb.logs"] = p.changeMethod(params(p.usbLogs))
 	methods["hardware.get"] = params(p.hardwareGet)
 	methods["hardware.set"] = p.changeMethod(p.outsidePackageUpdate(params(p.hardwareSet)))
 	methods["hardware.patch"] = p.changeMethod(p.outsidePackageUpdate(params(p.hardwarePatch)))
@@ -101,6 +102,11 @@ func (p *platform) register(methods map[string]method) {
 	methods["boot.set"] = p.changeMethod(p.outsidePackageUpdate(bootSetMethod(bootFirmware)))
 	methods["system.reboot"] = p.rebootMethod(func(ctx context.Context) error {
 		_, err := checkedCommand(ctx, "/sbin/reboot")
+		return err
+	})
+	methods["system.shutdown"] = p.powerMethod("shutdown", func(ctx context.Context, action string) error {
+		// Only the two validated shutdown actions reach this privileged command.
+		_, err := checkedCommand(ctx, "/sbin/"+action)
 		return err
 	})
 	methods["web.get"] = noParams(p.webGet)

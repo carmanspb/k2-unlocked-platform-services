@@ -44,7 +44,7 @@ func TestFeatureSwitchesSurviveRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), "camera_url=") {
+	if !strings.Contains(string(data), "camera_nv12_url=") {
 		t.Fatal("unrelated config content changed")
 	}
 	if err := s.setEnabled(context.Background(), false); err != nil {
