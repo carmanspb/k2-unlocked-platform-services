@@ -18,10 +18,11 @@ def validate_versions(versions, services):
         raise ValueError("Invalid initial version")
 
 
-def prerelease_order(entry):
-    version, suffix = entry['version'].split('-')
-    channel, sequence = suffix.split('.')
-    return (*map(int, version.split('.')), channel, int(sequence))
+def release_order(entry):
+    version, _, suffix = entry['version'].partition('-')
+    channel, _, sequence = suffix.partition('.')
+    # Stable wins over prereleases of the same numeric version.
+    return (*map(int, version.split('.')), not suffix, channel, int(sequence or 0))
 
 
 def matrix(initial, defaults=None, baseline=None, history=None):
@@ -37,8 +38,9 @@ def matrix(initial, defaults=None, baseline=None, history=None):
         prior = baseline.get(service, {})
         supplied = initial.get(service, "")
         entries = history.get(service, [])
-        prereleases = [entry for entry in entries if '-' in entry['version']]
-        latest = max(prereleases, key=prerelease_order, default=None)
+        # Aggregate releases can publish stable service versions without
+        # creating individual Git tags. Use their verified source commits.
+        latest = max(entries, key=release_order, default=None)
         if latest:
             bootstrap_version = latest['version'].split('-')[0]
             bootstrap_source = latest['source_commit']
