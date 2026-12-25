@@ -216,8 +216,8 @@ func backupConfigTreeSelected(target, backups *os.Root, previous, prefix string,
 	if previous == "" {
 		previous = "unrecorded"
 	}
-	name := fmt.Sprintf("config-v%s-%s-%s.tar.gz", previous,
-		now.UTC().Format("20060102-150405"), rand.Text())
+	name := fmt.Sprintf("k2-unlocked-before-update-%s-%s-%s.tar.gz", previous,
+		now.UTC().Format("2006-01-02_15-04-05-UTC"), rand.Text())
 	if err := backups.Link(temp, name); err != nil {
 		return err
 	}
