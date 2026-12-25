@@ -22,12 +22,13 @@ import (
 )
 
 type firmwareRelease struct {
-	Notes     string `json:"notes,omitempty"`
-	Version   string `json:"version"`
-	Platform  string `json:"platform"`
-	Kernel    string `json:"kernel"`
-	Firmware  string `json:"firmware_sha256"`
-	Installer string `json:"installer_sha256"`
+	Notes     string  `json:"notes,omitempty"`
+	Version   string  `json:"version"`
+	Platform  string  `json:"platform"`
+	Kernel    string  `json:"kernel"`
+	Alpine    *string `json:"alpine,omitempty"`
+	Firmware  string  `json:"firmware_sha256"`
+	Installer string  `json:"installer_sha256"`
 	// Older APK-based images carry the assembly digest but no version file.
 	Assemblies map[string]string `json:"assemblies,omitempty"`
 }
@@ -42,6 +43,7 @@ type firmwareOffer struct {
 
 var firmwareVersion = regexp.MustCompile(`^v?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-(alpha|beta)\.([1-9][0-9]{0,8}))?$`)
 var platformRelease = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|pre|rc)\.?[0-9]*)?$`)
+var alpineRelease = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
 var kernelRelease = regexp.MustCompile(`^[0-9][a-zA-Z0-9._+-]{0,126}$`)
 var firmwareHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var invalidFirmware = errors.New("invalid firmware release")
@@ -62,7 +64,7 @@ func versionParts(version string) ([]int, string) {
 	return parts, m[4]
 }
 
-func (r firmwareRelease) offer(channel, installed, platformVersion, kernel string) (*firmwareOffer, error) {
+func (r firmwareRelease) offer(channel, installed, platformVersion, kernel, alpine string) (*firmwareOffer, error) {
 	next, targetChannel := versionParts(r.Version)
 	current, _ := versionParts(installed)
 	if next == nil || current == nil || strings.HasPrefix(r.Version, "v") || targetChannel != channel ||
@@ -71,7 +73,14 @@ func (r firmwareRelease) offer(channel, installed, platformVersion, kernel strin
 		!firmwareHash.MatchString(r.Firmware) || !firmwareHash.MatchString(r.Installer) {
 		return nil, invalidFirmware
 	}
-	if slices.Compare(next, current) <= 0 || (r.Platform == platformVersion && r.Kernel == kernel) {
+	if r.Alpine != nil && (!alpineRelease.MatchString(*r.Alpine) || !alpineRelease.MatchString(alpine)) {
+		return nil, invalidFirmware
+	}
+	// The APK feed spans one Platform major. Older signed releases omit Alpine.
+	currentMajor, _, _ := strings.Cut(platformVersion, ".")
+	targetMajor, _, _ := strings.Cut(r.Platform, ".")
+	sameBase := r.Alpine == nil || *r.Alpine == alpine
+	if slices.Compare(next, current) <= 0 || (currentMajor == targetMajor && r.Kernel == kernel && sameBase) {
 		return nil, nil
 	}
 	return &firmwareOffer{Version: r.Version, Platform: r.Platform, Kernel: r.Kernel}, nil
@@ -179,7 +188,15 @@ func (p *platform) firmwareCandidate(ctx context.Context) (verifiedFirmware, err
 	if err != nil {
 		return result, err
 	}
-	offer, err := release.offer(channel, version, platformVersion, strings.TrimSpace(string(kernel)))
+	var alpine string
+	if release.Alpine != nil {
+		data, err := os.ReadFile(filepath.Join(p.etc, "alpine-release"))
+		if err != nil {
+			return result, err
+		}
+		alpine = strings.TrimSpace(string(data))
+	}
+	offer, err := release.offer(channel, version, platformVersion, strings.TrimSpace(string(kernel)), alpine)
 	if err != nil {
 		return result, err
 	}
