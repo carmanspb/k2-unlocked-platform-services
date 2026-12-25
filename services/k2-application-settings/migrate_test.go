@@ -186,7 +186,7 @@ func TestUpgradePreparesBackupsBeforeLayoutRestart(t *testing.T) {
 	}
 	expectConfig(t, f.target, "backups/old.tar.gz", "earlier")
 	expectConfig(t, f.storage, old+"/registration.tk", "private")
-	matches, err := filepath.Glob(filepath.Join(f.target.Name(), "backups/config-vmoonraker-*.tar.gz"))
+	matches, err := filepath.Glob(filepath.Join(f.target.Name(), "backups/k2-unlocked-before-update-moonraker-*.tar.gz"))
 	if err != nil || len(matches) != 1 {
 		t.Fatal(matches, err)
 	}

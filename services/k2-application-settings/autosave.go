@@ -1,0 +1,168 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/carmanspb/k2-unlocked-platform-services/internal/bootfile"
+)
+
+// Klipper's ConfigAutoSave recognizes this complete header after normalizing CRLF.
+const autoSaveMarker = "#*# <---------------------- SAVE_CONFIG ---------------------->"
+const autoSaveHeader = autoSaveMarker + "\n" +
+	"#*# DO NOT EDIT THIS BLOCK OR BELOW. The contents are auto-generated.\n#*#\n"
+
+func splitAutoSave(data []byte) (regular, saved []byte, err error) {
+	for offset := 0; offset < len(data); {
+		end := bytes.IndexByte(data[offset:], '\n')
+		if end < 0 {
+			end = len(data)
+		} else {
+			end += offset + 1
+		}
+		if bytes.HasPrefix(data[offset:end], []byte("#*#")) {
+			saved = data[offset:]
+			if err := validateAutoSave(saved); err != nil {
+				return nil, nil, err
+			}
+			return data[:offset], saved, nil
+		}
+		offset = end
+	}
+	return data, nil, nil
+}
+
+func validateAutoSave(saved []byte) error {
+	normalized := strings.ReplaceAll(string(saved), "\r\n", "\n")
+	if !strings.HasPrefix(normalized, autoSaveHeader) {
+		return errors.New("printer.cfg has an incomplete SAVE_CONFIG header")
+	}
+	body := strings.TrimSpace(normalized[len(autoSaveHeader):])
+	if strings.Contains(body, autoSaveMarker) {
+		return errors.New("printer.cfg has multiple SAVE_CONFIG blocks")
+	}
+	for _, line := range strings.Split(body, "\n") {
+		if body != "" && line != "#*#" && !strings.HasPrefix(line, "#*# ") {
+			return errors.New("printer.cfg has invalid data after the SAVE_CONFIG header")
+		}
+	}
+	return nil
+}
+
+func preserveAutoSave(old, bundled []byte) ([]byte, error) {
+	_, saved, err := splitAutoSave(old)
+	if err != nil || len(saved) == 0 {
+		return bundled, err
+	}
+	regular, _, err := splitAutoSave(bundled)
+	if err != nil {
+		return nil, fmt.Errorf("bundled configuration: %w", err)
+	}
+	regular = commentSavedDefaults(regular, saved)
+	// Keep the live block byte-for-byte, including its header and line endings.
+	content := append(bytes.TrimRight(regular, " \t\r\n"), '\n', '\n')
+	content = append(content, saved...)
+	if len(content) > maxDefault {
+		return nil, errors.New("printer.cfg with SAVE_CONFIG exceeds the size limit")
+	}
+	return content, nil
+}
+
+func configLine(line string) string {
+	if comment := strings.IndexAny(line, "#;"); comment >= 0 {
+		line = line[:comment]
+	}
+	return strings.TrimRight(line, " \t\r\n")
+}
+
+func configOption(line string, section *string) string {
+	if line == "" || line[0] == ' ' || line[0] == '\t' {
+		return ""
+	}
+	if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+		*section = line[1 : len(line)-1]
+		return ""
+	}
+	if separator := strings.IndexAny(line, ":="); separator >= 0 {
+		return strings.ToLower(strings.TrimSpace(line[:separator]))
+	}
+	return ""
+}
+
+func savedConfigOptions(saved []byte) map[string]map[string]bool {
+	options := map[string]map[string]bool{}
+	section := ""
+	for _, line := range strings.Split(string(saved), "\n") {
+		option := configOption(configLine(strings.TrimPrefix(line, "#*# ")), &section)
+		if option != "" {
+			if options[section] == nil {
+				options[section] = map[string]bool{}
+			}
+			options[section][option] = true
+		}
+	}
+	return options
+}
+
+func commentSavedDefaults(regular, saved []byte) []byte {
+	options := savedConfigOptions(saved)
+	lines := strings.SplitAfter(string(regular), "\n")
+	section := ""
+	commentValue := false
+	for i, line := range lines {
+		cleaned := configLine(line)
+		if cleaned == "" {
+			continue
+		}
+		if cleaned[0] != ' ' && cleaned[0] != '\t' {
+			option := configOption(cleaned, &section)
+			commentValue = options[section][option]
+		}
+		// As in Klipper SAVE_CONFIG, comment matching options and their continuation lines.
+		// Otherwise the regular config would override the retained calibration on load.
+		if commentValue {
+			lines[i] = "#" + line
+		}
+	}
+	return []byte(strings.Join(lines, ""))
+}
+
+func readActiveSetting(target *os.Root, entry plannedSetting) ([]byte, error) {
+	old, err := bootfile.Read(target, entry.name, maxDefault, false)
+	info, statErr := target.Lstat(entry.name)
+	if err != nil || statErr != nil || !sameSetting(entry.existing, info) {
+		return nil, fmt.Errorf("active settings changed before update: %s", entry.name)
+	}
+	return old, nil
+}
+
+func preparePrinterUpdate(target *os.Root, plan []plannedSetting) error {
+	for i, entry := range plan {
+		if (entry.name != "printer.cfg" && entry.name != "printer-overrides.cfg") || entry.existing == nil {
+			continue
+		}
+		old, err := readActiveSetting(target, entry)
+		if err != nil {
+			return err
+		}
+		plan[i].content, err = preservePrinterSettings(entry.name, old, entry.content)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func preservePrinterSettings(name string, old, bundled []byte) ([]byte, error) {
+	switch name {
+	case "printer.cfg":
+		return preserveAutoSave(old, bundled)
+	case "printer-overrides.cfg":
+		return preserveOverrides(old, bundled)
+	default:
+		return bundled, nil
+	}
+}

@@ -49,22 +49,22 @@ func TestScopedSettingsRestoreAndUpdateOnlyChangedDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeConfig(t, f.target, "creality-bridge/creality-bridge.json", "private registration")
-	writeConfig(t, f.target, "printer-overrides.cfg", "printer calibration")
+	writeConfig(t, f.target, "printer-overrides.cfg", "[box]\ncut_pos_x: -7.25\n")
 	writeConfig(t, f.target, "cartographer.cfg", "user coil offsets and serial")
 	writeConfig(t, f.defaults, "klipper/cartographer-macros.cfg", "macro v2")
 	writeConfig(t, f.defaults, "klipper/cartographer-K2Plus.cfg", "new plus probe")
-	writeConfig(t, f.defaults, "klipper/printer-overrides.cfg", "new template")
+	writeConfig(t, f.defaults, "klipper/printer-overrides.cfg", "# new template\n# [box]\n# cut_pos_x: -6.0\n")
 	apply()
 	expectConfig(t, f.target, "printer.cfg", "user printer")
 	expectConfig(t, f.target, "cartographer-macros.cfg", "macro v2")
-	expectConfig(t, f.target, "printer-overrides.cfg", "printer calibration")
+	expectConfig(t, f.target, "printer-overrides.cfg", "# new template\n[box]\ncut_pos_x: -7.25\n")
 	expectConfig(t, f.target, "cartographer.cfg", "user coil offsets and serial")
 	expectConfig(t, f.target, "moonraker.conf", "user moonraker")
 	backupEntries, err := fs.ReadDir(f.backups.FS(), ".")
 	if err != nil || len(backupEntries) != 1 {
 		t.Fatalf("expected one backup before changed defaults, got %v (%v)", backupEntries, err)
 	}
-	if !strings.Contains(backupEntries[0].Name(), "config-vprinter-") {
+	if !strings.HasPrefix(backupEntries[0].Name(), "k2-unlocked-before-update-printer-") {
 		t.Fatalf("backup was not scoped to printer settings: %s", backupEntries[0].Name())
 	}
 	archive := readArchive(t, filepath.Join(f.backups.Name(), backupEntries[0].Name()))
@@ -144,7 +144,9 @@ func TestServiceScopeBacksUpOnlyItsLiveSetting(t *testing.T) {
 
 func TestScopedUpdateRollsBackEarlierChangesWhenLaterFileFails(t *testing.T) {
 	f := newVersionFixture(t)
-	writeConfig(t, f.target, "printer.cfg", "old")
+	old := "[box]\n\n" + savedCalibration
+	writeConfig(t, f.target, "printer.cfg", old)
+	writeConfig(t, f.defaults, "K2Plus.cfg", newPrinterDefaults)
 	plan, err := planSettings(f.defaults, f.target, "K2Plus", versionEntries)
 	if err != nil {
 		t.Fatal(err)
@@ -158,7 +160,7 @@ func TestScopedUpdateRollsBackEarlierChangesWhenLaterFileFails(t *testing.T) {
 	if err := applyScope(f.target, f.state, "printer.json", changes, next); err == nil {
 		t.Fatal("expected second file installation to fail")
 	}
-	expectConfig(t, f.target, "printer.cfg", "old")
+	expectConfig(t, f.target, "printer.cfg", old)
 	expectConfig(t, f.target, "common.cfg", "concurrent user edit")
 	if _, err := f.state.Stat("printer.json"); !os.IsNotExist(err) {
 		t.Fatalf("failed update recorded new state: %v", err)

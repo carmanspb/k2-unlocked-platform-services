@@ -136,6 +136,9 @@ func updateVersion(defaults, target, storage, state *os.Root, model string, entr
 	if previous == version {
 		return applySettings(target, plan, false)
 	}
+	if err := preparePrinterUpdate(target, plan); err != nil {
+		return err
+	}
 	backups, err := bootfile.OpenDir(storage, backupDir)
 	if err != nil {
 		return fmt.Errorf("open config backups directory: %w", err)

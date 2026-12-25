@@ -154,7 +154,7 @@ func TestVersionedConfigLifecycle(t *testing.T) {
 			expectConfig(t, f.target, "custom.cfg", "user macros")
 			expectConfig(t, f.state, versionFile, "1.1.0_alpha1\n")
 			archives := f.archives(t)
-			if len(archives) != 1 || !strings.Contains(archives[0], "config-v1.0.0-20260102-030405-") {
+			if len(archives) != 1 || !strings.Contains(archives[0], "k2-unlocked-before-update-1.0.0-2026-01-02_03-04-05-UTC-") {
 				t.Fatalf("unexpected backups %v", archives)
 			}
 			info, err := os.Stat(archives[0])
@@ -189,13 +189,33 @@ func TestUnrecordedConfigUpgradeBacksUpExistingFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	archives := f.archives(t)
-	if len(archives) != 1 || !strings.Contains(archives[0], "config-vunrecorded-") {
+	if len(archives) != 1 || !strings.Contains(archives[0], "k2-unlocked-before-update-unrecorded-") {
 		t.Fatalf("unrecorded backup = %v", archives)
 	}
 	if readArchive(t, archives[0])["config/printer.cfg"] != "existing calibration" {
 		t.Fatal("unrecorded settings were not backed up")
 	}
 	expectConfig(t, f.target, "printer.cfg", "pro")
+}
+
+func TestConfigBackupNamesDescribePurposeAndUTCDate(t *testing.T) {
+	f := newVersionFixture(t)
+	writeConfig(t, f.target, "printer.cfg", "existing calibration")
+	now := time.Date(2026, 12, 23, 13, 45, 1, 0, time.FixedZone("test", -5*60*60))
+	for range 2 {
+		if err := backupPrinterConfigs(f.target, f.backups, "printer", now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archives := f.archives(t)
+	if len(archives) != 2 {
+		t.Fatalf("backups from the same second must remain distinct: %v", archives)
+	}
+	for _, archive := range archives {
+		if !strings.HasPrefix(filepath.Base(archive), "k2-unlocked-before-update-printer-2026-12-23_18-45-01-UTC-") {
+			t.Fatalf("backup name does not describe its purpose, scope and UTC date: %s", archive)
+		}
+	}
 }
 
 func TestConfigBackupFailureLeavesExistingFilesAndVersionUntouched(t *testing.T) {
@@ -358,7 +378,7 @@ func TestConfigArchiveOmitsBackupsAndSecrets(t *testing.T) {
 	if err := backupPrinterConfigs(f.target, f.backups, "previous", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	matches, err := filepath.Glob(filepath.Join(f.backups.Name(), "config-vprevious-*.tar.gz"))
+	matches, err := filepath.Glob(filepath.Join(f.backups.Name(), "k2-unlocked-before-update-previous-*.tar.gz"))
 	if err != nil || len(matches) != 1 {
 		t.Fatal(matches, err)
 	}
