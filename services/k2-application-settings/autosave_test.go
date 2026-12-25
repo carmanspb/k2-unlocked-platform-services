@@ -213,3 +213,11 @@ func TestFirmwareMergeUsesSameCalibrationAsAPK(t *testing.T) {
 		}
 	}
 }
+
+func TestIndentedPrinterDefaultsRespectSavedValues(t *testing.T) {
+	template := "[extruder]\n control: pid\n pid_kp: 12\n pid_ki: 1\n[gcode_macro CUSTOM]\n gcode:\n    pid_kp: keep\n"
+	want := strings.Replace(template, " pid_kp: 12", "# pid_kp: 12", 1)
+	if got := string(commentSavedDefaults([]byte(template), []byte(savedCalibration))); got != want {
+		t.Fatalf("merged %q", got)
+	}
+}

@@ -141,13 +141,20 @@ func commentSavedDefaults(regular, saved []byte) []byte {
 	lines := strings.SplitAfter(string(regular), "\n")
 	section := ""
 	commentValue := false
+	optionIndent := -1
 	for i, line := range lines {
 		cleaned := configLine(line)
 		if cleaned == "" {
 			continue
 		}
-		if cleaned[0] != ' ' && cleaned[0] != '\t' {
-			option := configOption(cleaned, &section)
+		trimmed := strings.TrimLeft(cleaned, " \t")
+		indent := len(cleaned) - len(trimmed)
+		if optionIndent < 0 || indent <= optionIndent {
+			option := configOption(trimmed, &section)
+			optionIndent = indent
+			if option == "" {
+				optionIndent = -1
+			}
 			commentValue = options[section][option]
 		}
 		// As in Klipper SAVE_CONFIG, comment matching options and their continuation lines.

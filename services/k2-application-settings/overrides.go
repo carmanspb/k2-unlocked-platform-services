@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -130,9 +131,22 @@ func mergeOverrideSection(template []string, live *overrideSection) []string {
 	return lines
 }
 
+// Klipper expands includes in place. Never reorder active sections across
+// includes just to refresh template comments.
+func activeHeaders(data []byte) []string {
+	var headers []string
+	for _, line := range strings.Split(string(data), "\n") {
+		name := overrideSectionName(configLine(line))
+		if name != "" && (len(headers) == 0 || headers[len(headers)-1] != name || strings.HasPrefix(name, "include ")) {
+			headers = append(headers, name)
+		}
+	}
+	return headers
+}
+
 func preserveOverrides(old, bundled []byte) ([]byte, error) {
 	sections, err := readOverrideSections(old)
-	if err != nil || len(sections) == 0 {
+	if err != nil {
 		return bundled, err
 	}
 	byName := map[string]*overrideSection{}
@@ -159,6 +173,9 @@ func preserveOverrides(old, bundled []byte) ([]byte, error) {
 		}
 	}
 	content := []byte(strings.Join(lines, ""))
+	if !slices.Equal(activeHeaders(old), activeHeaders(content)) {
+		return old, nil
+	}
 	if len(content) > maxDefault {
 		return nil, errors.New("printer-overrides.cfg with local settings exceeds the size limit")
 	}

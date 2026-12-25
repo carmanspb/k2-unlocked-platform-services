@@ -150,3 +150,16 @@ func TestPrinterAndOverridesRollbackRetainsBothLiveFiles(t *testing.T) {
 	expectConfig(t, f.target, "printer-overrides.cfg", overrides)
 	expectConfig(t, f.target, "common.cfg", "concurrent user edit")
 }
+
+func TestOverridesKeepIncludePrecedence(t *testing.T) {
+	for _, live := range []string{
+		"[extruder]\nrotation_distance: 40\n[include micro-swiss-flowtech.cfg]\n",
+		"[extruder]\nrotation_distance: 40\n[include micro-swiss-flowtech.cfg]\n[extruder]\ngear_ratio: 3:1\n",
+		"[include cartographer.cfg]\n[include dxc2.cfg]\n",
+	} {
+		got, err := preserveOverrides([]byte(live), []byte(overrideTemplate))
+		if err != nil || string(got) != live {
+			t.Fatalf("changed include precedence: %q %v", got, err)
+		}
+	}
+}
