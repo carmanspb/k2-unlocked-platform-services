@@ -24,15 +24,38 @@ func TestFirmwareDecision(t *testing.T) {
 		want, bad                 bool
 	}{
 		{"0.3.0-beta.10", "1.0.0", "6.18-k2", false, false},
-		{"0.3.0-beta.10", "1.0.1", "6.18-k2", true, false},
+		{"0.3.0-beta.10", "1.0.1", "6.18-k2", false, false},
 		{"0.3.0-beta.10", "1.0.0", "6.18-k2-new", true, false},
+		{"0.3.0-beta.10", "2.0.0", "6.18-k2", true, false},
 		{"0.3.0-beta.9", "1.0.1", "6.18-k2-new", false, false},
 		{"0.3.0-beta.2", "1.0.1", "6.18-k2-new", false, false},
 		{"0.3.0", "1.0.1", "6.18-k2-new", false, true},
 		{"../evil", "1.0.1", "6.18-k2-new", false, true},
 	} {
 		r := firmwareRelease{Version: tc.version, Platform: tc.platform, Kernel: tc.kernel, Firmware: strings.Repeat("a", 64), Installer: strings.Repeat("b", 64)}
-		offer, err := r.offer("beta", "v0.3.0-beta.9", "1.0.0", "6.18-k2")
+		offer, err := r.offer("beta", "v0.3.0-beta.9", "1.0.0", "6.18-k2", "")
+		if (offer != nil) != tc.want || (err != nil) != tc.bad {
+			t.Fatalf("%+v: %v %v", tc, offer, err)
+		}
+	}
+}
+
+func TestFirmwareBaseChanges(t *testing.T) {
+	for _, tc := range []struct {
+		platform, kernel, alpine string
+		want, bad                bool
+	}{
+		{"2.0.2", "6.18-k2", "3.25.1", false, false},
+		{"2.1.0-beta.1", "6.18-k2", "3.25.1", false, false},
+		{"3.0.0", "6.18-k2", "3.25.1", true, false},
+		{"2.0.1", "6.18-k2-new", "3.25.1", true, false},
+		{"2.0.1", "6.18-k2", "3.25.2", true, false},
+		{"2.0.1", "6.18-k2", "3.25", false, true},
+		{"2.0.1", "6.18-k2", "", false, true},
+		{"2.0.1", "6.18-k2", "3.25.1-beta", false, true},
+	} {
+		r := firmwareRelease{Version: "5.3.1", Platform: tc.platform, Kernel: tc.kernel, Alpine: &tc.alpine, Firmware: strings.Repeat("a", 64), Installer: strings.Repeat("b", 64)}
+		offer, err := r.offer("stable", "5.3.0", "2.0.1", "6.18-k2", "3.25.1")
 		if (offer != nil) != tc.want || (err != nil) != tc.bad {
 			t.Fatalf("%+v: %v %v", tc, offer, err)
 		}
@@ -79,7 +102,12 @@ func TestSignedFirmwareStage(t *testing.T) {
 	assembly := strings.Repeat("a", 64)
 	write("etc/k2-unlocked/assembly-inputs.sha256", assembly+"\n")
 	hash := func(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
-	release := firmwareRelease{Version: "0.4.0-beta.1", Platform: "1.1.0", Kernel: "6.18-k2", Firmware: hash("zip"), Installer: hash("ram"), Assemblies: map[string]string{assembly: "0.3.0-beta.9"}}
+	kernel, err := os.ReadFile("/proc/sys/kernel/osrelease")
+	if err != nil {
+		t.Fatal(err)
+	}
+	alpine := "3.25.2"
+	release := firmwareRelease{Version: "0.4.0-beta.1", Platform: "1.1.0", Kernel: strings.TrimSpace(string(kernel)), Alpine: &alpine, Firmware: hash("zip"), Installer: hash("ram"), Assemblies: map[string]string{assembly: "0.3.0-beta.9"}}
 	raw, err := json.Marshal(release)
 	if err != nil {
 		t.Fatal(err)
@@ -99,6 +127,18 @@ func TestSignedFirmwareStage(t *testing.T) {
 	methods := map[string]method{}
 	p.register(methods)
 	ctx := t.Context()
+	if _, err := p.firmwareCandidate(ctx); !os.IsNotExist(err) {
+		t.Fatal("missing Alpine release", err)
+	}
+	write("etc/alpine-release", "invalid\n")
+	if _, err := p.firmwareCandidate(ctx); err != invalidFirmware {
+		t.Fatal("malformed Alpine release", err)
+	}
+	write("etc/alpine-release", alpine+"\n")
+	if candidate, err := p.firmwareCandidate(ctx); err != nil || candidate.offer != nil {
+		t.Fatal("same Alpine release and Platform generation", candidate.offer, err)
+	}
+	write("etc/alpine-release", "3.25.1\n")
 	if _, apiErr := methods["firmware.check"](ctx, nil); apiErr != nil {
 		t.Fatal(apiErr)
 	}

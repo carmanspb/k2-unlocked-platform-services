@@ -275,7 +275,15 @@ for the Platform handoff. Use lowercase hex. For printers without
 maps existing assembly-inputs.sha256 values to installed release versions.
 Unknown builds cannot stage an update.
 
-Only a newer version that changes Platform or kernel produces an offer.
+K2 System offers newer firmware when the Platform major, kernel release
+or Alpine Linux version changes. Platform 2.0.1 and 2.0.2 share the v2 APK
+feed. A change between those versions alone leaves the printer on that feed.
+
+Publish the target image's `/etc/alpine-release` as the signed `alpine` string
+(for example, `3.25.1`). K2 System compares it with the same file on the
+printer. If older metadata omits `alpine`, only the Platform major and kernel
+are compared.
+
 The offer ID binds the entire signed document. Staging holds the APK lock,
 checks both downloads and publishes the files together under
 `/mnt/UDISK/.k2-firmware-update`. The download limits are 384 MiB for the ZIP
