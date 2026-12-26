@@ -125,7 +125,16 @@ func TestEnsureRunningRadioRejectsMismatchesWithoutReset(t *testing.T) {
 }
 
 func TestEnsureColdRadioInitializesAndRestoresFirmwarePath(t *testing.T) {
+	for _, alias := range []string{"sdio:c00v02D0dA9BF", "sdio:c00v02D0dA9A6"} {
+		t.Run(alias, func(t *testing.T) { testColdRadio(t, alias) })
+	}
+}
+
+func testColdRadio(t *testing.T, alias string) {
 	sys := loadedRadio(t)
+	if err := sys.WriteFile("class/net/wlan0/device/modalias", []byte(alias), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.RemoveAll(filepath.Join(sys.Name(), "module/brcmfmac")); err != nil {
 		t.Fatal(err)
 	}
@@ -169,5 +178,30 @@ func TestEnsureRunningWorldCountryKeepsStockPolicy(t *testing.T) {
 	}
 	if err := Ensure(context.Background(), sys, "/bundle", "00", fixtureMAC, []byte("qualified radio country"), run); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestBroadcomFirmwareSelection(t *testing.T) {
+	sys := loadedRadio(t)
+	for _, name := range []string{"mmc1:0001:1", "mmc1:0001:2"} {
+		if err := os.MkdirAll(filepath.Join(sys.Name(), "bus/sdio/devices", name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ first, second, want string }{
+		{"c00v02D0dA9A6", "c02v02D0dA9A6", "brcmfmac43430-sdio"},
+		{"c00v02D0dA9BF", "c02v02D0dA9BF", "brcmfmac43456-sdio"},
+		{"c00v02D0dA9BF", "c00v02D0dA9A6", ""},
+		{"c00vFFFFdA9A6", "c02v02D0dA9A6", ""},
+	} {
+		for fn, alias := range map[string]string{"1": tc.first, "2": tc.second} {
+			if err := sys.WriteFile("bus/sdio/devices/mmc1:0001:"+fn+"/modalias", []byte("sdio:"+alias+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := BroadcomFirmware(sys)
+		if got != tc.want || (err != nil) != (tc.want == "") {
+			t.Errorf("%v: %q, %v", tc, got, err)
+		}
 	}
 }
