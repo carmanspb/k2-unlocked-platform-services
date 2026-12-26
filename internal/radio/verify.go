@@ -20,11 +20,58 @@ func Ensure(ctx context.Context, sys *os.Root, bundlePath, country, mac string, 
 	return Verify(ctx, sys, bundlePath, country, mac, expected, run)
 }
 
+func broadcomPrefix(alias string) string {
+	switch strings.TrimSpace(alias) {
+	case "sdio:c00v02D0dA9BF":
+		return "brcmfmac43456-sdio"
+	case "sdio:c00v02D0dA9A6":
+		return "brcmfmac43430-sdio"
+	}
+	return ""
+}
+
+// BroadcomFirmware selects the WLAN function before loading brcmfmac.
+// Never infer the chip from the printer model or the files left on UDISK.
+func BroadcomFirmware(sys *os.Root) (string, error) {
+	dir, err := sys.Open("bus/sdio/devices")
+	if err != nil {
+		return "", err
+	}
+	defer dir.Close()
+	names, err := dir.Readdirnames(-1)
+	if err != nil {
+		return "", err
+	}
+	selected := ""
+	for _, name := range names {
+		// Both SDIO functions can advertise the same class and device ID.
+		if !strings.HasSuffix(name, ":1") {
+			continue
+		}
+		data, err := sys.ReadFile("bus/sdio/devices/" + name + "/modalias")
+		if err != nil {
+			return "", err
+		}
+		prefix := broadcomPrefix(string(data))
+		if prefix == "" {
+			continue
+		}
+		if selected != "" {
+			return "", errors.New("ambiguous Broadcom WLAN functions")
+		}
+		selected = prefix
+	}
+	if selected == "" {
+		return "", errors.New("no supported Broadcom WLAN function")
+	}
+	return selected, nil
+}
+
 func verifyHardware(sys *os.Root, country string) error {
 	modal, err := sys.ReadFile("class/net/wlan0/device/modalias")
 	driver, driverErr := sys.Readlink("class/net/wlan0/device/driver")
 	if err != nil || driverErr != nil || filepath.Base(driver) != "brcmfmac" ||
-		strings.TrimSpace(string(modal)) != "sdio:c00v02D0dA9BF" {
+		broadcomPrefix(string(modal)) == "" {
 		return errors.New("unsupported developer Wi-Fi radio")
 	}
 	ignoreExpected := "N"
