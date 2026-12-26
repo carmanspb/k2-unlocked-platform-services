@@ -44,6 +44,10 @@ func BroadcomFirmware(sys *os.Root) (string, error) {
 	}
 	selected := ""
 	for _, name := range names {
+		// Both SDIO functions can advertise the same class and device ID.
+		if !strings.HasSuffix(name, ":1") {
+			continue
+		}
 		data, err := sys.ReadFile("bus/sdio/devices/" + name + "/modalias")
 		if err != nil {
 			return "", err

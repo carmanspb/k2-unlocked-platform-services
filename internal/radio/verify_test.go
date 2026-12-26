@@ -191,7 +191,7 @@ func TestBroadcomFirmwareSelection(t *testing.T) {
 	for _, tc := range []struct{ first, second, want string }{
 		{"c00v02D0dA9A6", "c02v02D0dA9A6", "brcmfmac43430-sdio"},
 		{"c00v02D0dA9BF", "c02v02D0dA9BF", "brcmfmac43456-sdio"},
-		{"c00v02D0dA9BF", "c00v02D0dA9A6", ""},
+		{"c00v02D0dA9A6", "c00v02D0dA9A6", "brcmfmac43430-sdio"},
 		{"c00vFFFFdA9A6", "c02v02D0dA9A6", ""},
 	} {
 		for fn, alias := range map[string]string{"1": tc.first, "2": tc.second} {
@@ -203,5 +203,17 @@ func TestBroadcomFirmwareSelection(t *testing.T) {
 		if got != tc.want || (err != nil) != (tc.want == "") {
 			t.Errorf("%v: %q, %v", tc, got, err)
 		}
+	}
+	for _, name := range []string{"mmc1:0001:1", "mmc2:0001:1"} {
+		dir := "bus/sdio/devices/" + name
+		if err := os.MkdirAll(filepath.Join(sys.Name(), dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := sys.WriteFile(dir+"/modalias", []byte("sdio:c00v02D0dA9A6\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := BroadcomFirmware(sys); err == nil {
+		t.Fatal("accepted two matching cards")
 	}
 }
