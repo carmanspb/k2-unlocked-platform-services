@@ -114,6 +114,13 @@ func configureRadio(ctx context.Context, sys *os.Root, bundlePath, country, mac 
 	if err := verifyHardware(sys, country); err != nil {
 		return err
 	}
+	if err := configureLink(ctx, country, mac, run); err != nil {
+		return err
+	}
+	return Verify(ctx, sys, bundlePath, country, mac, expected, run)
+}
+
+func configureLink(ctx context.Context, country, mac string, run radioCommand) error {
 	for _, args := range [][]string{
 		{"ip", "link", "set", "dev", "wlan0", "down"},
 		{"ip", "link", "set", "dev", "wlan0", "address", mac},
@@ -127,5 +134,5 @@ func configureRadio(ctx context.Context, sys *os.Root, bundlePath, country, mac 
 	if err != nil || strings.TrimSpace(string(link)) != "Not connected." {
 		return errors.New("radio must be disconnected during preparation")
 	}
-	return Verify(ctx, sys, bundlePath, country, mac, expected, run)
+	return nil
 }
