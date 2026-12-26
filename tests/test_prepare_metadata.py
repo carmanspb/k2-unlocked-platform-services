@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -54,3 +55,28 @@ class PrepareMetadataTests(unittest.TestCase):
                     self.assertNotIn('--cache', args)
                     self.assertEqual(args[args.index('--baseline') + 1], '.service-baseline')
                     self.assertEqual('--force-rebuild' in args, force == 'true')
+
+    def test_release_rejects_stale_storage_layout(self):
+        repo = Path(__file__).resolve().parents[1]
+        workflow = (repo / '.github/workflows/prepare-release.yml').read_text()
+        step = workflow.split('      - name: Verify packaged storage layout\n', 1)[1]
+        script = step.split('        run: |\n', 1)[1].split('\n      - ', 1)[0]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = Path('services/k2-data-layout/layout-assembled.json')
+            (root / source).parent.mkdir(parents=True)
+            (root / source).write_bytes((repo / source).read_bytes())
+            layout = json.loads((root / source).read_text())
+            for stale in (False, True):
+                with self.subTest(stale=stale):
+                    if stale:
+                        layout['shared_directory_permissions'] = [
+                            entry for entry in layout['shared_directory_permissions']
+                            if entry['path'] != 'printer_data/gcodes'
+                        ]
+                        (root / 'layout.json').write_text(json.dumps(layout, indent=2) + '\n')
+                    with tarfile.open(root / 'k2-platform-services-linux-armv7.tar.gz', 'w:gz') as archive:
+                        archive.add(root / ('layout.json' if stale else source),
+                                    arcname='./etc/k2-unlocked/data-layout-assembled.json')
+                    result = subprocess.run(['bash', '-euc', script], cwd=root, capture_output=True)
+                    self.assertEqual(result.returncode, int(stale), result.stderr)

@@ -99,6 +99,8 @@ jobs:
         if: steps.changes.outputs.build == 'true'
         run: |
           python3 .github/scripts/package-services.py . --cache .service-cache
+          tar -xOf k2-platform-services-linux-armv7.tar.gz ./etc/k2-unlocked/data-layout-assembled.json \
+            | cmp services/k2-data-layout/layout-assembled.json -
           tar -xOf k2-platform-services-linux-armv7.tar.gz ./etc/init.d/k2-boot-cleanup \
             | cmp openrc/k2-boot-cleanup/init -
           tar -xOf k2-platform-services-linux-armv7.tar.gz ./etc/init.d/k2-timelapse | cmp openrc/k2-timelapse/init -

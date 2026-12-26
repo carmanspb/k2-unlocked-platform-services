@@ -310,3 +310,74 @@ func TestAssembledBridgeDirectoriesAreOptional(t *testing.T) {
 		t.Fatalf("excluded Bridge must not resolve its account: %+v, %v", plan, err)
 	}
 }
+
+func TestAssembledGcodePermissions(t *testing.T) {
+	const path = "printer_data/gcodes"
+	raw, err := os.ReadFile("layout-assembled.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var source manifest
+	if err := json.Unmarshal(raw, &source); err != nil {
+		t.Fatal(err)
+	}
+	// Keep the shipped shared paths, substituting host identities only after
+	// checking the printer's ownership contract.
+	account, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := user.LookupGroupId(strconv.Itoa(os.Getegid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, entry := range source.SharedPermissions {
+		if entry.Path == path && (entry.User != "root" || entry.Group != "klipper") {
+			t.Fatalf("unexpected G-code ownership: %+v", entry)
+		}
+		source.SharedPermissions[i].User = account.Username
+		source.SharedPermissions[i].Group = group.Name
+	}
+	var isolated manifest
+	if err := json.Unmarshal([]byte(`{"directories":[{"path":".k2-unlocked","mode":"0755"}]}`), &isolated); err != nil {
+		t.Fatal(err)
+	}
+	isolated.Shared, isolated.SharedPermissions = source.Shared, source.SharedPermissions
+	raw, err = json.Marshal(isolated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := parseLayout(raw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mount := t.TempDir()
+	root, err := os.OpenRoot(mount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := root.MkdirAll(path, 0755); err != nil {
+		t.Fatal(err)
+	}
+	const file = path + "/stock.gcode"
+	if err := root.WriteFile(file, []byte("G28\n"), 0444); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := repair(root, mount, os.Geteuid(), os.Getegid(), plan); err != nil {
+			t.Fatal(err)
+		}
+		info, err := root.Stat(path)
+		if err != nil || info.Mode()&(os.ModePerm|os.ModeSetgid) != os.ModeSetgid|0775 {
+			t.Fatalf("expected 2775 on shared G-code directory, got %v, %v", info, err)
+		}
+	}
+	info, err := root.Stat(file)
+	if err != nil || info.Mode().Perm() != 0444 {
+		t.Fatalf("stock file permissions changed: %v, %v", info, err)
+	}
+	if data, err := root.ReadFile(file); err != nil || string(data) != "G28\n" {
+		t.Fatalf("stock file changed: %q, %v", data, err)
+	}
+}

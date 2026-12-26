@@ -34,9 +34,12 @@ this minimal layout.
 }
 ```
 
-The assembled layout opts in to directory-only permission repair for the shared timelapse folder so Moonraker can write recordings.
-
 That link resolves to `/mnt/UDISK/printer_data/gcodes` on a default mount.
+
+The assembled layout repairs the shared G-code directory to `root:klipper` and
+the timelapse directory to `root:moonraker` on every boot. Both use mode
+`2775` so Moonraker can write new files. Existing files retain their permissions.
+
 For an image that runs [application settings](k2-application-settings.md),
 also declare its destination root and each parent directory needed by
 `settings.json`.

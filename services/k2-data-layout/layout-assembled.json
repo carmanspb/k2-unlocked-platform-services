@@ -152,6 +152,12 @@
   ],
   "shared_directory_permissions": [
     {
+      "path": "printer_data/gcodes",
+      "mode": "2775",
+      "user": "root",
+      "group": "klipper"
+    },
+    {
       "path": "printer_data/timelapse",
       "mode": "2775",
       "user": "root",
