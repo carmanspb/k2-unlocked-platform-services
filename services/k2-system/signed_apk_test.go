@@ -48,6 +48,21 @@ func TestDisposableSignedContainer(t *testing.T) {
 	if len(s.Packages) != 13 {
 		t.Fatal(s)
 	}
+	for _, feed := range []string{
+		"https://dev.k2unlocked.org/alpha/v2.0.4-alpha.1/armv7/Packages.adb",
+		"https://dev.k2unlocked.org/beta/v2.0.5-beta.1/armv7/Packages.adb",
+		"https://dev.k2unlocked.org/alpha/v2/armv7/Packages.adb",
+		"https://k2unlocked.org/apk/v1/armv7/Packages.adb",
+	} {
+		if err := os.WriteFile(p.repoFile(), []byte(feed+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		result, err := p.checkPackages(ctx)
+		if err != nil || len(result.(packageState).Packages) != 13 {
+			t.Fatal(feed, result, err)
+		}
+		s = result.(packageState)
+	}
 	index, err := os.ReadFile("/testfeed/Packages.adb")
 	if err != nil {
 		t.Fatal(err)

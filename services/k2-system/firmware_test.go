@@ -23,8 +23,8 @@ func TestFirmwareDecision(t *testing.T) {
 		version, platform, kernel string
 		want, bad                 bool
 	}{
-		{"0.3.0-beta.10", "1.0.0", "6.18-k2", false, false},
-		{"0.3.0-beta.10", "1.0.1", "6.18-k2", false, false},
+		{"0.3.0-beta.10", "1.0.0", "6.18-k2", true, false},
+		{"0.3.0-beta.10", "1.0.1", "6.18-k2", true, false},
 		{"0.3.0-beta.10", "1.0.0", "6.18-k2-new", true, false},
 		{"0.3.0-beta.10", "2.0.0", "6.18-k2", true, false},
 		{"0.3.0-beta.9", "1.0.1", "6.18-k2-new", false, false},
@@ -45,8 +45,9 @@ func TestFirmwareBaseChanges(t *testing.T) {
 		platform, kernel, alpine string
 		want, bad                bool
 	}{
-		{"2.0.2", "6.18-k2", "3.25.1", false, false},
-		{"2.1.0-beta.1", "6.18-k2", "3.25.1", false, false},
+		{"2.0.1", "6.18-k2", "3.25.1", false, false},
+		{"2.0.2", "6.18-k2", "3.25.1", true, false},
+		{"2.1.0-beta.1", "6.18-k2", "3.25.1", false, true},
 		{"3.0.0", "6.18-k2", "3.25.1", true, false},
 		{"2.0.1", "6.18-k2-new", "3.25.1", true, false},
 		{"2.0.1", "6.18-k2", "3.25.2", true, false},
@@ -135,8 +136,8 @@ func TestSignedFirmwareStage(t *testing.T) {
 		t.Fatal("malformed Alpine release", err)
 	}
 	write("etc/alpine-release", alpine+"\n")
-	if candidate, err := p.firmwareCandidate(ctx); err != nil || candidate.offer != nil {
-		t.Fatal("same Alpine release and Platform generation", candidate.offer, err)
+	if candidate, err := p.firmwareCandidate(ctx); err != nil || candidate.offer == nil {
+		t.Fatal("new testing firmware should be offered with same Alpine and kernel", candidate.offer, err)
 	}
 	write("etc/alpine-release", "3.25.1\n")
 	if _, apiErr := methods["firmware.check"](ctx, nil); apiErr != nil {
