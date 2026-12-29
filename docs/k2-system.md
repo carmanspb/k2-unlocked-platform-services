@@ -263,8 +263,17 @@ The publisher must serve `/firmware/latest.json` on k2unlocked.org or
 `/firmware/<channel>/latest.json` on the same site for alpha and beta.
 Sign the exact JSON bytes with RSA PKCS#1 v1.5 and SHA-256 using the key
 corresponding to the installed K2 APK public key. Serve the binary signature
-at the same URL with `.sig` appended. The client follows the installed feed's
-channel.
+at the same URL with `.sig` appended.
+
+Stable and beta installations check only their own channel. An alpha
+installation checks both alpha and beta and offers the highest eligible
+version newer than the installed firmware. A beta outranks an alpha with
+the same major, minor, and patch version, but not an alpha with a higher
+numeric version. An absent `latest.json` (HTTP 404) on either candidate
+channel for alpha means that channel has no published release. Signature
+or transport errors fail the check rather than silently choosing a lower
+release. A legacy alpha installation without an explicit firmware version
+still requires its own signed assembly metadata to establish its identity.
 
 Use unprefixed `version`, `platform` and full `kernel` strings. Include
 `firmware_sha256` for the existing `k2-unlocked-v<version>.zip` and
@@ -275,17 +284,23 @@ for the Platform handoff. Use lowercase hex. For printers without
 maps existing assembly-inputs.sha256 values to installed release versions.
 Unknown builds cannot stage an update.
 
-K2 System offers newer firmware when the Platform major, kernel release
-or Alpine Linux version changes. Platform 2.0.1 and 2.0.2 share the v2 APK
-feed. A change between those versions alone leaves the printer on that feed.
+For stable, a newer release warrants a full firmware update when the exact
+Platform version, kernel release, or Alpine Linux version changes. The
+stable APK feed remains scoped to the Platform major version. Testing
+channels publish a new firmware version only for a full image, so a newer
+eligible testing release can be offered even when those base versions match.
 
 Publish the target image's `/etc/alpine-release` as the signed `alpine` string
 (for example, `3.25.1`). K2 System compares it with the same file on the
-printer. If older metadata omits `alpine`, only the Platform major and kernel
-are compared.
+printer. If older metadata omits `alpine`, stable compares only Platform
+and kernel.
 
-The offer ID binds the entire signed document. Staging holds the APK lock,
-checks both downloads and publishes the files together under
+The offer ID binds the entire signed document. Staging and installation
+recheck the highest eligible signed release; a superseded ID is rejected.
+An alpha-to-beta upgrade is inferred from that release and rechecked
+before the RAM installer handoff. Neither checking nor staging changes
+the installed feed. Staging holds the APK lock, checks both downloads,
+and publishes the files together under
 `/mnt/UDISK/.k2-firmware-update`. The download limits are 384 MiB for the ZIP
 and 64 MiB for the installer, with 32 MiB of additional free space required.
 A different release cannot replace an existing staged folder.

@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -59,37 +60,41 @@ func TestFeedURLGeneratedShapes(t *testing.T) {
 func TestFirmwareChannels(t *testing.T) {
 	for _, tc := range []struct {
 		source, installed, target string
-		promote, want, bad        bool
+		want, bad                 bool
 	}{
-		{"alpha", "5.7.0-alpha.1", "5.7.0-alpha.2", false, true, false},
-		{"beta", "5.7.0-beta.1", "5.7.0-beta.2", false, true, false},
-		{"alpha", "5.7.0-alpha.2", "5.7.0-beta.1", false, false, true},
-		{"alpha", "5.7.0-alpha.2", "5.7.0-beta.1", true, true, false},
-		{"alpha", "5.8.0-alpha.1", "5.7.0-beta.5", true, false, false},
-		{"alpha", "5.7.0-alpha.2", "5.7.0-alpha.3", true, false, true},
-		{"alpha", "5.7.0-alpha.2", "5.7.0", true, false, true},
-		{"beta", "5.7.0-beta.1", "5.7.0-alpha.5", false, false, true},
-		{"beta", "5.7.0-beta.1", "5.7.0-beta.2", true, false, true},
-		{"stable", "5.6.0", "5.7.0-beta.1", true, false, true},
-		{"stable", "5.6.0", "5.7.0-beta.1", false, false, true},
-		{"stable", "5.6.0", "5.7.0", false, false, false},
-		{"stable", "5.7.0-beta.1", "5.7.0", false, false, true},
-		{"alpha", "5.6.0", "5.7.0-alpha.1", false, false, true},
-		{"alpha", "5.6.0", "5.7.0-beta.1", true, false, true},
-		{"beta", "5.7.0-beta.2", "5.7.0-beta.1", false, false, false},
+		{"alpha", "5.7.0-alpha.1", "5.7.0-alpha.2", true, false},
+		{"alpha", "5.7.0-alpha.99", "5.7.0-beta.1", true, false},
+		{"alpha", "5.7.0-alpha.1", "5.8.0-beta.1", true, false},
+		{"alpha", "5.8.0-alpha.1", "5.7.0-beta.5", false, false},
+		{"alpha", "5.7.0-alpha.2", "5.7.0-alpha.2", false, false},
+		{"alpha", "5.7.0-alpha.2", "5.7.0", false, true},
+		{"beta", "5.7.0-beta.1", "5.8.0-alpha.5", false, true},
+		{"beta", "5.7.0-beta.1", "5.7.0-beta.2", true, false},
+		{"beta", "5.7.0-beta.2", "5.7.0-beta.1", false, false},
+		{"stable", "5.6.0", "5.7.0-beta.1", false, true},
+		{"stable", "5.6.0", "5.7.0", false, false},
+		{"stable", "5.7.0-beta.1", "5.7.0", false, true},
+		{"alpha", "5.6.0", "5.7.0-alpha.1", false, true},
+		{"alpha", "5.6.0", "5.7.0-beta.1", false, true},
 	} {
 		r := firmwareRelease{Version: tc.target, Platform: "2.0.6", Kernel: "6.18-k2", Firmware: strings.Repeat("a", 64), Installer: strings.Repeat("b", 64)}
-		offer, err := r.offerFor(tc.source, tc.installed, "2.0.6", "6.18-k2", "", tc.promote)
-		if (offer != nil) != tc.want || (err != nil) != tc.bad || (offer != nil && offer.PromoteToBeta != tc.promote) {
+		offer, err := r.offer(tc.source, tc.installed, "2.0.6", "6.18-k2", "")
+		if (offer != nil) != tc.want || (err != nil) != tc.bad {
 			t.Fatalf("%+v: %v %v", tc, offer, err)
 		}
 	}
 }
 
-// Exercise signed normal/promotion metadata, public API checks/admission,
+type firmwareTransport func(*http.Request) (*http.Response, error)
+
+func (f firmwareTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+// Exercise signed alpha/beta selection, public API checks/admission,
 // stage payload hash verification and the same selection recheck used before
 // handoff. Temporary storage never mounts a device or invokes kexec.
-func TestSignedAlphaBetaPromotion(t *testing.T) {
+func TestSignedFirmwareChannelSelection(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -158,42 +163,50 @@ func TestSignedAlphaBetaPromotion(t *testing.T) {
 	methods := map[string]method{}
 	p.register(methods)
 	ctx := t.Context()
-	for name, want := range map[string]string{"firmware.check": alphaID, "firmware.check_beta": betaID} {
-		value, failure := methods[name](ctx, nil)
+	// Existing touchscreen clients request a single offer and submit only its
+	// signed ID (plus confirmation for install). No promotion UI or flag.
+	check := func(want string) {
+		t.Helper()
+		value, failure := methods["firmware.check"](ctx, nil)
 		if failure != nil {
-			t.Fatal(name, failure)
+			t.Fatal(failure)
 		}
 		state := value.(map[string]any)
 		offer := state["release"].(*firmwareOffer)
-		if !state["can_promote_to_beta"].(bool) || offer == nil || offer.ID != want || offer.PromoteToBeta != (name == "firmware.check_beta") {
-			t.Fatal(name, state)
+		if len(state) != 1 || (want == "" && offer != nil) ||
+			(want != "" && (offer == nil || offer.ID != want)) {
+			t.Fatalf("want %q: %v", want, state)
 		}
 	}
-	for _, tc := range []struct {
-		id      string
-		promote bool
-		code    string
-	}{
-		{betaID, false, "stale"},
-		{alphaID, true, "stale"},
-		{betaID, true, "storage"}, // selection admitted; no physical mount in this host test
+	checkFailed := func() {
+		t.Helper()
+		if _, failure := methods["firmware.check"](ctx, nil); failure == nil || failure.Code != "check_failed" {
+			t.Fatal("invalid check accepted", failure)
+		}
+	}
+	check(betaID) // Same numeric version: beta outranks even a higher alpha suffix.
+	if _, exists := methods["firmware.check_beta"]; exists {
+		t.Fatal("unneeded separate channel check")
+	}
+	for _, tc := range []struct{ id, code string }{
+		{alphaID, "stale"},  // A newer eligible beta superseded this alpha.
+		{betaID, "storage"}, // Admission passed; host test has no physical UDISK.
 	} {
-		for _, methodName := range []string{"firmware.stage", "firmware.install"} {
-			var raw []byte
-			if methodName == "firmware.install" {
-				raw, _ = json.Marshal(installRequest{ID: tc.id, Confirmed: true, PromoteToBeta: tc.promote})
-			} else {
-				raw, _ = json.Marshal(firmwareRequest{ID: tc.id, PromoteToBeta: tc.promote})
+		for _, name := range []string{"firmware.stage", "firmware.install"} {
+			// Exact public request shape used by the existing touchscreen.
+			body := fmt.Sprintf(`{"release_id":%q}`, tc.id)
+			if name == "firmware.install" {
+				body = fmt.Sprintf(`{"release_id":%q,"confirmed":true}`, tc.id)
 			}
-			_, failure := methods[methodName](ctx, raw)
+			_, failure := methods[name](ctx, json.RawMessage(body))
 			if failure == nil || failure.Code != tc.code {
-				t.Fatalf("%s %+v: %v", methodName, tc, failure)
+				t.Fatalf("%s %+v: %v", name, tc, failure)
 			}
 		}
 	}
-	req := firmwareRequest{ID: betaID, PromoteToBeta: true}
+	req := firmwareRequest{ID: betaID}
 	chosen, err := p.selectedFirmware(ctx, req)
-	if err != nil || chosen.offer == nil || !chosen.offer.PromoteToBeta {
+	if err != nil || chosen.offer == nil || !chosen.crossChannel {
 		t.Fatal(chosen.offer, err)
 	}
 	root, err := os.OpenRoot(t.TempDir())
@@ -208,43 +221,111 @@ func TestSignedAlphaBetaPromotion(t *testing.T) {
 	if err != nil || staged.ID != betaID {
 		t.Fatal(staged, err)
 	}
-	// After a successful signed download, explicit selection remains bound
-	// to the same metadata. No feed rewrite occurs before the new slot boots.
+	// The installed feed is never rewritten by check, stage or selection.
 	if _, err = p.selectedFirmware(ctx, req); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(p.repoFile()); err != nil || string(data) != alphaFeed {
 		t.Fatal("changed source feed", err)
 	}
-	put("beta", "5.7.0-beta.2")
+	betaNewID := put("beta", "5.7.0-beta.2")
+	check(betaNewID)
 	if _, err = p.selectedFirmware(ctx, req); err == nil {
-		t.Fatal("accepted superseded promotion")
+		t.Fatal("accepted superseded beta")
 	}
-	req.ID = put("beta", "5.7.0-beta.3")
-	write("etc/apk/k2-unlocked.repositories", "https://k2unlocked.org/apk/v2/armv7/Packages.adb\n")
-	if _, err = p.selectedFirmware(ctx, req); err == nil {
-		t.Fatal("accepted stable-to-beta promotion")
+	alphaNewID := put("alpha", "5.8.0-alpha.1")
+	check(alphaNewID) // Numeric version outranks a beta of a lower base.
+	if chosen, err = p.selectedFirmware(ctx, firmwareRequest{ID: alphaNewID}); err != nil || chosen.crossChannel {
+		t.Fatal("same-channel alpha selection", chosen, err)
 	}
-	write("etc/apk/k2-unlocked.repositories", alphaFeed)
-	write("etc/k2-unlocked/firmware-version", "5.8.0-alpha.1\n")
-	if _, err = p.selectedFirmware(ctx, req); err == nil {
+	if _, err = p.selectedFirmware(ctx, firmwareRequest{ID: betaNewID}); err == nil {
+		t.Fatal("accepted beta superseded by newer alpha")
+	}
+	betaNewID = put("beta", "5.8.0-beta.1")
+	check(betaNewID)
+	write("etc/k2-unlocked/firmware-version", "5.9.0-alpha.1\n")
+	check("") // Neither signed target is newer.
+	if _, err = p.selectedFirmware(ctx, firmwareRequest{ID: betaNewID}); err == nil {
 		t.Fatal("accepted downgrade")
 	}
+	write("etc/k2-unlocked/firmware-version", "5.7.0-alpha.1\n")
+
+	const alphaURL = "https://k2unlocked.org/firmware/alpha/latest.json"
+	const betaURL = "https://k2unlocked.org/firmware/beta/latest.json"
+	delete(files, betaURL)
+	delete(files, betaURL+".sig")
+	check(alphaNewID) // A not-yet-published beta is not an error for alpha.
+	betaNewID = put("beta", "5.8.0-beta.1")
+	delete(files, alphaURL)
+	delete(files, alphaURL+".sig")
+	check(betaNewID) // Explicit installed identity permits an alpha to follow beta.
+	delete(files, betaURL)
+	delete(files, betaURL+".sig")
+	check("") // Neither channel is published.
+	alphaNewID = put("alpha", "5.8.0-alpha.1")
+	betaNewID = put("beta", "5.8.0-beta.1")
+	files[betaURL+".sig"] = "bad signature"
+	checkFailed()
+	if _, err = p.selectedFirmware(ctx, firmwareRequest{ID: alphaNewID}); err == nil {
+		t.Fatal("fell back to a lower release after invalid signature")
+	}
+	betaNewID = put("beta", "5.8.0-beta.1")
+	delete(files, betaURL+".sig")
+	checkFailed() // Missing signature is not an absent publication.
+	betaNewID = put("beta", "5.8.0-beta.1")
+	http.DefaultTransport = firmwareTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() == betaURL {
+			return nil, errors.New("transport unavailable")
+		}
+		return files.RoundTrip(req)
+	})
+	checkFailed() // A failed request must not silently pick the lower alpha.
+	http.DefaultTransport = files
+	put("alpha", "5.8.0-beta.2")
+	checkFailed() // Authenticated metadata must match its own endpoint.
+	alphaNewID = put("alpha", "5.8.0-alpha.1")
+	files[alphaURL] += " "
+	checkFailed()
+	alphaNewID = put("alpha", "5.8.0-alpha.1")
+
+	// A legacy alpha build is resolved only by its own signed assembly map.
+	assembly := strings.Repeat("c", 64)
+	write("etc/k2-unlocked/assembly-inputs.sha256", assembly+"\n")
+	if err := os.Remove(filepath.Join(base, "etc/k2-unlocked/firmware-version")); err != nil {
+		t.Fatal(err)
+	}
+	metadata.Assemblies = map[string]string{assembly: "5.7.0-alpha.1"}
+	betaNewID = put("beta", "5.8.0-beta.1")
+	checkFailed() // Beta's signed map cannot establish installed alpha identity.
+	put("alpha", "5.8.0-alpha.1")
+	check(betaNewID)
+	delete(files, alphaURL)
+	delete(files, alphaURL+".sig")
+	checkFailed() // No own-channel assembly map means unknown installation.
+	metadata.Assemblies = nil
+
+	// Beta never follows alpha, even when alpha has a higher numeric base.
+	write("etc/apk/k2-unlocked.repositories", "https://dev.k2unlocked.org/beta/v2.0.6/armv7/Packages.adb\n")
+	write("etc/k2-unlocked/firmware-version", "5.7.0-beta.1\n")
+	alphaNewID = put("alpha", "5.9.0-alpha.1")
+	betaNewID = put("beta", "5.8.0-beta.1")
+	check(betaNewID)
+	files[alphaURL+".sig"] = "bad alpha signature"
+	check(betaNewID) // Not an eligible channel; must not fetch or validate it.
+	if _, err = p.selectedFirmware(ctx, firmwareRequest{ID: alphaNewID}); err == nil {
+		t.Fatal("accepted beta-to-alpha")
+	}
+	delete(files, betaURL)
+	checkFailed() // Beta's own channel keeps its ordinary 404 behavior.
+	betaNewID = put("beta", "5.8.0-beta.1")
 	write("etc/k2-unlocked/firmware-version", "5.6.0\n")
 	write("etc/apk/k2-unlocked.repositories", "https://k2unlocked.org/apk/v2/armv7/Packages.adb\n")
 	put("stable", "5.6.1")
-	value, failure := methods["firmware.check"](ctx, nil)
-	if failure != nil || value.(map[string]any)["release"].(*firmwareOffer) != nil {
-		t.Fatal("same stable base refresh offered", value, failure)
+	check("") // Existing same-base stable package feed remains authoritative.
+	if _, err = p.selectedFirmware(ctx, firmwareRequest{ID: betaNewID}); err == nil {
+		t.Fatal("accepted stable-to-beta")
 	}
 	metadata.Platform = "2.0.7"
 	exactID := put("stable", "5.6.2")
-	value, failure = methods["firmware.check"](ctx, nil)
-	if failure != nil || value.(map[string]any)["release"].(*firmwareOffer).ID != exactID {
-		t.Fatal("exact platform upgrade not offered", value, failure)
-	}
-	if _, failure = methods["firmware.check_beta"](ctx, nil); failure == nil {
-		t.Fatal("stable promotion check accepted")
-	}
-
+	check(exactID)
 }

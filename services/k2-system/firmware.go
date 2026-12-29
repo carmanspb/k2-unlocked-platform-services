@@ -34,12 +34,11 @@ type firmwareRelease struct {
 }
 
 type firmwareOffer struct {
-	Notes         string `json:"notes,omitempty"`
-	ID            string `json:"id"`
-	Version       string `json:"version"`
-	Platform      string `json:"platform"`
-	Kernel        string `json:"kernel"`
-	PromoteToBeta bool   `json:"promote_to_beta,omitempty"`
+	Notes    string `json:"notes,omitempty"`
+	ID       string `json:"id"`
+	Version  string `json:"version"`
+	Platform string `json:"platform"`
+	Kernel   string `json:"kernel"`
 }
 
 var firmwareVersion = regexp.MustCompile(`^v?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-(alpha|beta)\.([1-9][0-9]{0,8}))?$`)
@@ -70,21 +69,12 @@ func versionParts(version string) ([]int, string) {
 }
 
 func (r firmwareRelease) offer(channel, installed, platformVersion, kernel, alpine string) (*firmwareOffer, error) {
-	return r.offerFor(channel, installed, platformVersion, kernel, alpine, false)
-}
-
-func (r firmwareRelease) offerFor(channel, installed, platformVersion, kernel, alpine string, promote bool) (*firmwareOffer, error) {
 	next, targetChannel := versionParts(r.Version)
 	current, installedChannel := versionParts(installed)
-	expectedChannel := channel
-	if promote {
-		if channel != "alpha" {
-			return nil, invalidFirmware
-		}
-		expectedChannel = "beta"
-	}
+	allowedChannel := targetChannel == channel ||
+		(channel == "alpha" && targetChannel == "beta")
 	if next == nil || current == nil || strings.HasPrefix(r.Version, "v") ||
-		installedChannel != channel || targetChannel != expectedChannel ||
+		installedChannel != channel || !allowedChannel ||
 		!platformRelease.MatchString(platformVersion) || !platformRelease.MatchString(r.Platform) ||
 		!kernelRelease.MatchString(kernel) || !kernelRelease.MatchString(r.Kernel) ||
 		!firmwareHash.MatchString(r.Firmware) || !firmwareHash.MatchString(r.Installer) {
@@ -106,7 +96,7 @@ func (r firmwareRelease) offerFor(channel, installed, platformVersion, kernel, a
 	if channel == "stable" && r.Platform == platformVersion && r.Kernel == kernel && sameBase {
 		return nil, nil
 	}
-	return &firmwareOffer{Version: r.Version, Platform: r.Platform, Kernel: r.Kernel, PromoteToBeta: promote}, nil
+	return &firmwareOffer{Version: r.Version, Platform: r.Platform, Kernel: r.Kernel}, nil
 }
 
 func firmwareMetadata(feed string) (string, string) {
@@ -155,14 +145,10 @@ func fetchMetadata(ctx context.Context, url string, limit int64) ([]byte, error)
 }
 
 type verifiedFirmware struct {
-	offer            *firmwareOffer
-	release          firmwareRelease
-	raw, sig         []byte
-	canPromoteToBeta bool
-}
-
-func (p *platform) firmwareCandidate(ctx context.Context) (verifiedFirmware, error) {
-	return p.firmwareCandidateFor(ctx, false)
+	offer        *firmwareOffer
+	release      firmwareRelease
+	raw, sig     []byte
+	crossChannel bool
 }
 
 func signedFirmware(ctx context.Context, url string, key []byte) (firmwareRelease, []byte, []byte, error) {
@@ -179,28 +165,55 @@ func signedFirmware(ctx context.Context, url string, key []byte) (firmwareReleas
 	return release, raw, sig, err
 }
 
-func (p *platform) firmwareCandidateFor(ctx context.Context, promote bool) (verifiedFirmware, error) {
+// Alpha installations can follow either published testing channel. A missing
+// latest.json means that channel has no published release; a present document
+// with an invalid or missing signature must never be treated as absence.
+func missingFirmwareMetadata(err error) bool {
+	var response updateHTTPError
+	return errors.As(err, &response) &&
+		response.file == "latest.json" && response.status == http.StatusNotFound
+}
+
+func (p *platform) firmwareCandidate(ctx context.Context) (verifiedFirmware, error) {
 	var result verifiedFirmware
 	feed, err := p.feed()
 	if err != nil {
 		return result, err
 	}
 	channel, sourceURL := firmwareMetadata(feed)
-	url := sourceURL
-	if promote {
-		if channel != "alpha" {
-			return result, invalidFirmware
-		}
-		url = "https://k2unlocked.org/firmware/beta/latest.json"
-	}
 	key, err := os.ReadFile(filepath.Join(p.etc, "apk/keys/k2-unlocked.rsa.pub"))
 	if err != nil {
 		return result, err
 	}
-	release, raw, sig, err := signedFirmware(ctx, url, key)
-	if err != nil {
-		return result, err
+	type source struct{ channel, url string }
+	sources := []source{{channel, sourceURL}}
+	if channel == "alpha" {
+		sources = append(sources, source{"beta", "https://k2unlocked.org/firmware/beta/latest.json"})
 	}
+	var candidates []verifiedFirmware
+	var installedMetadata firmwareRelease
+	for _, source := range sources {
+		release, raw, sig, err := signedFirmware(ctx, source.url, key)
+		if err != nil {
+			if channel == "alpha" && missingFirmwareMetadata(err) {
+				continue
+			}
+			return result, err
+		}
+		// A valid signature alone cannot authorize a release published at
+		// the wrong channel endpoint.
+		if _, targetChannel := versionParts(release.Version); targetChannel != source.channel {
+			return result, invalidFirmware
+		}
+		if source.channel == channel {
+			installedMetadata = release
+		}
+		candidates = append(candidates, verifiedFirmware{
+			release: release, raw: raw, sig: sig,
+			crossChannel: source.channel != channel,
+		})
+	}
+
 	read := func(name string) (string, error) {
 		b, e := os.ReadFile(filepath.Join(p.etc, "k2-unlocked", name))
 		return strings.TrimSpace(string(b)), e
@@ -211,21 +224,14 @@ func (p *platform) firmwareCandidateFor(ctx context.Context, promote bool) (veri
 		if e != nil || !firmwareHash.MatchString(digest) {
 			return result, invalidFirmware
 		}
-		// Legacy images resolve their installed identity from their own
-		// channel's signed metadata, not the prospective promotion target.
-		source := release
-		if promote {
-			source, _, _, err = signedFirmware(ctx, sourceURL, key)
-			if err != nil {
-				return result, err
-			}
-			if _, sourceChannel := versionParts(source.Version); sourceChannel != channel {
-				return result, invalidFirmware
-			}
-		}
-		version = source.Assemblies[digest]
+		// Resolve a legacy image only from its own channel's signed
+		// assembly mapping, never from a prospective upgrade target.
+		version = installedMetadata.Assemblies[digest]
 	} else if err != nil {
 		return result, err
+	}
+	if _, installedChannel := versionParts(version); installedChannel != channel {
+		return result, invalidFirmware
 	}
 	osRelease, err := os.ReadFile(filepath.Join(filepath.Dir(p.etc), "usr/lib/os-release"))
 	if err != nil {
@@ -242,40 +248,46 @@ func (p *platform) firmwareCandidateFor(ctx context.Context, promote bool) (veri
 		return result, err
 	}
 	var alpine string
-	if release.Alpine != nil {
-		data, err := os.ReadFile(filepath.Join(p.etc, "alpine-release"))
-		if err != nil {
-			return result, err
+	for _, candidate := range candidates {
+		if candidate.release.Alpine != nil {
+			data, err := os.ReadFile(filepath.Join(p.etc, "alpine-release"))
+			if err != nil {
+				return result, err
+			}
+			alpine = strings.TrimSpace(string(data))
+			break
 		}
-		alpine = strings.TrimSpace(string(data))
 	}
-	offer, err := release.offerFor(channel, version, platformVersion, strings.TrimSpace(string(kernel)), alpine, promote)
-	if err != nil {
-		return result, err
-	}
-	if offer != nil {
+	var best []int
+	for _, candidate := range candidates {
+		release := candidate.release
+		offer, err := release.offer(channel, version, platformVersion, strings.TrimSpace(string(kernel)), alpine)
+		if err != nil {
+			return verifiedFirmware{}, err
+		}
+		if offer == nil {
+			continue
+		}
+		parts, _ := versionParts(release.Version)
+		if best != nil && slices.Compare(parts, best) <= 0 {
+			continue
+		}
 		if encoded, e := json.Marshal(release.Notes); e == nil && len(encoded) < 48000 {
 			offer.Notes = release.Notes
 		}
-		offer.ID = fmt.Sprintf("%x", sha256.Sum256(raw))
+		offer.ID = fmt.Sprintf("%x", sha256.Sum256(candidate.raw))
+		candidate.offer = offer
+		result, best = candidate, parts
 	}
-	return verifiedFirmware{offer: offer, release: release, raw: raw, sig: sig, canPromoteToBeta: channel == "alpha"}, nil
+	return result, nil
 }
 
 func (p *platform) checkFirmware(ctx context.Context) (any, error) {
-	return p.checkFirmwareFor(ctx, false)
-}
-
-func (p *platform) checkBetaFirmware(ctx context.Context) (any, error) {
-	return p.checkFirmwareFor(ctx, true)
-}
-
-func (p *platform) checkFirmwareFor(ctx context.Context, promote bool) (any, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	verified, err := p.firmwareCandidateFor(ctx, promote)
+	verified, err := p.firmwareCandidate(ctx)
 	if err != nil {
 		return nil, updateCheckError("Firmware", err)
 	}
-	return map[string]any{"release": verified.offer, "can_promote_to_beta": verified.canPromoteToBeta}, nil
+	return map[string]any{"release": verified.offer}, nil
 }

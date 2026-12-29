@@ -18,9 +18,8 @@ import (
 )
 
 type installRequest struct {
-	ID            string `json:"release_id"`
-	Confirmed     bool   `json:"confirmed"`
-	PromoteToBeta bool   `json:"promote_to_beta,omitempty"`
+	ID        string `json:"release_id"`
+	Confirmed bool   `json:"confirmed"`
 }
 
 func (j *firmwareJob) active() bool {
@@ -53,7 +52,7 @@ func (p *platform) installFirmware(ctx context.Context, r installRequest) (any, 
 	if !r.Confirmed {
 		return nil, operationError{"invalid_params", "Confirm installation on the printer."}
 	}
-	return p.beginFirmware(ctx, firmwareRequest{ID: r.ID, PromoteToBeta: r.PromoteToBeta}, true)
+	return p.beginFirmware(ctx, firmwareRequest{ID: r.ID}, true)
 }
 
 // Read exactly the first regular member. Never unpack arbitrary paths or
