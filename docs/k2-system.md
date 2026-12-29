@@ -297,8 +297,8 @@ and kernel.
 
 The offer ID binds the entire signed document. Staging and installation
 recheck the highest eligible signed release; a superseded ID is rejected.
-An alpha-to-beta upgrade is inferred from that release and rechecked
-before the RAM installer handoff. Neither checking nor staging changes
+For an alpha installation, the worker rechecks both candidate channels
+after a download and before the RAM installer handoff. Neither checking nor staging changes
 the installed feed. Staging holds the APK lock, checks both downloads,
 and publishes the files together under
 `/mnt/UDISK/.k2-firmware-update`. The download limits are 384 MiB for the ZIP

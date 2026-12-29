@@ -145,10 +145,10 @@ func fetchMetadata(ctx context.Context, url string, limit int64) ([]byte, error)
 }
 
 type verifiedFirmware struct {
-	offer        *firmwareOffer
-	release      firmwareRelease
-	raw, sig     []byte
-	crossChannel bool
+	offer         *firmwareOffer
+	release       firmwareRelease
+	raw, sig      []byte
+	sourceChannel string
 }
 
 func signedFirmware(ctx context.Context, url string, key []byte) (firmwareRelease, []byte, []byte, error) {
@@ -210,7 +210,7 @@ func (p *platform) firmwareCandidate(ctx context.Context) (verifiedFirmware, err
 		}
 		candidates = append(candidates, verifiedFirmware{
 			release: release, raw: raw, sig: sig,
-			crossChannel: source.channel != channel,
+			sourceChannel: channel,
 		})
 	}
 

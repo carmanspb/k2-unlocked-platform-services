@@ -83,7 +83,7 @@ func (p *platform) stagedFirmware(root *os.Root) (firmwareProgress, error) {
 }
 
 // Bind the selected ID to the latest eligible signed release, at admission
-// and again before handing off a cross-channel upgrade.
+// and again before handing off an upgrade from alpha.
 func (p *platform) selectedFirmware(ctx context.Context, req firmwareRequest) (verifiedFirmware, error) {
 	candidate, err := p.firmwareCandidate(ctx)
 	if err != nil || candidate.offer == nil || candidate.offer.ID != req.ID {
@@ -149,9 +149,9 @@ func (p *platform) beginFirmware(ctx context.Context, req firmwareRequest, insta
 		}
 		if install {
 			p.firmware.set(req.ID, "preparing")
-			// A cross-channel upgrade is inferred from signed metadata.
-			// Recheck eligibility after any lengthy download.
-			if candidate.crossChannel {
+			// An alpha installation tracks both channels, so either may
+			// supersede the selected release during a lengthy download.
+			if candidate.sourceChannel == "alpha" {
 				_, err := p.selectedFirmware(work, req)
 				if err != nil {
 					p.firmware.set(req.ID, "failed")

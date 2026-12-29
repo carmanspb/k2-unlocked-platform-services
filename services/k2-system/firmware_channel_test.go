@@ -206,7 +206,8 @@ func TestSignedFirmwareChannelSelection(t *testing.T) {
 	}
 	req := firmwareRequest{ID: betaID}
 	chosen, err := p.selectedFirmware(ctx, req)
-	if err != nil || chosen.offer == nil || !chosen.crossChannel {
+	if err != nil || chosen.offer == nil || chosen.sourceChannel != "alpha" ||
+		chosen.release.Version != "5.7.0-beta.1" {
 		t.Fatal(chosen.offer, err)
 	}
 	root, err := os.OpenRoot(t.TempDir())
@@ -235,14 +236,32 @@ func TestSignedFirmwareChannelSelection(t *testing.T) {
 	}
 	alphaNewID := put("alpha", "5.8.0-alpha.1")
 	check(alphaNewID) // Numeric version outranks a beta of a lower base.
-	if chosen, err = p.selectedFirmware(ctx, firmwareRequest{ID: alphaNewID}); err != nil || chosen.crossChannel {
+	alphaReq := firmwareRequest{ID: alphaNewID}
+	if chosen, err = p.selectedFirmware(ctx, alphaReq); err != nil ||
+		chosen.sourceChannel != "alpha" || chosen.release.Version != "5.8.0-alpha.1" {
 		t.Fatal("same-channel alpha selection", chosen, err)
+	}
+	alphaRoot, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer alphaRoot.Close()
+	if err = chosen.stage(ctx, alphaRoot); err != nil {
+		t.Fatal(err)
+	}
+	if staged, err := p.stagedFirmware(alphaRoot); err != nil || staged.ID != alphaNewID {
+		t.Fatal(staged, err)
 	}
 	if _, err = p.selectedFirmware(ctx, firmwareRequest{ID: betaNewID}); err == nil {
 		t.Fatal("accepted beta superseded by newer alpha")
 	}
 	betaNewID = put("beta", "5.8.0-beta.1")
 	check(betaNewID)
+	// The same post-download admission check must reject a staged alpha
+	// when beta advances, rather than substitute a different signed image.
+	if _, err = p.selectedFirmware(ctx, alphaReq); err == nil {
+		t.Fatal("accepted staged alpha superseded by beta")
+	}
 	write("etc/k2-unlocked/firmware-version", "5.9.0-alpha.1\n")
 	check("") // Neither signed target is newer.
 	if _, err = p.selectedFirmware(ctx, firmwareRequest{ID: betaNewID}); err == nil {
