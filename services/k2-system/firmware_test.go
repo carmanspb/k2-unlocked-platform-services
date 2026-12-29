@@ -72,10 +72,11 @@ func (f firmwareFiles) RoundTrip(req *http.Request) (*http.Response, error) {
 		return localPrinterTransport.RoundTrip(req)
 	}
 	body, ok := f[req.URL.String()]
+	status := http.StatusOK
 	if !ok {
-		return nil, invalidFirmware
+		status = http.StatusNotFound
 	}
-	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}, nil
+	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}, nil
 }
 
 func TestSignedFirmwareStage(t *testing.T) {

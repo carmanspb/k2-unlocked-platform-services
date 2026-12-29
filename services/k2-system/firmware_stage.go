@@ -21,8 +21,7 @@ import (
 const firmwareFolder = ".k2-firmware-update"
 
 type firmwareRequest struct {
-	ID            string `json:"release_id"`
-	PromoteToBeta bool   `json:"promote_to_beta,omitempty"`
+	ID string `json:"release_id"`
 }
 type firmwareProgress struct {
 	ID    string `json:"release_id,omitempty"`
@@ -83,10 +82,10 @@ func (p *platform) stagedFirmware(root *os.Root) (firmwareProgress, error) {
 	return firmwareProgress{ID: fmt.Sprintf("%x", sha256.Sum256(raw)), Stage: "staged"}, nil
 }
 
-// Bind an explicit selection to the signed release in its allowed channel,
-// both at admission and before handing off an explicit promotion.
+// Bind the selected ID to the latest eligible signed release, at admission
+// and again before handing off an upgrade from alpha.
 func (p *platform) selectedFirmware(ctx context.Context, req firmwareRequest) (verifiedFirmware, error) {
-	candidate, err := p.firmwareCandidateFor(ctx, req.PromoteToBeta)
+	candidate, err := p.firmwareCandidate(ctx)
 	if err != nil || candidate.offer == nil || candidate.offer.ID != req.ID {
 		return verifiedFirmware{}, operationError{"stale", "Check for firmware updates again."}
 	}
@@ -150,9 +149,9 @@ func (p *platform) beginFirmware(ctx context.Context, req firmwareRequest, insta
 		}
 		if install {
 			p.firmware.set(req.ID, "preparing")
-			// Promotion is a deliberate departure from the installed channel.
-			// Recheck its signed target and source after any lengthy download.
-			if req.PromoteToBeta {
+			// An alpha installation tracks both channels, so either may
+			// supersede the selected release during a lengthy download.
+			if candidate.sourceChannel == "alpha" {
 				_, err := p.selectedFirmware(work, req)
 				if err != nil {
 					p.firmware.set(req.ID, "failed")
