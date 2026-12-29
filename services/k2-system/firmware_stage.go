@@ -21,7 +21,8 @@ import (
 const firmwareFolder = ".k2-firmware-update"
 
 type firmwareRequest struct {
-	ID string `json:"release_id"`
+	ID            string `json:"release_id"`
+	PromoteToBeta bool   `json:"promote_to_beta,omitempty"`
 }
 type firmwareProgress struct {
 	ID    string `json:"release_id,omitempty"`
@@ -82,6 +83,16 @@ func (p *platform) stagedFirmware(root *os.Root) (firmwareProgress, error) {
 	return firmwareProgress{ID: fmt.Sprintf("%x", sha256.Sum256(raw)), Stage: "staged"}, nil
 }
 
+// Bind an explicit selection to the signed release in its allowed channel,
+// both at admission and before handing off an explicit promotion.
+func (p *platform) selectedFirmware(ctx context.Context, req firmwareRequest) (verifiedFirmware, error) {
+	candidate, err := p.firmwareCandidateFor(ctx, req.PromoteToBeta)
+	if err != nil || candidate.offer == nil || candidate.offer.ID != req.ID {
+		return verifiedFirmware{}, operationError{"stale", "Check for firmware updates again."}
+	}
+	return candidate, nil
+}
+
 func (p *platform) stageFirmware(ctx context.Context, req firmwareRequest) (any, error) {
 	return p.beginFirmware(ctx, req, false)
 }
@@ -111,9 +122,9 @@ func (p *platform) beginFirmware(ctx context.Context, req firmwareRequest, insta
 			return nil, err
 		}
 	}
-	candidate, err := p.firmwareCandidate(ctx)
-	if err != nil || candidate.offer == nil || candidate.offer.ID != req.ID {
-		return nil, operationError{"stale", "Check for firmware updates again."}
+	candidate, err := p.selectedFirmware(ctx, req)
+	if err != nil {
+		return nil, err
 	}
 	root, err := udisk.Open(p.mount, p.device)
 	if err != nil {
@@ -139,6 +150,15 @@ func (p *platform) beginFirmware(ctx context.Context, req firmwareRequest, insta
 		}
 		if install {
 			p.firmware.set(req.ID, "preparing")
+			// Promotion is a deliberate departure from the installed channel.
+			// Recheck its signed target and source after any lengthy download.
+			if req.PromoteToBeta {
+				_, err := p.selectedFirmware(work, req)
+				if err != nil {
+					p.firmware.set(req.ID, "failed")
+					return
+				}
+			}
 			if err := p.handoff(work, root, candidate); err != nil {
 				p.firmware.set(req.ID, "failed")
 			}
