@@ -261,8 +261,31 @@ package setting never starts a firmware installation.
 | `firmware.install` | Reviewed `release_id` and `confirmed: true` | Download or reuse matching verified files, then boot the RAM installer |
 | `firmware.status` | None | Release ID and stage (empty, downloading, staged, preparing, restarting, confirming, complete or failed); both channels when storage and feed are available |
 
-The publisher must serve `/firmware/latest.json` on k2unlocked.org or
-`/firmware/<channel>/latest.json` on the same site for alpha and beta.
+The default stable metadata URL is
+`https://k2unlocked.org/firmware/latest.json`. Testing metadata is served
+at `https://dev.k2unlocked.org/firmware/<channel>/latest.json`.
+
+The service reads distribution endpoint settings from
+`/etc/conf.d/k2-system`. Existing installations without these entries
+use the same defaults.
+
+| Setting | Default |
+| --- | --- |
+| `apk_stable_base_url` | `https://k2unlocked.org/apk` |
+| `apk_alpha_base_url` | `https://dev.k2unlocked.org/alpha` |
+| `apk_beta_base_url` | `https://dev.k2unlocked.org/beta` |
+| `firmware_stable_url` | `https://k2unlocked.org/firmware/latest.json` |
+| `firmware_alpha_url` | `https://dev.k2unlocked.org/firmware/alpha/latest.json` |
+| `firmware_beta_url` | `https://dev.k2unlocked.org/firmware/beta/latest.json` |
+
+The APK URL retains the installed channel and Platform version from
+`/etc/apk/k2-unlocked.repositories`, including legacy major-only paths.
+Changing the firmware preference does not change the APK channel or rewrite
+the repository file. Endpoints must use HTTPS, without credentials,
+queries or fragments. Each metadata URL must end in `latest.json`.
+Settings take effect on service restart. Full firmware upgrades use the
+new image's configuration and preserve the separate channel preference.
+
 Sign the exact JSON bytes with RSA PKCS#1 v1.5 and SHA-256 using the key
 corresponding to the installed K2 APK public key. Serve the binary signature
 at the same URL with `.sig` appended.

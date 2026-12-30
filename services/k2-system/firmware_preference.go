@@ -65,7 +65,7 @@ func (p *platform) firmwareChannelState() (firmwareChannels, error) {
 	if err != nil {
 		return firmwareChannels{}, err
 	}
-	installed, _ := firmwareMetadata(feed)
+	installed, _ := p.updateSettings().installedFeed(feed)
 	root, err := p.openFirmwarePreference()
 	if err != nil {
 		return firmwareChannels{}, err
@@ -96,7 +96,7 @@ func (p *platform) firmwareChannelSet(_ context.Context, input struct {
 	if err != nil {
 		return nil, err
 	}
-	installed, _ := firmwareMetadata(feed)
+	installed, _ := p.updateSettings().installedFeed(feed)
 	root, err := p.openFirmwarePreference()
 	if err != nil {
 		return nil, err

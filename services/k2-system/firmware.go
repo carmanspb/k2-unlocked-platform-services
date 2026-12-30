@@ -98,21 +98,6 @@ func (r firmwareRelease) offer(preferred, installed, platformVersion, kernel, al
 	return &firmwareOffer{Version: r.Version, Platform: r.Platform, Kernel: r.Kernel}, nil
 }
 
-func firmwareMetadata(feed string) (string, string) {
-	if strings.HasPrefix(feed, "https://k2unlocked.org/apk/") {
-		return "stable", firmwareEndpoint("stable")
-	}
-	channel := strings.Split(strings.TrimPrefix(feed, "https://dev.k2unlocked.org/"), "/")[0]
-	return channel, firmwareEndpoint(channel)
-}
-
-func firmwareEndpoint(channel string) string {
-	if channel == "stable" {
-		return "https://k2unlocked.org/firmware/latest.json"
-	}
-	return "https://k2unlocked.org/firmware/" + channel + "/latest.json"
-}
-
 func verifyFirmware(raw, sig, key []byte) (firmwareRelease, error) {
 	var release firmwareRelease
 	block, _ := pem.Decode(key)
@@ -220,7 +205,7 @@ func (p *platform) firmwareCandidateFor(ctx context.Context, channels firmwareCh
 		if !eligible && !ownLegacy {
 			continue
 		}
-		url := firmwareEndpoint(source)
+		url := p.updateSettings().firmwareURL(source)
 		release, raw, sig, err := signedFirmware(ctx, url, key)
 		if err != nil {
 			// An unpublished optional channel is not a broken signature.

@@ -228,7 +228,8 @@ func (p *platform) startPackages(ctx context.Context, a startPackages) (any, err
 	}
 	// The inherited flock survives the OpenRC restart of k2-system. Do not
 	// inherit the control socket, logger pipes, session or request deadline.
-	cmd := exec.Command("/proc/self/exe", "-package-worker", "-runtime", p.runtime, "-etc", p.etc, "-mount", p.mount, "-udisk-device", p.device, "-moonraker", p.moonraker)
+	args := []string{"-package-worker", "-runtime", p.runtime, "-etc", p.etc, "-mount", p.mount, "-udisk-device", p.device, "-moonraker", p.moonraker}
+	cmd := exec.Command("/proc/self/exe", append(args, p.updateSettings().args()...)...)
 	cmd.ExtraFiles = []*os.File{lock}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err = cmd.Start(); err != nil {

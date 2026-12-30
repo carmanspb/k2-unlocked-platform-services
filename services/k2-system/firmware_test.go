@@ -119,7 +119,7 @@ func TestSignedFirmwareStage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const meta = "https://k2unlocked.org/firmware/beta/latest.json"
+	const meta = "https://dev.k2unlocked.org/firmware/beta/latest.json"
 	const assets = "https://github.com/carmanspb/k2-unlocked/releases/download/v0.4.0-beta.1/"
 	files := firmwareFiles{meta: string(raw), meta + ".sig": string(sig), assets + "k2-unlocked-v0.4.0-beta.1.zip": "zip", assets + "updater.cpio.gz": "bad"}
 	old := http.DefaultTransport

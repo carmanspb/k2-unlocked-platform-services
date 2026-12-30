@@ -184,6 +184,7 @@ func run() error {
 	factory := flag.String("factory-device", "/dev/mmcblk0", "factory eMMC block device")
 	fallback := flag.String("hostname-file", "/etc/hostname", "hostname fallback file")
 	var platform platform
+	platform.endpoints.flags(flag.CommandLine)
 	worker := flag.Bool("package-worker", false, "apply an accepted K2 package transaction")
 	flag.StringVar(&platform.usbMount, "usb-mount", "/mnt/exUDISK", "managed USB mount point")
 	flag.StringVar(&platform.mount, "mount", udisk.Mount, "UDISK mount")
@@ -203,6 +204,9 @@ func run() error {
 	approved := flag.String("services", "", "comma-separated services on the system API")
 	moonrakerApproved := flag.String("moonraker-services", "", "comma-separated services on the Moonraker API")
 	flag.Parse()
+	if err := platform.endpoints.validate(); err != nil {
+		return err
+	}
 	if *worker {
 		return platform.packageWorker()
 	}
