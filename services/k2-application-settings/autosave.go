@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
@@ -206,20 +207,45 @@ func preservePrinterSettings(name string, old, bundled []byte) ([]byte, error) {
 }
 
 // The RAM updater supplies the target model's template and streams the verified
-// live file. Empty output means the normal first-boot defaults are sufficient.
-func mergeFirmwarePrinter(input io.Reader, output io.Writer, path string) error {
+// archived file. Empty output means the normal first-boot defaults suffice.
+func mergeFirmwareSettings(input io.Reader, output io.Writer, name, path string) error {
+	switch name {
+	case "printer.cfg", "printer-overrides.cfg", "cartographer.cfg":
+	default:
+		return errors.New("unsupported firmware settings filename")
+	}
+	if path == "" {
+		return errors.New("missing firmware settings template")
+	}
 	old, err := io.ReadAll(io.LimitReader(input, maxDefault+1))
 	if err != nil || len(old) > maxDefault {
-		return errors.New("cannot read live printer.cfg within size limit")
+		return fmt.Errorf("cannot read archived %s within size limit", name)
 	}
-	template, err := os.ReadFile(path)
-	if err != nil || len(template) == 0 || len(template) > maxDefault || bytes.Contains(template, []byte("#*#")) {
-		return errors.New("invalid firmware printer template")
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return fmt.Errorf("invalid firmware %s template: %w", name, err)
 	}
-	merged, err := preserveAutoSave(old, template)
+	defer root.Close()
+	template, err := bootfile.Read(root, filepath.Base(path), maxDefault, false)
+	if err != nil || len(template) == 0 || bytes.Contains(template, []byte("#*#")) ||
+		!utf8.Valid(template) || bytes.IndexByte(template, 0) >= 0 {
+		return fmt.Errorf("invalid firmware %s template", name)
+	}
+	merged, err := preservePrinterSettings(name, old, template)
 	if err != nil || bytes.Equal(merged, template) {
 		return err
 	}
-	_, err = output.Write(merged)
+	if len(merged) > maxDefault {
+		return fmt.Errorf("merged firmware %s exceeds the size limit", name)
+	}
+	n, err := output.Write(merged)
+	if err == nil && n != len(merged) {
+		err = io.ErrShortWrite
+	}
 	return err
+}
+
+// Retain the legacy RAM updater interface for older firmware bundles.
+func mergeFirmwarePrinter(input io.Reader, output io.Writer, path string) error {
+	return mergeFirmwareSettings(input, output, "printer.cfg", path)
 }
