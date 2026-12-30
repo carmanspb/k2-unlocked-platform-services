@@ -81,12 +81,18 @@ The model changes only the source.
 
 ## Firmware upgrades
 
-The RAM updater runs `k2-application-settings -merge-printer <template>`
-with the live printer file on standard input. It reads no device settings
-and writes only the merged file to standard output. Empty output means
-there was no saved calibration. A failed merge stops the upgrade before
-partition writes. This mode carries over only the Klipper autosave block.
-The full backup retains the original file and custom settings.
+The RAM updater can run `k2-application-settings -merge-settings <filename>
+-merge-template <template>` with a verified archived printer file on standard
+input. The supported filenames are `printer.cfg`, `printer-overrides.cfg` and
+`cartographer.cfg`. The same preservation rules as Config APK updates apply:
+Klipper autosave, supported hardware selections and the editable Cartographer
+geometry. Arbitrary custom settings remain in the full backup.
+
+The helper reads no device settings and writes only merged file bytes to
+standard output. Empty output means the target defaults are sufficient. An
+invalid template, oversized input or malformed SAVE_CONFIG block results in
+an error. The legacy `-merge-printer <template>` interface remains available
+for older firmware bundles and merges only `printer.cfg`.
 
 ## Configuration backups
 

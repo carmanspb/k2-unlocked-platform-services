@@ -204,9 +204,26 @@ func run() error {
 	mount := flag.String("mount", udisk.Mount, "UDISK mount")
 	device := flag.String("device", udisk.Device, "expected UDISK block device")
 	merge := flag.String("merge-printer", "", "merge stdin calibration into a firmware printer template")
+	mergeSettings := flag.String("merge-settings", "", "merge supported settings from stdin for printer.cfg, printer-overrides.cfg or cartographer.cfg")
+	mergeTemplate := flag.String("merge-template", "", "target model template for -merge-settings")
 	flag.Parse()
-	if *merge != "" {
-		return mergeFirmwarePrinter(os.Stdin, os.Stdout, *merge)
+	mergeLegacy, mergeManaged := false, false
+	flag.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "merge-printer":
+			mergeLegacy = true
+		case "merge-settings", "merge-template":
+			mergeManaged = true
+		}
+	})
+	if mergeManaged || mergeLegacy {
+		if flag.NArg() != 0 || (mergeManaged && mergeLegacy) {
+			return errors.New("choose exactly one firmware settings merge mode")
+		}
+		if mergeLegacy {
+			return mergeFirmwarePrinter(os.Stdin, os.Stdout, *merge)
+		}
+		return mergeFirmwareSettings(os.Stdin, os.Stdout, *mergeSettings, *mergeTemplate)
 	}
 
 	model, err := modelAt(*socket)
