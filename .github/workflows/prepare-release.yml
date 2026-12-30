@@ -37,6 +37,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
+      actions: read
     outputs:
       source-sha: ${{ steps.source.outputs.release-sha }}
       selected-source-sha: ${{ steps.source.outputs.sha }}
