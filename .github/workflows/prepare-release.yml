@@ -38,7 +38,8 @@ jobs:
       contents: write
       pull-requests: read
     outputs:
-      source-sha: ${{ steps.source.outputs.sha }}
+      source-sha: ${{ steps.source.outputs.release-sha }}
+      selected-source-sha: ${{ steps.source.outputs.sha }}
       source-branch: ${{ steps.source.outputs.branch }}
       source-artifact-id: ${{ steps.source-artifact.outputs.artifact-id }}
       tag: ${{ steps.baseline.outputs.release-required == 'false' && steps.baseline.outputs.tag || steps.channel.outputs.tag }}
@@ -59,6 +60,7 @@ jobs:
         env:
           CHANNEL: ${{ inputs.channel }}
           SOURCE_SHA: ${{ steps.identity.outputs.source-sha }}
+          RELEASE_SHA: ${{ steps.identity.outputs.release-sha }}
           SOURCE_BRANCH: ${{ steps.identity.outputs.source-branch }}
           WORKFLOW_SHA: ${{ steps.identity.outputs.workflow-sha }}
           WORKFLOW_REF: ${{ steps.identity.outputs.workflow-ref }}
@@ -68,11 +70,17 @@ jobs:
           if [[ "$CHANNEL" == stable ]]; then expected=main; fi
           [[ "$GITHUB_REF" == refs/heads/main && "$WORKFLOW_REF" == main ]]
           [[ "$SOURCE_BRANCH" == "$expected" && "$WORKFLOW_SHA" == "$GITHUB_SHA" ]]
-          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          if [[ "$CHANNEL" == stable ]]; then [[ "$SOURCE_SHA" == "$WORKFLOW_SHA" ]]; fi
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$CHANNEL" == stable ]]; then
+            [[ "$SOURCE_SHA" == "$WORKFLOW_SHA" ]]
+            git merge-base --is-ancestor "$RELEASE_SHA" "$SOURCE_SHA"
+          else
+            [[ "$SOURCE_SHA" == "$RELEASE_SHA" ]]
+          fi
           [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
           echo "branch=$SOURCE_BRANCH" >> "$GITHUB_OUTPUT"
           echo "sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+          echo "release-sha=$RELEASE_SHA" >> "$GITHUB_OUTPUT"
           python3 - <<'PYCODE'
           import os, re, subprocess
           tags = subprocess.check_output(['git', 'tag', '--list'], text=True).splitlines()
@@ -100,7 +108,7 @@ jobs:
         id: baseline
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          SOURCE_SHA: ${{ steps.source.outputs.release-sha }}
           CHANNEL: ${{ inputs.channel }}
         run: |
           python3 .github/scripts/service-channel-baseline.py --repository "$GITHUB_REPOSITORY" \
@@ -117,6 +125,7 @@ jobs:
         uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@main
         with:
           include-drafts: 'true'
+          source-sha: ${{ steps.source.outputs.release-sha }}
           change-path: services internal openrc go.mod go.sum .github/scripts/package-services.py :(exclude)**/*_test.go :(exclude)**/*.md
       - name: Select aggregate release channel
         if: steps.baseline.outputs.release-required == 'true'
@@ -151,7 +160,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ needs.select.outputs.source-sha }}
+          ref: ${{ needs.select.outputs.selected-source-sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@v5
@@ -188,9 +197,10 @@ jobs:
           python3 .release-tools/scripts/collect_release_requirements.py \
             --repository "$GITHUB_REPOSITORY" --commit "$SOURCE_SHA" --checkout . \
             --release-tag "$RELEASE_TAG" --output release-metadata.json "${metadata_args[@]}"
-          python3 .github/scripts/package-services.py . --prepare --tag "$RELEASE_TAG" \
+          python3 .github/scripts/service-release-identity.py . --prepare --tag "$RELEASE_TAG" \
             --repo "$GITHUB_REPOSITORY" --metadata release-metadata.json \
-            --service-versions .release-plan/service-versions.json --baseline .service-baseline
+            --service-versions .release-plan/service-versions.json --baseline .service-baseline \
+            --source-receipt .release-source/release-source.json --source-tooling .release-tools
       - name: Read the exact metadata release baseline
         id: notes-baseline
         run: |
@@ -226,8 +236,9 @@ jobs:
         run: |
           args=()
           if [[ "$FORCE_REBUILD" == true ]]; then args+=(--force-rebuild); fi
-          python3 .github/scripts/package-services.py . --tag "$RELEASE_TAG" \
-            --repo "$GITHUB_REPOSITORY" --metadata release-metadata.json --baseline .service-baseline "${args[@]}"
+          python3 .github/scripts/service-release-identity.py . --tag "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" --metadata release-metadata.json --baseline .service-baseline \
+            --source-receipt .release-source/release-source.json --source-tooling .release-tools "${args[@]}"
           sha256sum -c k2-platform-services-linux-armv7.tar.gz.sha256
       - name: Verify packaged storage layout
         run: |
@@ -238,6 +249,7 @@ jobs:
           RELEASE_REQUIRED: ${{ needs.select.outputs.release-required }}
           SOURCE_SHA: ${{ needs.select.outputs.source-sha }}
           SOURCE_BRANCH: ${{ needs.select.outputs.source-branch }}
+          SELECTED_SOURCE_SHA: ${{ needs.select.outputs.selected-source-sha }}
           CHANNEL: ${{ inputs.channel }}
         run: |
           python3 - <<'PY'
@@ -245,7 +257,9 @@ jobs:
           from pathlib import Path
           receipt = Path('.release-source/release-source.json')
           expected = {
-              'schema_version': 1,
+              'schema_version': 1, 'repository': os.environ['GITHUB_REPOSITORY'],
+              'run_id': int(os.environ['GITHUB_RUN_ID']),
+              'selected_source_commit': os.environ['SELECTED_SOURCE_SHA'],
               'source_commit': os.environ['SOURCE_SHA'], 'source_branch': os.environ['SOURCE_BRANCH'],
               'workflow_commit': os.environ['GITHUB_SHA'], 'workflow_ref': os.environ['GITHUB_REF_NAME'],
               'channel': os.environ['CHANNEL'],

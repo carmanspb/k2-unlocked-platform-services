@@ -44,9 +44,11 @@ jobs:
             .github/workflows/prepare-release-metadata.yml
             .github/workflows/release.yml
             .github/scripts/service-version-inputs.py
+            .github/scripts/service-release-identity.py
             .github/scripts/service-channel-baseline.py
             .github/release.yml
             tests/test_service_version_inputs.py
+            tests/test_service_release_identity.py
             tests/test_service_channel_baseline.py
             tests/test_prepare_metadata.py
       - uses: actions/setup-go@v6
