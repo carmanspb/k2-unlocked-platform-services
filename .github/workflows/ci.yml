@@ -32,7 +32,7 @@ jobs:
           fetch-depth: 0
       - name: Check whether service build inputs changed
         id: changes
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/build-changes@5c0e696a7b6a7e9cf4770080d47a234e6af5cade
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/build-changes@main
         with:
           force: ${{ inputs.force-rebuild }}
           ignored-paths: |

@@ -90,7 +90,7 @@ jobs:
       - name: Calculate semantic version
         id: version
         if: matrix.initial_version == '' && matrix.reuse_version == ''
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@99094647254d491fa64efd138f9701a7a06958cb
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@main
         with:
           change-path: ${{ matrix.paths }}
           namespace: ${{ matrix.service }}
@@ -100,7 +100,7 @@ jobs:
         if: matrix.reuse_version == ''
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: 81d1114636d34815ac4df31d9a704f96a06ed2d1
+          ref: main
           path: .channel-tools
           persist-credentials: false
       - name: Select service release channel from verified release history

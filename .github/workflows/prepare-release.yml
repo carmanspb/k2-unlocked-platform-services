@@ -1,10 +1,10 @@
 name: 01 Prepare release assets
-run-name: Prepare Platform Services ${{ github.ref_name == 'main' && 'stable' || inputs.channel }}
+run-name: Prepare Platform Services ${{ inputs.channel }}
 on:
   workflow_dispatch:
     inputs:
       channel:
-        description: Alpha or beta on develop; main always prepares stable
+        description: Release channel; workflow runs from main for all channels
         type: choice
         options: [alpha, beta, stable]
         default: alpha
@@ -39,30 +39,39 @@ jobs:
       pull-requests: read
     outputs:
       source-sha: ${{ steps.source.outputs.sha }}
+      source-branch: ${{ steps.source.outputs.branch }}
+      source-artifact-id: ${{ steps.source-artifact.outputs.artifact-id }}
       tag: ${{ steps.baseline.outputs.release-required == 'false' && steps.baseline.outputs.tag || steps.channel.outputs.tag }}
       release-required: ${{ steps.baseline.outputs.release-required }}
     steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-          persist-credentials: false
       - name: Resolve verified release source
         id: identity
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-source@9bbcabefea9326fc4c770c78fafc8f6c6449937e
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-source@main
         with:
-          channel: ${{ github.ref_name == 'main' && 'stable' || inputs.channel }}
+          channel: ${{ inputs.channel }}
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.identity.outputs.source-sha }}
+          fetch-depth: 0
+          persist-credentials: false
       - name: Verify source branch and commit
         id: source
         env:
-          CHANNEL: ${{ github.ref_name == 'main' && 'stable' || inputs.channel }}
+          CHANNEL: ${{ inputs.channel }}
           SOURCE_SHA: ${{ steps.identity.outputs.source-sha }}
+          SOURCE_BRANCH: ${{ steps.identity.outputs.source-branch }}
+          WORKFLOW_SHA: ${{ steps.identity.outputs.workflow-sha }}
+          WORKFLOW_REF: ${{ steps.identity.outputs.workflow-ref }}
         run: |
+          [[ "$CHANNEL" =~ ^(alpha|beta|stable)$ ]]
           expected=develop
           if [[ "$CHANNEL" == stable ]]; then expected=main; fi
-          [[ "$GITHUB_REF" == "refs/heads/$expected" ]]
+          [[ "$GITHUB_REF" == refs/heads/main && "$WORKFLOW_REF" == main ]]
+          [[ "$SOURCE_BRANCH" == "$expected" && "$WORKFLOW_SHA" == "$GITHUB_SHA" ]]
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          git merge-base --is-ancestor "$SOURCE_SHA" "$GITHUB_SHA"
-          git checkout --detach "$SOURCE_SHA"
+          if [[ "$CHANNEL" == stable ]]; then [[ "$SOURCE_SHA" == "$WORKFLOW_SHA" ]]; fi
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
+          echo "branch=$SOURCE_BRANCH" >> "$GITHUB_OUTPUT"
           echo "sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
           python3 - <<'PYCODE'
           import os, re, subprocess
@@ -71,6 +80,12 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write(f'has-baseline={str(found).lower()}\n')
           PYCODE
+      - uses: actions/upload-artifact@v6
+        id: source-artifact
+        with:
+          name: service-release-source
+          path: ${{ steps.identity.outputs.source-receipt }}
+          if-no-files-found: error
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -78,7 +93,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: 9bbcabefea9326fc4c770c78fafc8f6c6449937e
+          ref: main
           path: .source-tools
           persist-credentials: false
       - name: Collect verified same-channel service history and payloads
@@ -86,7 +101,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ steps.source.outputs.sha }}
-          CHANNEL: ${{ github.ref_name == 'main' && 'stable' || inputs.channel }}
+          CHANNEL: ${{ inputs.channel }}
         run: |
           python3 .github/scripts/service-channel-baseline.py --repository "$GITHUB_REPOSITORY" \
             --source "$SOURCE_SHA" --channel "$CHANNEL" --tooling .source-tools \
@@ -99,19 +114,19 @@ jobs:
           if-no-files-found: error
       - name: Calculate aggregate semantic version
         id: version
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@99094647254d491fa64efd138f9701a7a06958cb
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@main
         with:
           include-drafts: 'true'
           change-path: services internal openrc go.mod go.sum .github/scripts/package-services.py :(exclude)**/*_test.go :(exclude)**/*.md
       - name: Select aggregate release channel
         if: steps.baseline.outputs.release-required == 'true'
         id: channel
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-channel@81d1114636d34815ac4df31d9a704f96a06ed2d1
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-channel@main
         with:
           base-version: ${{ steps.version.outputs.version }}
           previous-version: ${{ steps.version.outputs.previous-version }}
           initial-version: ${{ steps.version.outputs.previous-version == '' && (inputs.initial-version || vars.K2_INITIAL_VERSION) || '' }}
-          channel: ${{ github.ref_name == 'main' && 'stable' || inputs.channel }}
+          channel: ${{ inputs.channel }}
   versions:
     name: Calculate independent service versions
     needs: select
@@ -122,7 +137,7 @@ jobs:
       source-sha: ${{ needs.select.outputs.source-sha }}
       initial-versions: ${{ inputs.initial-versions }}
       baseline-artifact: service-release-baseline
-      channel: ${{ github.ref_name == 'main' && 'stable' || inputs.channel }}
+      channel: ${{ inputs.channel }}
   build:
     name: Prepare service assets ${{ needs.select.outputs.tag }}
     needs: [select, versions]
@@ -142,9 +157,13 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: 6493e1632a137b1b35cb248c7c654c5878b93bad
+          ref: main
           path: .release-tools
           persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          artifact-ids: ${{ needs.select.outputs.source-artifact-id }}
+          path: .release-source
       - uses: actions/download-artifact@v7
         with:
           name: service-versions
@@ -182,7 +201,7 @@ jobs:
               output.write(f'starting-tag={starting}\n')
           PYCODE
       - name: Generate shared categorized release notes
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-notes@b69a0b436cdc63c136f2ac71de565a579a0c5b24
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-notes@main
         env:
           GH_TOKEN: ${{ github.token }}
         with:
@@ -218,10 +237,23 @@ jobs:
         env:
           RELEASE_REQUIRED: ${{ needs.select.outputs.release-required }}
           SOURCE_SHA: ${{ needs.select.outputs.source-sha }}
+          SOURCE_BRANCH: ${{ needs.select.outputs.source-branch }}
+          CHANNEL: ${{ inputs.channel }}
         run: |
           python3 - <<'PY'
           import json, os
           from pathlib import Path
+          receipt = Path('.release-source/release-source.json')
+          expected = {
+              'schema_version': 1,
+              'source_commit': os.environ['SOURCE_SHA'], 'source_branch': os.environ['SOURCE_BRANCH'],
+              'workflow_commit': os.environ['GITHUB_SHA'], 'workflow_ref': os.environ['GITHUB_REF_NAME'],
+              'channel': os.environ['CHANNEL'],
+          }
+          identity = json.loads(receipt.read_text())
+          if any(identity.get(key) != value for key, value in expected.items()):
+              raise ValueError('Release source receipt differs from selected identity')
+          Path('release-source.json').write_bytes(receipt.read_bytes())
           Path('service-version-plan.json').write_bytes(Path('.release-plan/service-version-plan.json').read_bytes())
           Path('candidate-build.json').write_text(json.dumps({
               'repository': os.environ['GITHUB_REPOSITORY'], 'source_commit': os.environ['SOURCE_SHA'],
@@ -242,6 +274,7 @@ jobs:
             services-manifest.json
             release-metadata.json
             candidate-build.json
+            release-source.json
             release-notes.md
             service-version-plan.json
       - name: Record immutable artifact identity
@@ -277,7 +310,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PACKAGE: k2-unlocked-platform-services
-          CHANNEL: ${{ github.ref_name == 'main' && 'stable' || inputs.channel }}
+          CHANNEL: ${{ inputs.channel }}
           RELEASE_TAG: ${{ needs.select.outputs.tag }}
           SOURCE_SHA: ${{ needs.select.outputs.source-sha }}
           ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact-digest }}
