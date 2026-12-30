@@ -56,7 +56,7 @@ func (p *platform) firmwareStatus(context.Context) (any, error) {
 		}
 	}
 	if feed, err := p.feed(); err == nil {
-		installed, _ := firmwareMetadata(feed)
+		installed, _ := p.updateSettings().installedFeed(feed)
 		if selection, err := readFirmwarePreference(root, installed); err == nil {
 			progress.Installed, progress.Preferred = selection.Installed, selection.Preferred
 		}

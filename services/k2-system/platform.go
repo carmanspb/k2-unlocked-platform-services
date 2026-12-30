@@ -28,6 +28,7 @@ import (
 )
 
 type platform struct {
+	endpoints                                                         updateEndpoints
 	firmware                                                          firmwareJob
 	firmwarePreferenceRoot                                            func() (*os.Root, error)
 	lastBrightness                                                    int

@@ -95,6 +95,15 @@ func (f firmwareTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 // stage payload hash verification and the same selection recheck used before
 // handoff. Temporary storage never mounts a device or invokes kexec.
 func TestSignedFirmwareChannelSelection(t *testing.T) {
+	t.Run("shipped", func(t *testing.T) {
+		testSignedFirmwareChannelSelection(t, defaultUpdateEndpoints())
+	})
+	t.Run("configured", func(t *testing.T) {
+		testSignedFirmwareChannelSelection(t, testUpdateEndpoints())
+	})
+}
+
+func testSignedFirmwareChannelSelection(t *testing.T, endpoints updateEndpoints) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -140,10 +149,7 @@ func TestSignedFirmwareChannelSelection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		url := "https://k2unlocked.org/firmware/" + channel + "/latest.json"
-		if channel == "stable" {
-			url = "https://k2unlocked.org/firmware/latest.json"
-		}
+		url := endpoints.firmwareURL(channel)
 		files[url], files[url+".sig"] = string(raw), string(sig)
 		assets := "https://github.com/carmanspb/k2-unlocked/releases/download/v" + version + "/"
 		files[assets+"k2-unlocked-v"+version+".zip"], files[assets+"updater.cpio.gz"] = "zip", "ram"
@@ -154,7 +160,7 @@ func TestSignedFirmwareChannelSelection(t *testing.T) {
 	old := http.DefaultTransport
 	http.DefaultTransport = files
 	t.Cleanup(func() { http.DefaultTransport = old })
-	p := platform{etc: filepath.Join(base, "etc"), runtime: t.TempDir(), firmwarePreferenceRoot: fixtureFirmwarePreference(t)}
+	p := platform{etc: filepath.Join(base, "etc"), runtime: t.TempDir(), firmwarePreferenceRoot: fixtureFirmwarePreference(t), endpoints: endpoints}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"result":{"status":{"motor_control":{"motor_ready":true},"webhooks":{"state":"ready"},"print_stats":{"state":"standby"},"idle_timeout":{"state":"Ready"},"filament_switch_sensor filament_sensor":{"filament_detected":false}}}}`)
 	}))
@@ -269,8 +275,8 @@ func TestSignedFirmwareChannelSelection(t *testing.T) {
 	}
 	write("etc/k2-unlocked/firmware-version", "5.7.0-alpha.1\n")
 
-	const alphaURL = "https://k2unlocked.org/firmware/alpha/latest.json"
-	const betaURL = "https://k2unlocked.org/firmware/beta/latest.json"
+	alphaURL := endpoints.firmwareURL("alpha")
+	betaURL := endpoints.firmwareURL("beta")
 	delete(files, betaURL)
 	delete(files, betaURL+".sig")
 	check(alphaNewID) // A not-yet-published beta is not an error for alpha.
@@ -450,7 +456,7 @@ func TestSignedFirmwareChannelSelection(t *testing.T) {
 	// Explicit tester preference is unchanged by a replaced installed image.
 	write("etc/apk/k2-unlocked.repositories", "https://dev.k2unlocked.org/beta/v2.0.6/armv7/Packages.adb\n")
 	write("etc/k2-unlocked/firmware-version", "5.9.0-beta.1\n")
-	restarted := platform{etc: p.etc, runtime: t.TempDir(), firmwarePreferenceRoot: p.firmwarePreferenceRoot}
+	restarted := platform{etc: p.etc, runtime: t.TempDir(), firmwarePreferenceRoot: p.firmwarePreferenceRoot, endpoints: endpoints}
 	if state, err := restarted.firmwareChannelState(); err != nil || state != (firmwareChannels{"beta", "alpha"}) {
 		t.Fatal("preference not persistent across full image identity change", state, err)
 	}
