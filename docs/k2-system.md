@@ -254,10 +254,12 @@ package setting never starts a firmware installation.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `firmware.check` | None | `release` with ID, version, Platform and kernel, or null |
+| `firmware.channel.get` | None | `installed_channel`, `preferred_channel`; works offline |
+| `firmware.channel.set` | `channel`: `stable`, `beta` or `alpha` | Stores the preference and returns both channels; unavailable during an active update or pending trial |
+| `firmware.check` | None | `release` with ID, version, Platform and kernel, or null; both channels |
 | `firmware.stage` | `release_id` from the check | Acknowledges the download after verifying the offer, idle printer and UDISK |
 | `firmware.install` | Reviewed `release_id` and `confirmed: true` | Download or reuse matching verified files, then boot the RAM installer |
-| `firmware.status` | None | Release ID and stage (empty, downloading, staged, preparing, restarting, confirming, complete or failed) |
+| `firmware.status` | None | Release ID and stage (empty, downloading, staged, preparing, restarting, confirming, complete or failed); both channels when storage and feed are available |
 
 The publisher must serve `/firmware/latest.json` on k2unlocked.org or
 `/firmware/<channel>/latest.json` on the same site for alpha and beta.
@@ -265,15 +267,28 @@ Sign the exact JSON bytes with RSA PKCS#1 v1.5 and SHA-256 using the key
 corresponding to the installed K2 APK public key. Serve the binary signature
 at the same URL with `.sig` appended.
 
-Stable and beta installations check only their own channel. An alpha
-installation checks both alpha and beta and offers the highest eligible
-version newer than the installed firmware. A beta outranks an alpha with
-the same major, minor, and patch version, but not an alpha with a higher
-numeric version. An absent `latest.json` (HTTP 404) on either candidate
-channel for alpha means that channel has no published release. Signature
-or transport errors fail the check rather than silently choosing a lower
-release. A legacy alpha installation without an explicit firmware version
-still requires its own signed assembly metadata to establish its identity.
+The installed channel is determined by the image's existing APK feed. The
+preferred channel controls which signed firmware releases K2 System checks.
+Without a saved preference, it follows the installed channel.
+
+| Preferred channel | Eligible firmware releases |
+| --- | --- |
+| Stable | Stable |
+| Beta | Beta and stable |
+| Alpha | Alpha, beta and stable |
+
+K2 System offers the highest eligible semantic version strictly newer than
+the installed firmware. For the same major, minor and patch, stable outranks
+beta and beta outranks alpha. Choosing a less experimental channel never
+downgrades the printer. The preference is stored on verified UDISK at
+`.k2-unlocked/system/platform/firmware-channel` and survives a full firmware
+upgrade; it does not change the installed feed or start an update.
+
+An absent `latest.json` (HTTP 404) on an optional channel means that channel
+has no published release. Signature or transport errors fail the check rather
+than silently choosing a lower release. A legacy installation without an
+explicit firmware version requires its own channel's signed assembly metadata
+to establish its identity, even if that channel is excluded by its preference.
 
 Use unprefixed `version`, `platform` and full `kernel` strings. Include
 `firmware_sha256` for the existing `k2-unlocked-v<version>.zip` and
@@ -284,11 +299,11 @@ for the Platform handoff. Use lowercase hex. For printers without
 maps existing assembly-inputs.sha256 values to installed release versions.
 Unknown builds cannot stage an update.
 
-For stable, a newer release warrants a full firmware update when the exact
-Platform version, kernel release, or Alpine Linux version changes. The
+For stable-to-stable updates, a newer release warrants a full firmware update
+when the exact Platform version, kernel release, or Alpine Linux version changes. The
 stable APK feed remains scoped to the Platform major version. Testing
 channels publish a new firmware version only for a full image, so a newer
-eligible testing release can be offered even when those base versions match.
+eligible testing or cross-channel release can be offered even when those base versions match.
 
 Publish the target image's `/etc/alpine-release` as the signed `alpine` string
 (for example, `3.25.1`). K2 System compares it with the same file on the
@@ -297,13 +312,15 @@ and kernel.
 
 The offer ID binds the entire signed document. Staging and installation
 recheck the highest eligible signed release; a superseded ID is rejected.
-For an alpha installation, the worker rechecks both candidate channels
-after a download and before the RAM installer handoff. Neither checking nor staging changes
+The worker rechecks all eligible candidate channels after a download and before
+the RAM installer handoff. Neither checking nor staging changes
 the installed feed. Staging holds the APK lock, checks both downloads,
 and publishes the files together under
 `/mnt/UDISK/.k2-firmware-update`. The download limits are 384 MiB for the ZIP
 and 64 MiB for the installer, with 32 MiB of additional free space required.
-A different release cannot replace an existing staged folder.
+A preference change or a newly selected higher release may invalidate an ordinary
+verified download. K2 System never removes a pending trial, a recovery backup,
+or unrecognized staging contents.
 
 Before accepting `firmware.install`, K2 System checks the printhead switch
 and requires an idle filament path. If the API returns `filament_loaded`,

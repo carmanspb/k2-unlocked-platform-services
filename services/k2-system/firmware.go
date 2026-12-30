@@ -68,13 +68,11 @@ func versionParts(version string) ([]int, string) {
 	return parts, m[4]
 }
 
-func (r firmwareRelease) offer(channel, installed, platformVersion, kernel, alpine string) (*firmwareOffer, error) {
+func (r firmwareRelease) offer(preferred, installed, platformVersion, kernel, alpine string) (*firmwareOffer, error) {
 	next, targetChannel := versionParts(r.Version)
 	current, installedChannel := versionParts(installed)
-	allowedChannel := targetChannel == channel ||
-		(channel == "alpha" && targetChannel == "beta")
 	if next == nil || current == nil || strings.HasPrefix(r.Version, "v") ||
-		installedChannel != channel || !allowedChannel ||
+		!eligibleFirmwareChannel(preferred, targetChannel) ||
 		!platformRelease.MatchString(platformVersion) || !platformRelease.MatchString(r.Platform) ||
 		!kernelRelease.MatchString(kernel) || !kernelRelease.MatchString(r.Kernel) ||
 		!firmwareHash.MatchString(r.Firmware) || !firmwareHash.MatchString(r.Installer) {
@@ -83,7 +81,8 @@ func (r firmwareRelease) offer(channel, installed, platformVersion, kernel, alpi
 	if r.Alpine != nil && (!alpineRelease.MatchString(*r.Alpine) || !alpineRelease.MatchString(alpine)) {
 		return nil, invalidFirmware
 	}
-	if channel == "stable" && (!stablePlatformRelease.MatchString(platformVersion) || !stablePlatformRelease.MatchString(r.Platform)) {
+	if (installedChannel == "stable" && !stablePlatformRelease.MatchString(platformVersion)) ||
+		(targetChannel == "stable" && !stablePlatformRelease.MatchString(r.Platform)) {
 		return nil, invalidFirmware
 	}
 	if slices.Compare(next, current) <= 0 {
@@ -93,7 +92,7 @@ func (r firmwareRelease) offer(channel, installed, platformVersion, kernel, alpi
 	// kernel or Alpine warrants a full reinstall; older metadata omits Alpine.
 	// Testing channels publish a full firmware version only for a full image.
 	sameBase := r.Alpine == nil || *r.Alpine == alpine
-	if channel == "stable" && r.Platform == platformVersion && r.Kernel == kernel && sameBase {
+	if installedChannel == "stable" && targetChannel == "stable" && r.Platform == platformVersion && r.Kernel == kernel && sameBase {
 		return nil, nil
 	}
 	return &firmwareOffer{Version: r.Version, Platform: r.Platform, Kernel: r.Kernel}, nil
@@ -101,10 +100,17 @@ func (r firmwareRelease) offer(channel, installed, platformVersion, kernel, alpi
 
 func firmwareMetadata(feed string) (string, string) {
 	if strings.HasPrefix(feed, "https://k2unlocked.org/apk/") {
-		return "stable", "https://k2unlocked.org/firmware/latest.json"
+		return "stable", firmwareEndpoint("stable")
 	}
 	channel := strings.Split(strings.TrimPrefix(feed, "https://dev.k2unlocked.org/"), "/")[0]
-	return channel, "https://k2unlocked.org/firmware/" + channel + "/latest.json"
+	return channel, firmwareEndpoint(channel)
+}
+
+func firmwareEndpoint(channel string) string {
+	if channel == "stable" {
+		return "https://k2unlocked.org/firmware/latest.json"
+	}
+	return "https://k2unlocked.org/firmware/" + channel + "/latest.json"
 }
 
 func verifyFirmware(raw, sig, key []byte) (firmwareRelease, error) {
@@ -145,10 +151,10 @@ func fetchMetadata(ctx context.Context, url string, limit int64) ([]byte, error)
 }
 
 type verifiedFirmware struct {
-	offer         *firmwareOffer
-	release       firmwareRelease
-	raw, sig      []byte
-	sourceChannel string
+	offer    *firmwareOffer
+	release  firmwareRelease
+	raw, sig []byte
+	channels firmwareChannels
 }
 
 func signedFirmware(ctx context.Context, url string, key []byte) (firmwareRelease, []byte, []byte, error) {
@@ -165,8 +171,7 @@ func signedFirmware(ctx context.Context, url string, key []byte) (firmwareReleas
 	return release, raw, sig, err
 }
 
-// Alpha installations can follow either published testing channel. A missing
-// latest.json means that channel has no published release; a present document
+// A missing latest.json means that channel has no published release; a present document
 // with an invalid or missing signature must never be treated as absence.
 func missingFirmwareMetadata(err error) bool {
 	var response updateHTTPError
@@ -176,59 +181,66 @@ func missingFirmwareMetadata(err error) bool {
 
 func (p *platform) firmwareCandidate(ctx context.Context) (verifiedFirmware, error) {
 	var result verifiedFirmware
-	feed, err := p.feed()
+	channels, err := p.firmwareChannelState()
 	if err != nil {
 		return result, err
 	}
-	channel, sourceURL := firmwareMetadata(feed)
+	return p.firmwareCandidateFor(ctx, channels)
+}
+
+func (p *platform) firmwareCandidateFor(ctx context.Context, channels firmwareChannels) (verifiedFirmware, error) {
+	var result verifiedFirmware
+	result.channels = channels
+	channel := channels.Installed
 	key, err := os.ReadFile(filepath.Join(p.etc, "apk/keys/k2-unlocked.rsa.pub"))
 	if err != nil {
 		return result, err
 	}
-	type source struct{ channel, url string }
-	sources := []source{{channel, sourceURL}}
-	if channel == "alpha" {
-		sources = append(sources, source{"beta", "https://k2unlocked.org/firmware/beta/latest.json"})
-	}
-	var candidates []verifiedFirmware
-	var installedMetadata firmwareRelease
-	for _, source := range sources {
-		release, raw, sig, err := signedFirmware(ctx, source.url, key)
-		if err != nil {
-			if channel == "alpha" && missingFirmwareMetadata(err) {
-				continue
-			}
-			return result, err
-		}
-		// A valid signature alone cannot authorize a release published at
-		// the wrong channel endpoint.
-		if _, targetChannel := versionParts(release.Version); targetChannel != source.channel {
-			return result, invalidFirmware
-		}
-		if source.channel == channel {
-			installedMetadata = release
-		}
-		candidates = append(candidates, verifiedFirmware{
-			release: release, raw: raw, sig: sig,
-			sourceChannel: channel,
-		})
-	}
-
 	read := func(name string) (string, error) {
 		b, e := os.ReadFile(filepath.Join(p.etc, "k2-unlocked", name))
 		return strings.TrimSpace(string(b)), e
 	}
 	version, err := read("firmware-version")
-	if errors.Is(err, os.ErrNotExist) {
-		digest, e := read("assembly-inputs.sha256")
+	legacy := errors.Is(err, os.ErrNotExist)
+	var digest string
+	if legacy {
+		var e error
+		digest, e = read("assembly-inputs.sha256")
 		if e != nil || !firmwareHash.MatchString(digest) {
 			return result, invalidFirmware
 		}
-		// Resolve a legacy image only from its own channel's signed
-		// assembly mapping, never from a prospective upgrade target.
-		version = installedMetadata.Assemblies[digest]
 	} else if err != nil {
 		return result, err
+	}
+
+	var candidates []verifiedFirmware
+	for _, source := range []string{"stable", "beta", "alpha"} {
+		eligible := eligibleFirmwareChannel(channels.Preferred, source)
+		ownLegacy := legacy && source == channel
+		if !eligible && !ownLegacy {
+			continue
+		}
+		url := firmwareEndpoint(source)
+		release, raw, sig, err := signedFirmware(ctx, url, key)
+		if err != nil {
+			// An unpublished optional channel is not a broken signature.
+			// Legacy images always require their own signed assembly map.
+			if !ownLegacy && missingFirmwareMetadata(err) && (source != channel || channel == "alpha") {
+				continue
+			}
+			return result, err
+		}
+		if _, targetChannel := versionParts(release.Version); targetChannel != source {
+			return result, invalidFirmware
+		}
+		if ownLegacy {
+			version = release.Assemblies[digest]
+		}
+		if eligible {
+			candidates = append(candidates, verifiedFirmware{
+				release: release, raw: raw, sig: sig, channels: channels,
+			})
+		}
 	}
 	if _, installedChannel := versionParts(version); installedChannel != channel {
 		return result, invalidFirmware
@@ -261,7 +273,7 @@ func (p *platform) firmwareCandidate(ctx context.Context) (verifiedFirmware, err
 	var best []int
 	for _, candidate := range candidates {
 		release := candidate.release
-		offer, err := release.offer(channel, version, platformVersion, strings.TrimSpace(string(kernel)), alpine)
+		offer, err := release.offer(channels.Preferred, version, platformVersion, strings.TrimSpace(string(kernel)), alpine)
 		if err != nil {
 			return verifiedFirmware{}, err
 		}
@@ -289,5 +301,6 @@ func (p *platform) checkFirmware(ctx context.Context) (any, error) {
 	if err != nil {
 		return nil, updateCheckError("Firmware", err)
 	}
-	return map[string]any{"release": verified.offer}, nil
+	return map[string]any{"release": verified.offer, "installed_channel": verified.channels.Installed,
+		"preferred_channel": verified.channels.Preferred}, nil
 }

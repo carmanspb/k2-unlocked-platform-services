@@ -29,7 +29,7 @@ func TestFirmwareDecision(t *testing.T) {
 		{"0.3.0-beta.10", "2.0.0", "6.18-k2", true, false},
 		{"0.3.0-beta.9", "1.0.1", "6.18-k2-new", false, false},
 		{"0.3.0-beta.2", "1.0.1", "6.18-k2-new", false, false},
-		{"0.3.0", "1.0.1", "6.18-k2-new", false, true},
+		{"0.3.0", "1.0.1", "6.18-k2-new", true, false},
 		{"../evil", "1.0.1", "6.18-k2-new", false, true},
 	} {
 		r := firmwareRelease{Version: tc.version, Platform: tc.platform, Kernel: tc.kernel, Firmware: strings.Repeat("a", 64), Installer: strings.Repeat("b", 64)}
@@ -125,7 +125,7 @@ func TestSignedFirmwareStage(t *testing.T) {
 	old := http.DefaultTransport
 	http.DefaultTransport = files
 	t.Cleanup(func() { http.DefaultTransport = old })
-	p := platform{etc: filepath.Join(base, "etc"), runtime: t.TempDir()}
+	p := platform{etc: filepath.Join(base, "etc"), runtime: t.TempDir(), firmwarePreferenceRoot: fixtureFirmwarePreference(t)}
 	methods := map[string]method{}
 	p.register(methods)
 	ctx := t.Context()
