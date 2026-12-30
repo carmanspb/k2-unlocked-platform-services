@@ -67,15 +67,15 @@ func TestFirmwareChannels(t *testing.T) {
 		{"alpha", "5.7.0-alpha.1", "5.8.0-beta.1", true, false},
 		{"alpha", "5.8.0-alpha.1", "5.7.0-beta.5", false, false},
 		{"alpha", "5.7.0-alpha.2", "5.7.0-alpha.2", false, false},
-		{"alpha", "5.7.0-alpha.2", "5.7.0", false, true},
+		{"alpha", "5.7.0-alpha.2", "5.7.0", true, false},
 		{"beta", "5.7.0-beta.1", "5.8.0-alpha.5", false, true},
 		{"beta", "5.7.0-beta.1", "5.7.0-beta.2", true, false},
 		{"beta", "5.7.0-beta.2", "5.7.0-beta.1", false, false},
 		{"stable", "5.6.0", "5.7.0-beta.1", false, true},
 		{"stable", "5.6.0", "5.7.0", false, false},
-		{"stable", "5.7.0-beta.1", "5.7.0", false, true},
-		{"alpha", "5.6.0", "5.7.0-alpha.1", false, true},
-		{"alpha", "5.6.0", "5.7.0-beta.1", false, true},
+		{"stable", "5.7.0-beta.1", "5.7.0", true, false},
+		{"alpha", "5.6.0", "5.7.0-alpha.1", true, false},
+		{"alpha", "5.6.0", "5.7.0-beta.1", true, false},
 	} {
 		r := firmwareRelease{Version: tc.target, Platform: "2.0.6", Kernel: "6.18-k2", Firmware: strings.Repeat("a", 64), Installer: strings.Repeat("b", 64)}
 		offer, err := r.offer(tc.source, tc.installed, "2.0.6", "6.18-k2", "")
@@ -154,7 +154,7 @@ func TestSignedFirmwareChannelSelection(t *testing.T) {
 	old := http.DefaultTransport
 	http.DefaultTransport = files
 	t.Cleanup(func() { http.DefaultTransport = old })
-	p := platform{etc: filepath.Join(base, "etc"), runtime: t.TempDir()}
+	p := platform{etc: filepath.Join(base, "etc"), runtime: t.TempDir(), firmwarePreferenceRoot: fixtureFirmwarePreference(t)}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"result":{"status":{"motor_control":{"motor_ready":true},"webhooks":{"state":"ready"},"print_stats":{"state":"standby"},"idle_timeout":{"state":"Ready"},"filament_switch_sensor filament_sensor":{"filament_detected":false}}}}`)
 	}))
@@ -173,7 +173,7 @@ func TestSignedFirmwareChannelSelection(t *testing.T) {
 		}
 		state := value.(map[string]any)
 		offer := state["release"].(*firmwareOffer)
-		if len(state) != 1 || (want == "" && offer != nil) ||
+		if len(state) != 3 || (want == "" && offer != nil) ||
 			(want != "" && (offer == nil || offer.ID != want)) {
 			t.Fatalf("want %q: %v", want, state)
 		}
@@ -206,7 +206,7 @@ func TestSignedFirmwareChannelSelection(t *testing.T) {
 	}
 	req := firmwareRequest{ID: betaID}
 	chosen, err := p.selectedFirmware(ctx, req)
-	if err != nil || chosen.offer == nil || chosen.sourceChannel != "alpha" ||
+	if err != nil || chosen.offer == nil || chosen.channels.Installed != "alpha" ||
 		chosen.release.Version != "5.7.0-beta.1" {
 		t.Fatal(chosen.offer, err)
 	}
@@ -238,7 +238,7 @@ func TestSignedFirmwareChannelSelection(t *testing.T) {
 	check(alphaNewID) // Numeric version outranks a beta of a lower base.
 	alphaReq := firmwareRequest{ID: alphaNewID}
 	if chosen, err = p.selectedFirmware(ctx, alphaReq); err != nil ||
-		chosen.sourceChannel != "alpha" || chosen.release.Version != "5.8.0-alpha.1" {
+		chosen.channels.Installed != "alpha" || chosen.release.Version != "5.8.0-alpha.1" {
 		t.Fatal("same-channel alpha selection", chosen, err)
 	}
 	alphaRoot, err := os.OpenRoot(t.TempDir())
@@ -347,4 +347,125 @@ func TestSignedFirmwareChannelSelection(t *testing.T) {
 	metadata.Platform = "2.0.7"
 	exactID := put("stable", "5.6.2")
 	check(exactID)
+
+	// The new preference is independent of the installed signed feed and
+	// its explicit value survives a new image/channel and service restart.
+	get := func(installed, preferred string) {
+		t.Helper()
+		value, failure := methods["firmware.channel.get"](ctx, nil)
+		if failure != nil || value != (firmwareChannels{installed, preferred}) {
+			t.Fatalf("channel get: %v %v", value, failure)
+		}
+	}
+	set := func(channel, wantCode string) {
+		t.Helper()
+		body := json.RawMessage(fmt.Sprintf(`{"channel":%q}`, channel))
+		value, failure := methods["firmware.channel.set"](ctx, body)
+		if wantCode != "" {
+			if failure == nil || failure.Code != wantCode {
+				t.Fatalf("channel set: want %s: %v", wantCode, failure)
+			}
+			return
+		}
+		if failure != nil || value.(firmwareChannels).Preferred != channel {
+			t.Fatalf("channel set: %v %v", value, failure)
+		}
+	}
+	get("stable", "stable")
+	set("unknown", "invalid_params")
+	lock, err := p.packageLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	set("alpha", "busy")
+	lock.Close()
+	p.firmware.set("", "downloading")
+	set("alpha", "busy")
+	p.firmware.set("", "")
+
+	metadata.Platform = "2.0.6"
+	alphaNewID = put("alpha", "5.9.0-alpha.2")
+	betaNewID = put("beta", "5.9.0-beta.1")
+	put("stable", "5.8.0") // Same stable platform: no full stable upgrade.
+	set("alpha", "")
+	get("stable", "alpha")
+	check(betaNewID) // Beta wins over alpha of the same base.
+	alphaNewID = put("alpha", "6.0.0-alpha.1")
+	check(alphaNewID)
+	if data, err := os.ReadFile(p.repoFile()); err != nil || string(data) != "https://k2unlocked.org/apk/v2/armv7/Packages.adb\n" {
+		t.Fatal("preference changed the installed feed", err)
+	}
+	preferenceRoot, err := p.openFirmwarePreference()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer preferenceRoot.Close()
+	chosen, err = p.selectedFirmware(ctx, firmwareRequest{ID: alphaNewID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = chosen.stage(ctx, preferenceRoot); err != nil {
+		t.Fatal(err)
+	}
+	p.firmware.set(alphaNewID, "staged")
+	set("beta", "")
+	get("stable", "beta")
+	check(betaNewID)
+	if _, err := preferenceRoot.Lstat(firmwareFolder); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("stale stage retained", err)
+	}
+	if _, err := p.selectedFirmware(ctx, firmwareRequest{ID: alphaNewID}); err == nil {
+		t.Fatal("accepted now-ineligible signed alpha")
+	}
+	if value, failure := methods["firmware.status"](ctx, nil); failure != nil ||
+		value != (firmwareProgress{Installed: "stable", Preferred: "beta"}) {
+		t.Fatal("old staged status survived preference change", value, failure)
+	}
+
+	// A pending trial or unknown file must never be invalidated.
+	chosen, err = p.selectedFirmware(ctx, firmwareRequest{ID: betaNewID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = chosen.stage(ctx, preferenceRoot); err != nil {
+		t.Fatal(err)
+	}
+	for _, unexpected := range []string{"pending.json", "previous-writable.ext4", "unrecognized"} {
+		path := firmwareFolder + "/" + unexpected
+		if err = preferenceRoot.WriteFile(path, []byte("preserve"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		set("stable", "busy")
+		get("stable", "beta")
+		if data, err := preferenceRoot.ReadFile(path); err != nil || string(data) != "preserve" {
+			t.Fatal("changed recovery artifact", err)
+		}
+		if err = preferenceRoot.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("stable", "")
+	check("")
+	set("alpha", "")
+	// Explicit tester preference is unchanged by a replaced installed image.
+	write("etc/apk/k2-unlocked.repositories", "https://dev.k2unlocked.org/beta/v2.0.6/armv7/Packages.adb\n")
+	write("etc/k2-unlocked/firmware-version", "5.9.0-beta.1\n")
+	restarted := platform{etc: p.etc, runtime: t.TempDir(), firmwarePreferenceRoot: p.firmwarePreferenceRoot}
+	if state, err := restarted.firmwareChannelState(); err != nil || state != (firmwareChannels{"beta", "alpha"}) {
+		t.Fatal("preference not persistent across full image identity change", state, err)
+	}
+	check(alphaNewID)
+	stableNewID := put("stable", "6.0.0")
+	check(stableNewID) // Stable outranks an alpha of the same base and changes channel.
+	set("stable", "")
+	check(stableNewID)
+	put("stable", "5.8.0")
+	check("") // Leaving testing never downgrades the installed numeric version.
+	// Offline get/set do not fetch release metadata.
+	http.DefaultTransport = firmwareTransport(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("offline")
+	})
+	get("beta", "stable")
+	set("beta", "")
+	get("beta", "beta")
 }

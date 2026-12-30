@@ -29,6 +29,7 @@ import (
 
 type platform struct {
 	firmware                                                          firmwareJob
+	firmwarePreferenceRoot                                            func() (*os.Root, error)
 	lastBrightness                                                    int
 	mount, device                                                     string
 	runtime, etc                                                      string
@@ -76,6 +77,8 @@ func checkedCommand(ctx context.Context, name string, args ...string) ([]byte, e
 
 func (p *platform) register(methods map[string]method) {
 	methods["firmware.check"] = noParams(p.checkFirmware)
+	methods["firmware.channel.get"] = noParams(p.firmwareChannelGet)
+	methods["firmware.channel.set"] = p.changeMethod(params(p.firmwareChannelSet))
 	methods["firmware.install"] = p.changeMethod(params(p.installFirmware))
 	methods["firmware.stage"] = p.changeMethod(params(p.stageFirmware))
 	methods["firmware.status"] = noParams(p.firmwareStatus)

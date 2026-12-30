@@ -24,8 +24,10 @@ type firmwareRequest struct {
 	ID string `json:"release_id"`
 }
 type firmwareProgress struct {
-	ID    string `json:"release_id,omitempty"`
-	Stage string `json:"stage"`
+	ID        string `json:"release_id,omitempty"`
+	Stage     string `json:"stage"`
+	Installed string `json:"installed_channel,omitempty"`
+	Preferred string `json:"preferred_channel,omitempty"`
 }
 type firmwareJob struct {
 	mu       sync.Mutex
@@ -35,22 +37,31 @@ type firmwareJob struct {
 func (j *firmwareJob) set(id, stage string) firmwareProgress {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	j.progress = firmwareProgress{id, stage}
+	j.progress = firmwareProgress{ID: id, Stage: stage}
 	return j.progress
 }
 func (p *platform) firmwareStatus(context.Context) (any, error) {
 	p.firmware.mu.Lock()
 	progress := p.firmware.progress
 	p.firmware.mu.Unlock()
-	if progress.Stage != "" {
-		return progress, nil
-	}
-	root, err := udisk.Open(p.mount, p.device)
+	root, err := p.openFirmwarePreference()
 	if err != nil {
 		return progress, nil
 	}
 	defer root.Close()
-	return p.stagedFirmware(root)
+	if progress.Stage == "" {
+		progress, err = p.stagedFirmware(root)
+		if err != nil {
+			return progress, err
+		}
+	}
+	if feed, err := p.feed(); err == nil {
+		installed, _ := firmwareMetadata(feed)
+		if selection, err := readFirmwarePreference(root, installed); err == nil {
+			progress.Installed, progress.Preferred = selection.Installed, selection.Preferred
+		}
+	}
+	return progress, nil
 }
 
 // Reconstruct the download status after K2 System restarts. Installation
@@ -83,7 +94,7 @@ func (p *platform) stagedFirmware(root *os.Root) (firmwareProgress, error) {
 }
 
 // Bind the selected ID to the latest eligible signed release, at admission
-// and again before handing off an upgrade from alpha.
+// and again before handing off any upgrade.
 func (p *platform) selectedFirmware(ctx context.Context, req firmwareRequest) (verifiedFirmware, error) {
 	candidate, err := p.firmwareCandidate(ctx)
 	if err != nil || candidate.offer == nil || candidate.offer.ID != req.ID {
@@ -130,9 +141,33 @@ func (p *platform) beginFirmware(ctx context.Context, req firmwareRequest, insta
 		return nil, operationError{"storage", "Update storage is unavailable."}
 	}
 	existing, err := p.stagedFirmware(root)
-	if err != nil || (existing.ID != "" && (!install || existing.ID != req.ID)) {
+	if err != nil {
 		root.Close()
 		return nil, operationError{"storage", "A firmware download already exists."}
+	}
+	if existing.ID != "" {
+		if err = p.checkOrdinaryFirmwareStage(root); err != nil {
+			root.Close()
+			return nil, err
+		}
+		if existing.ID != req.ID {
+			// The newly selected signed offer is current; the old ordinary
+			// download is superseded. Never retire pending recovery data.
+			var retired bool
+			retired, err = p.retireOrdinaryFirmwareStage(root)
+			if err != nil || !retired {
+				root.Close()
+				return nil, operationError{"storage", "Could not replace the stale firmware download."}
+			}
+			if err = cleanRetired(root); err != nil {
+				root.Close()
+				return nil, err
+			}
+			existing = firmwareProgress{}
+		} else if !install {
+			root.Close()
+			return p.firmware.set(req.ID, "staged"), nil
+		}
 	}
 	accepted = true
 	progress := p.firmware.set(req.ID, "downloading")
@@ -149,14 +184,11 @@ func (p *platform) beginFirmware(ctx context.Context, req firmwareRequest, insta
 		}
 		if install {
 			p.firmware.set(req.ID, "preparing")
-			// An alpha installation tracks both channels, so either may
-			// supersede the selected release during a lengthy download.
-			if candidate.sourceChannel == "alpha" {
-				_, err := p.selectedFirmware(work, req)
-				if err != nil {
-					p.firmware.set(req.ID, "failed")
-					return
-				}
+			// Any eligible channel may advance during the download. Do not
+			// substitute another image or bypass a changed selection.
+			if _, err := p.selectedFirmware(work, req); err != nil {
+				p.firmware.set(req.ID, "failed")
+				return
 			}
 			if err := p.handoff(work, root, candidate); err != nil {
 				p.firmware.set(req.ID, "failed")
