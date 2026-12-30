@@ -91,7 +91,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         id: source-artifact
         with:
-          name: service-release-source
+          name: service-release-source-${{ github.run_attempt }}
           path: ${{ steps.identity.outputs.source-receipt }}
           if-no-files-found: error
       - uses: actions/setup-go@v6
@@ -172,6 +172,7 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           artifact-ids: ${{ needs.select.outputs.source-artifact-id }}
+          merge-multiple: true
           path: .release-source
       - uses: actions/download-artifact@v7
         with:
