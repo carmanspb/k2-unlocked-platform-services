@@ -166,16 +166,20 @@ func (e updateHTTPError) Error() string {
 func updateCheckError(kind string, err error) operationError {
 	var response updateHTTPError
 	var network *url.Error
-	message := "Could not verify the " + strings.ToLower(kind) + " update."
+	operation := "update"
+	if kind == "Firmware" {
+		operation = "upgrade"
+	}
+	message := "Could not verify the " + strings.ToLower(kind) + " " + operation + "."
 	switch {
 	case errors.As(err, &response):
 		if response.status == 404 {
-			message = fmt.Sprintf("%s updates unavailable (HTTP 404)\n%s was not found", kind, response.file)
+			message = fmt.Sprintf("%s %ss unavailable (HTTP 404)\n%s was not found", kind, operation, response.file)
 		} else {
-			message = fmt.Sprintf("%s updates unavailable (HTTP %d)\n%s", kind, response.status, response.file)
+			message = fmt.Sprintf("%s %ss unavailable (HTTP %d)\n%s", kind, operation, response.status, response.file)
 		}
 	case errors.As(err, &network):
-		message = "Could not reach the " + strings.ToLower(kind) + " update server. Check your connection."
+		message = "Could not reach the " + strings.ToLower(kind) + " " + operation + " server. Check your connection."
 	}
 	return operationError{"check_failed", message}
 }
@@ -340,7 +344,7 @@ func (p *platform) outsidePackageUpdate(run method) method {
 	return func(ctx context.Context, data json.RawMessage) (any, *control.APIError) {
 		state, err := p.currentPackages()
 		if err != nil || state.Updating || p.firmware.active() {
-			return nil, apiError("busy", "Wait for the software update to finish.")
+			return nil, apiError("busy", "Wait for the current software operation to finish.")
 		}
 		return run(ctx, data)
 	}

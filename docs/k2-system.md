@@ -213,7 +213,7 @@ ready motors. When status is available, K2 System rejects known printing,
 paused prints, print errors, homing, motion, and filament changes with a specific
 message. An unavailable status source does not block a package repair update.
 The worker repeats this check directly with Klipper after closing Moonraker to
-prevent new print submissions. Full firmware updates retain their readiness,
+prevent new print submissions. Full firmware upgrades retain their readiness,
 filament, and heater checks.
 
 Pending calibration/configuration changes are saved with `SAVE_CONFIG RESTART=0`
@@ -343,7 +343,7 @@ for the Platform handoff. Use lowercase hex. For printers without
 maps existing assembly-inputs.sha256 values to installed release versions.
 Unknown builds cannot stage an update.
 
-For stable-to-stable updates, a newer release warrants a full firmware update
+For stable-to-stable upgrades, a newer release warrants a full firmware upgrade
 when the exact Platform version, kernel release, or Alpine Linux version changes. The
 stable APK feed remains scoped to the Platform major version. Testing
 channels publish a new firmware version only for a full image, so a newer

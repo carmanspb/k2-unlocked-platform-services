@@ -40,17 +40,17 @@ func firmwareFilamentCheck(status printerStatus) error {
 		return operationError{"printer_busy", "Wait for the filament operation to finish."}
 	}
 	if s.Filament.Detected == nil {
-		return operationError{"filament_unknown", "Wait for the filament sensor before updating the firmware."}
+		return operationError{"filament_unknown", "Wait for the filament sensor before upgrading the firmware."}
 	}
 	if *s.Filament.Detected {
-		return operationError{"filament_loaded", "Unload the filament before updating the firmware."}
+		return operationError{"filament_loaded", "Unload the filament before upgrading the firmware."}
 	}
 	return nil
 }
 
 func (p *platform) installFirmware(ctx context.Context, r installRequest) (any, error) {
 	if !r.Confirmed {
-		return nil, operationError{"invalid_params", "Confirm installation on the printer."}
+		return nil, operationError{"invalid_params", "Confirm the firmware upgrade on the printer."}
 	}
 	return p.beginFirmware(ctx, firmwareRequest{ID: r.ID}, true)
 }

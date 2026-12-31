@@ -244,3 +244,39 @@ func TestPackagesCheckKnownActivityEvenWhenKlipperIsNotReady(t *testing.T) {
 		})
 	}
 }
+
+func TestPackageAndFirmwareReadinessTerminology(t *testing.T) {
+	status := readyUpdateStatus()
+	status.Status.PrintStats.State = "printing"
+	if got := updateBlockReason(status, false); got != "Wait for the print to finish before updating." {
+		t.Fatal(got)
+	}
+	if got := updateBlockReason(status, true); got != "Wait for the print to finish before upgrading." {
+		t.Fatal(got)
+	}
+	var installerStatus printerStatus
+	if got := firmwareFilamentCheck(installerStatus); got == nil || !strings.Contains(got.Error(), "before upgrading the firmware") {
+		t.Fatal(got)
+	}
+	status = readyUpdateStatus()
+	status.Status.Config.Pending = true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/printer/gcode/script" {
+			http.Error(w, "save failed", 400)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"result": status})
+	}))
+	defer srv.Close()
+	p := platform{moonraker: srv.URL}
+	for _, tc := range []struct {
+		firmware bool
+		term     string
+	}{{false, "update"}, {true, "upgrade"}} {
+		_, err := p.prepareUpdate(t.Context(), tc.firmware)
+		var result operationError
+		if !errors.As(err, &result) || result.code != "config_save_failed" || !strings.Contains(result.message, "The "+tc.term+" was stopped") {
+			t.Fatal(err)
+		}
+	}
+}

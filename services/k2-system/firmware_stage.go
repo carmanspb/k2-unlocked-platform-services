@@ -125,7 +125,7 @@ func (p *platform) readStagedFirmware(root *os.Root) (verifiedFirmware, error) {
 func (p *platform) selectedFirmware(ctx context.Context, req firmwareRequest) (verifiedFirmware, error) {
 	candidate, err := p.firmwareCandidate(ctx)
 	if err != nil || candidate.offer == nil || candidate.offer.ID != req.ID {
-		return verifiedFirmware{}, operationError{"stale", "Check for firmware updates again."}
+		return verifiedFirmware{}, operationError{"stale", "Check for firmware upgrades again."}
 	}
 	return candidate, nil
 }
@@ -148,7 +148,7 @@ func (p *platform) beginFirmware(ctx context.Context, req firmwareRequest, insta
 		}
 	}()
 	if p.activeHardwareDraft() != nil {
-		return nil, operationError{"busy", "Finish or discard pending hardware changes before updating."}
+		return nil, operationError{"busy", "Finish or discard pending hardware changes before upgrading."}
 	}
 	status, err := p.prepareUpdate(ctx, true)
 	if err != nil {
@@ -165,7 +165,7 @@ func (p *platform) beginFirmware(ctx context.Context, req firmwareRequest, insta
 	}
 	root, err := udisk.Open(p.mount, p.device)
 	if err != nil {
-		return nil, operationError{"storage", "Update storage is unavailable."}
+		return nil, operationError{"storage", "Firmware upgrade storage is unavailable."}
 	}
 	existing, err := p.stagedFirmware(root)
 	if err != nil {
@@ -195,7 +195,7 @@ func (p *platform) beginFirmware(ctx context.Context, req firmwareRequest, insta
 	}
 	if err = p.clearFirmwareAttempt(root); err != nil {
 		root.Close()
-		return nil, operationError{"storage", "Could not clear the previous firmware update status."}
+		return nil, operationError{"storage", "Could not clear the previous firmware upgrade status."}
 	}
 	if existing.ID == req.ID && !install {
 		root.Close()

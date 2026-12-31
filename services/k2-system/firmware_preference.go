@@ -116,7 +116,7 @@ func (p *platform) firmwareChannelSet(_ context.Context, input struct {
 	var retired bool
 	if changed {
 		if err = p.clearFirmwareAttempt(root); err != nil {
-			return nil, operationError{"storage", "Could not clear the previous firmware update status."}
+			return nil, operationError{"storage", "Could not clear the previous firmware upgrade status."}
 		}
 		retired, err = p.retireOrdinaryFirmwareStage(root)
 		if err != nil {
@@ -165,7 +165,7 @@ func (p *platform) checkOrdinaryFirmwareStage(root *os.Root) error {
 	allowed := []string{"latest.json", "latest.json.sig", "firmware.zip", "installer.cpio.gz", "automatic-packages"}
 	for _, file := range files {
 		if !slices.Contains(allowed, file.Name()) || !file.Type().IsRegular() {
-			return operationError{"busy", "Finish or recover the existing firmware update first."}
+			return operationError{"busy", "Finish or recover the existing firmware upgrade first."}
 		}
 	}
 	for _, name := range allowed[:4] {
