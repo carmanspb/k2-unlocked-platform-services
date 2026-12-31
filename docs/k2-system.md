@@ -91,6 +91,9 @@ key mismatch for the selected network. An association timeout returns
 | `usb.logs` | `id` | Collects all firmware logs into one ZIP and returns its `name` and `bytes`. | Verifies the mounted USB drive before running `/usr/bin/k2-logs`. Streams directly to a unique USB `.part` file, syncs and renames on success, and removes incomplete output on failure. No archive or scratch files are created on printer storage. Allows up to ten minutes. Requires firmware containing `k2-logs`. |
 | `sleep.get` | None | Returns `seconds`, defaulting to 600 when no setting is stored. | Reads the managed setting on verified UDISK. |
 | `sleep.set` | `seconds` (integer from 0 to 86400) | Stores and returns `seconds`. Zero disables automatic sleep. | Persists the setting on verified UDISK. The touchscreen tracks activity and controls when to dim or wake the display. |
+| `sound.get` | None | Returns `enabled`, defaulting to true. | Reads the persisted audible-feedback preference on verified UDISK. |
+| `sound.set` | `enabled` (boolean) | Stores and returns `enabled`. | Enables or disables audible feedback. |
+| `sound.play` | `cue` (`rfid_success`) | Returns `queued`: whether the request was accepted, not whether hardware played a sound. | Plays a fixed short cue asynchronously if enabled and a supported beeper is present. Drops requests during playback. |
 | `backlight.set` | Exactly one of `percent` (integer from 0 to 100) or `on` (boolean) | Applies the requested brightness or power state and returns `applied: true`. | Writes the printer's sysfs backlight interface. The daemon remembers the last nonzero brightness in memory and uses maximum brightness on wake if it has no saved value. |
 
 The first successful factory identity lookup caches the model, serial, and

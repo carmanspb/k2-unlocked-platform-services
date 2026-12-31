@@ -94,6 +94,9 @@ The service exits after the handoff or after displaying the final status.
 | `usb.export` | Export a printer file to USB | Copies one file and returns the exported `name` and byte count in `bytes`. |
 | `sleep.get` | Get the display sleep timeout | Returns `seconds`, defaulting to 600 when no setting is stored. |
 | `sleep.set` | Set the display sleep timeout | Stores the screen-off timeout. Zero disables automatic sleep. |
+| `sound.get` | Get audible-feedback preference | Returns `enabled`, defaulting to true. |
+| `sound.set` | Set audible-feedback preference | Stores and returns `enabled`. |
+| `sound.play` | Request a success cue | Accepts only `rfid_success`; plays asynchronously if enabled and supported. |
 | `backlight.set` | Set the display backlight | Applies a brightness level or turns the backlight on or off. |
 
 [Full k2-system API reference](k2-system.md#local-api)
