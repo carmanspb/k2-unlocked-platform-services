@@ -184,6 +184,9 @@ func run() error {
 	factory := flag.String("factory-device", "/dev/mmcblk0", "factory eMMC block device")
 	fallback := flag.String("hostname-file", "/etc/hostname", "hostname fallback file")
 	var platform platform
+	// Both API listeners join their request workers before run returns.
+	// Finish any accepted bell pulse so shutdown explicitly switches it off.
+	defer platform.sound.workers.Wait()
 	platform.endpoints.flags(flag.CommandLine)
 	worker := flag.Bool("package-worker", false, "apply an accepted K2 package transaction")
 	flag.StringVar(&platform.usbMount, "usb-mount", "/mnt/exUDISK", "managed USB mount point")
