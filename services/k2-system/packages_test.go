@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -217,5 +218,23 @@ func TestMissingUpdateFiles(t *testing.T) {
 	}
 	if strings.Contains(updateCheckError("Package", errors.New("bad signature")).message, "connection") {
 		t.Fatal("verification error misreported as network outage")
+	}
+}
+
+func TestPackageAndFirmwareReleaseTerminology(t *testing.T) {
+	for _, tc := range []struct{ kind, operation string }{{"Package", "update"}, {"Firmware", "upgrade"}} {
+		for _, issue := range []struct {
+			err     error
+			message string
+		}{
+			{errors.New("invalid signature"), "Could not verify the " + strings.ToLower(tc.kind) + " " + tc.operation + "."},
+			{updateHTTPError{"latest.json", 404}, tc.kind + " " + tc.operation + "s unavailable (HTTP 404)\nlatest.json was not found"},
+			{&url.Error{Op: "GET", URL: "https://private.example", Err: errors.New("timeout")}, "Could not reach the " + strings.ToLower(tc.kind) + " " + tc.operation + " server. Check your connection."},
+		} {
+			got := updateCheckError(tc.kind, issue.err)
+			if got.code != "check_failed" || got.message != issue.message {
+				t.Fatal(got)
+			}
+		}
 	}
 }

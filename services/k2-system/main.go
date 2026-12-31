@@ -37,9 +37,9 @@ func handle(conn net.Conn, methods map[string]method) {
 	case err != nil || control.Decode(line, &request) != nil || request.Method == "":
 		response.Error = apiError("invalid_request", "The system could not read this request. Try again.")
 	case request.Version != 1:
-		response.Error = apiError("unsupported_version", "The application and system service use incompatible API versions. Update the firmware.")
+		response.Error = apiError("unsupported_version", "The application and system service use incompatible API versions. Upgrade the firmware.")
 	case methods[request.Method] == nil:
-		response.Error = apiError("method_not_found", "This feature is not available in the installed system service. Update the firmware.")
+		response.Error = apiError("method_not_found", "This feature is not available in the installed system service. Upgrade the firmware.")
 	default:
 		timeout := 45 * time.Second
 		if request.Method == "usb.logs" {
