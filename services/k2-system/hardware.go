@@ -191,10 +191,27 @@ type printerStatus struct {
 		} `json:"filament_switch_sensor filament_sensor"`
 		Box struct {
 			Operation struct{ State string }
+			DataReady *bool                 `json:"data_ready"`
+			Prompt    struct{ Kind string } `json:"filament_prompt"`
 		}
 		BoxAPI struct {
-			Active string `json:"active_request_id"`
+			Active       string `json:"active_request_id"`
+			BackendReady *bool  `json:"backend_ready"`
 		} `json:"box_api"`
+		VirtualSD struct {
+			Active *bool `json:"is_active"`
+		} `json:"virtual_sdcard"`
+		PauseResume struct {
+			Paused *bool `json:"is_paused"`
+		} `json:"pause_resume"`
+		PrintWatch struct {
+			PrintActive         *bool `json:"print_active"`
+			StartupRetryPending bool  `json:"startup_retry_pending"`
+			PauseRequested      bool  `json:"pause_requested"`
+			FailedPromptActive  bool  `json:"failed_prompt_active"`
+			NoExtrusionPrompt   bool  `json:"no_extrusion_prompt_active"`
+			NoExtrusionParking  bool  `json:"no_extrusion_parking"`
+		} `json:"print_watch"`
 		CFS struct {
 			Pending  bool                    `json:"change_pending"`
 			Activity struct{ Action string } `json:"filament_activity"`

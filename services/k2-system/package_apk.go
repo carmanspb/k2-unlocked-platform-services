@@ -303,6 +303,10 @@ func (p *platform) klipperReadyForUpdate(firmware bool) bool {
 }
 
 func (p *platform) klipperUpdateStatus(firmware bool) (printerStatus, error) {
+	return p.klipperUpdateStatusWithOwnership(firmware, false)
+}
+
+func (p *platform) klipperUpdateStatusWithOwnership(firmware, automatic bool) (printerStatus, error) {
 	var status printerStatus
 	c, err := net.DialTimeout("unix", filepath.Join(p.runtime, "klipper/klippy.sock"), 2*time.Second)
 	if err != nil {
@@ -317,6 +321,8 @@ func (p *platform) klipperUpdateStatus(firmware bool) (printerStatus, error) {
 		"configfile":["save_config_pending"],"k2_cfs":["change_pending","filament_activity"]`
 	if firmware {
 		objects += `,"filament_switch_sensor filament_sensor":["filament_detected"],"box":["operation"],"box_api":["active_request_id"]`
+	} else if automatic {
+		objects += automaticOwnershipObjects
 	}
 	_, err = io.WriteString(c, `{"id":1,"method":"objects/query","params":{"objects":{`+objects+`}}}`+"\x03")
 	if err != nil {
@@ -346,9 +352,11 @@ func rc(service, action string) bool {
 	_, err := command.Run(ctx, 16384, "rc-service", service, action)
 	return err == nil
 }
+
+const packageUpdateBusy = "Printer busy. Check for updates again when idle."
+
 func (p *platform) applyPackages(s packageState) string {
 	const failed = "Package update failed. Check the printer and installed versions."
-	const busy = "Printer busy. Check for updates again when idle."
 	root, err := udisk.Open(p.mount, p.device)
 	if err != nil {
 		return "Update storage is unavailable."
@@ -367,8 +375,15 @@ func (p *platform) applyPackages(s packageState) string {
 	if !p.packageSpace(ctx, dir, s.Packages) {
 		return "Could not confirm enough space for the update."
 	}
+	if s.AutomaticJob && !p.automaticPackageReady(ctx) {
+		return packageUpdateBusy
+	}
 	status, err := p.prepareUpdate(ctx, false)
 	if err != nil {
+		var reason operationError
+		if s.AutomaticJob && errors.As(err, &reason) && reason.code == "printer_busy" {
+			return packageUpdateBusy
+		}
 		return err.Error()
 	}
 	services := []string{"k2-system", "k2-klipper", "k2-moonraker"}
@@ -380,11 +395,20 @@ func (p *platform) applyPackages(s packageState) string {
 	if !rc("k2-moonraker", "stop") {
 		return "Could not pause print submissions."
 	}
-	if !p.klipperIdle() {
+	// A manual software repair may proceed with unavailable Klipper. An
+	// unattended update must still positively establish no printer ownership.
+	idle := false
+	if s.AutomaticJob {
+		status, err := p.klipperUpdateStatusWithOwnership(false, true)
+		idle = err == nil && automaticPackageIdle(status) && !status.Status.Config.Pending
+	} else {
+		idle = p.klipperIdle()
+	}
+	if !idle {
 		if !rc("k2-moonraker", "start") {
 			return failed
 		}
-		return busy
+		return packageUpdateBusy
 	}
 	err = p.commitK2(ctx, dir, s.Packages)
 	if !rc("k2-moonraker", "start") || err != nil {
