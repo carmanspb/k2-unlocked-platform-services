@@ -195,3 +195,22 @@ func TestAutomaticPackageDirectKlipperRechecksOwnership(t *testing.T) {
 		}
 	}
 }
+
+func TestAutomaticPackageWorkerDeferralRetainsReviewedPlan(t *testing.T) {
+	original := packageState{ID: "reviewed", Packages: []packageChange{{Name: "k2-system", Installed: "1-r0", Version: "2-r0"}}, Releases: []packageRelease{{Repository: "carmanspb/k2-unlocked-platform-services"}}, Updating: true, AutomaticJob: true, Job: "worker", Checked: 123}
+	got := finishPackageWork(original, packageUpdateBusy)
+	if got.Updating || got.AutomaticJob || got.Job != "" || got.Result != "" || got.ID != original.ID || got.Checked != original.Checked || len(got.Packages) != 1 || len(got.Releases) != 1 {
+		t.Fatal(got)
+	}
+	for _, tc := range []struct {
+		auto   bool
+		result string
+	}{{false, packageUpdateBusy}, {true, "Package update failed."}, {true, "Packages updated."}} {
+		state := original
+		state.AutomaticJob = tc.auto
+		terminal := finishPackageWork(state, tc.result)
+		if terminal.Updating || terminal.AutomaticJob || terminal.Job != original.Job || terminal.Result != tc.result || terminal.ID != "" || len(terminal.Packages) != 0 || len(terminal.Releases) != 0 {
+			t.Fatal(terminal)
+		}
+	}
+}

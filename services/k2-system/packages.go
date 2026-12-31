@@ -271,13 +271,24 @@ func (p *platform) packageWorker() error {
 	if err != nil || !s.Updating || s.ID == "" {
 		return errors.New("no pending transaction")
 	}
-	s.Result = p.applyPackages(s)
+	return p.savePackages(finishPackageWork(s, p.applyPackages(s)))
+}
+
+func finishPackageWork(s packageState, result string) packageState {
+	deferred := s.AutomaticJob && result == packageUpdateBusy
 	s.Updating = false
 	s.AutomaticJob = false
+	if deferred {
+		// No APK writes occurred. Preserve the reviewed plan for the next
+		// ordinary scheduler tick, including the existing index and identity.
+		s.Job, s.Result = "", ""
+		return s
+	}
+	s.Result = result
 	s.Packages = nil
 	s.Releases = nil
 	s.ID = ""
-	return p.savePackages(s)
+	return s
 }
 
 // Discovery is independent of installation. A busy printer retries a

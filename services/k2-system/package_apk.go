@@ -352,9 +352,11 @@ func rc(service, action string) bool {
 	_, err := command.Run(ctx, 16384, "rc-service", service, action)
 	return err == nil
 }
+
+const packageUpdateBusy = "Printer busy. Check for updates again when idle."
+
 func (p *platform) applyPackages(s packageState) string {
 	const failed = "Package update failed. Check the printer and installed versions."
-	const busy = "Printer busy. Check for updates again when idle."
 	root, err := udisk.Open(p.mount, p.device)
 	if err != nil {
 		return "Update storage is unavailable."
@@ -374,10 +376,14 @@ func (p *platform) applyPackages(s packageState) string {
 		return "Could not confirm enough space for the update."
 	}
 	if s.AutomaticJob && !p.automaticPackageReady(ctx) {
-		return busy
+		return packageUpdateBusy
 	}
 	status, err := p.prepareUpdate(ctx, false)
 	if err != nil {
+		var reason operationError
+		if s.AutomaticJob && errors.As(err, &reason) && reason.code == "printer_busy" {
+			return packageUpdateBusy
+		}
 		return err.Error()
 	}
 	services := []string{"k2-system", "k2-klipper", "k2-moonraker"}
@@ -402,7 +408,7 @@ func (p *platform) applyPackages(s packageState) string {
 		if !rc("k2-moonraker", "start") {
 			return failed
 		}
-		return busy
+		return packageUpdateBusy
 	}
 	err = p.commitK2(ctx, dir, s.Packages)
 	if !rc("k2-moonraker", "start") || err != nil {
