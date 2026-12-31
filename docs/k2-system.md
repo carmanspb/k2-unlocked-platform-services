@@ -241,6 +241,10 @@ The worker runs in its own session with an inherited lock. It continues if
 OpenRC replaces K2 System or the touchscreen. State lives under
 `/run/k2-unlocked/packages` for this boot. An abandoned job is reported as
 interrupted. The automatic setting lives in `/etc/k2-unlocked/automatic-packages`.
+Fresh assembled firmware enables automatic package updates. Package updates
+do not replace the setting; full firmware upgrades restore the preceding
+setting. An absent setting in an older installation retains its historical
+off behavior. Firmware upgrades still require explicit user confirmation.
 A power loss can interrupt APK writes. This version does not restore a prior
 filesystem or configuration snapshot. Verify recovery and real OpenRC restart
 behavior on a test printer before deployment.
