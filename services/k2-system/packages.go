@@ -28,14 +28,15 @@ type packageChange struct {
 	Notes     string `json:"notes,omitempty"`
 }
 type packageState struct {
-	Releases  []packageRelease `json:"releases,omitempty"`
-	ID        string           `json:"package_id,omitempty"`
-	Packages  []packageChange  `json:"packages,omitempty"`
-	Updating  bool             `json:"package_updating"`
-	Automatic bool             `json:"automatic"`
-	Job       string           `json:"package_job,omitempty"`
-	Result    string           `json:"package_result,omitempty"`
-	Checked   int64            `json:"checked,omitempty"`
+	Releases     []packageRelease `json:"releases,omitempty"`
+	ID           string           `json:"package_id,omitempty"`
+	Packages     []packageChange  `json:"packages,omitempty"`
+	Updating     bool             `json:"package_updating"`
+	AutomaticJob bool             `json:"automatic_job,omitempty"`
+	Automatic    bool             `json:"automatic"`
+	Job          string           `json:"package_job,omitempty"`
+	Result       string           `json:"package_result,omitempty"`
+	Checked      int64            `json:"checked,omitempty"`
 }
 type startPackages struct {
 	ID string `json:"package_id"`
@@ -115,6 +116,7 @@ func (p *platform) currentPackages() (packageState, error) {
 	s, err = p.readPackages()
 	if err == nil && s.Updating {
 		s.Updating = false
+		s.AutomaticJob = false
 		s.Result = "Package update interrupted. Check the printer before trying again."
 		s.Packages = nil
 		s.Releases = nil
@@ -202,6 +204,10 @@ func (p *platform) checkPackages(ctx context.Context) (any, error) {
 }
 
 func (p *platform) startPackages(ctx context.Context, a startPackages) (any, error) {
+	return p.beginPackages(ctx, a, false)
+}
+
+func (p *platform) beginPackages(ctx context.Context, a startPackages, automatic bool) (any, error) {
 	lock, err := p.packageLock()
 	if err != nil {
 		return nil, err
@@ -217,10 +223,14 @@ func (p *platform) startPackages(ctx context.Context, a startPackages) (any, err
 	if p.activeHardwareDraft() != nil {
 		return nil, operationError{"busy", "Finish or discard pending hardware changes before updating."}
 	}
+	if automatic && !p.automaticPackageReady(ctx) {
+		return nil, operationError{"printer_busy", "Wait for the printer to become idle before updating automatically."}
+	}
 	if _, err := p.prepareUpdate(ctx, false); err != nil {
 		return nil, err
 	}
 	s.Updating = true
+	s.AutomaticJob = automatic
 	s.Job = rand.Text()
 	s.Result = ""
 	if err = p.savePackages(s); err != nil {
@@ -234,6 +244,7 @@ func (p *platform) startPackages(ctx context.Context, a startPackages) (any, err
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err = cmd.Start(); err != nil {
 		s.Updating = false
+		s.AutomaticJob = false
 		s.Result = "Could not start the package update."
 		return nil, errors.Join(err, p.savePackages(s))
 	}
@@ -262,6 +273,7 @@ func (p *platform) packageWorker() error {
 	}
 	s.Result = p.applyPackages(s)
 	s.Updating = false
+	s.AutomaticJob = false
 	s.Packages = nil
 	s.Releases = nil
 	s.ID = ""
@@ -308,7 +320,7 @@ func (p *platform) packageTick(ctx context.Context) {
 		if !p.automaticPackages() {
 			return
 		}
-		_, _ = p.startPackages(ctx, startPackages{ID: s.ID})
+		_, _ = p.beginPackages(ctx, startPackages{ID: s.ID}, true)
 	}
 }
 

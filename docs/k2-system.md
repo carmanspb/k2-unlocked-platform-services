@@ -231,7 +231,10 @@ disabled. An empty K2 selection skips installation.
 
 The installed repository file selects the K2 feed. APK verifies the index
 and packages with the K2 signing key. The worker stages the reviewed files
-on verified UDISK and solves the transaction again offline. It checks space
+on verified UDISK and solves the transaction again offline. Unattended package
+updates additionally require fresh idle status with no print, filament
+attendance or recovery owner, and defer when firmware confirmation is pending.
+Manual package repair remains available if printer control services are down. It checks space
 for the uncompressed packages and leaves 16 MiB of headroom. Before committing
 it pauses Moonraker and checks Klipper directly for a print or motion.
 APK triggers restart affected services. The worker starts Moonraker again
