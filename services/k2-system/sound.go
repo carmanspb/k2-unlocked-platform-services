@@ -191,7 +191,26 @@ func beeperCandidates(sysInput string) []string {
 	var candidates []string
 	for _, path := range paths {
 		name, err := os.ReadFile(path)
-		if err != nil || !beeperName(strings.TrimSpace(string(name))) {
+		if err != nil {
+			continue
+		}
+		// The GPIO driver's input name is the DT platform-device name, so
+		// "beeper" alone is not sufficient to identify the physical buzzer.
+		driver, err := os.Readlink(filepath.Join(filepath.Dir(path), "device", "driver"))
+		if err != nil {
+			continue
+		}
+		inputName := strings.TrimSpace(string(name))
+		switch filepath.Base(driver) {
+		case "pwm-beeper":
+			if inputName != "pwm-beeper" {
+				continue
+			}
+		case "gpio-beeper":
+			if inputName != "gpio-beeper" && inputName != "beeper" {
+				continue
+			}
+		default:
 			continue
 		}
 		candidates = append(candidates, filepath.Base(filepath.Dir(filepath.Dir(path))))

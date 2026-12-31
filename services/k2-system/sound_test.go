@@ -147,20 +147,27 @@ func TestRFIDBellStopsAfterStartFailureAndMissingDevice(t *testing.T) {
 
 func TestBeeperCandidatesIgnoreTouchDevicesRegardlessOfOrder(t *testing.T) {
 	for _, tc := range []struct {
-		name, soundEvent, touchEvent string
+		name, driver, soundEvent, touchEvent string
 	}{
-		{"pwm-beeper", "event0", "event1"},
-		{"gpio-beeper", "event7", "event0"},
-		{"beeper", "event3", "event1"},
+		{"pwm-beeper", "pwm-beeper", "event0", "event1"},
+		{"gpio-beeper", "gpio-beeper", "event7", "event0"},
+		{"beeper", "gpio-beeper", "event3", "event1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			for event, name := range map[string]string{tc.soundEvent: tc.name, tc.touchEvent: "Goodix Capacitive TouchScreen"} {
+			for event, name := range map[string]string{tc.soundEvent: tc.name, tc.touchEvent: "Goodix Capacitive TouchScreen", "event99": "beeper"} {
 				path := filepath.Join(dir, event, "device")
-				if err := os.MkdirAll(path, 0755); err != nil {
+				if err := os.MkdirAll(filepath.Join(path, "device"), 0755); err != nil {
 					t.Fatal(err)
 				}
 				if err := os.WriteFile(filepath.Join(path, "name"), []byte(name+"\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+				driver := "hid-generic"
+				if event == tc.soundEvent {
+					driver = tc.driver
+				}
+				if err := os.Symlink("/sys/bus/platform/drivers/"+driver, filepath.Join(path, "device", "driver")); err != nil {
 					t.Fatal(err)
 				}
 			}
