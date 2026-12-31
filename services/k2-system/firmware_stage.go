@@ -116,7 +116,11 @@ func (p *platform) readStagedFirmware(root *os.Root) (verifiedFirmware, error) {
 	if err != nil {
 		return v, err
 	}
-	v.offer = &firmwareOffer{ID: fmt.Sprintf("%x", sha256.Sum256(v.raw)), Version: v.release.Version}
+	id, err := firmwareOfferID(v.raw)
+	if err != nil {
+		return v, err
+	}
+	v.offer = &firmwareOffer{ID: id, Version: v.release.Version}
 	return v, nil
 }
 
@@ -167,17 +171,17 @@ func (p *platform) beginFirmware(ctx context.Context, req firmwareRequest, insta
 	if err != nil {
 		return nil, operationError{"storage", "Firmware upgrade storage is unavailable."}
 	}
-	existing, err := p.stagedFirmware(root)
+	existing, err := p.readStagedFirmware(root)
 	if err != nil {
 		root.Close()
 		return nil, operationError{"storage", "A firmware download already exists."}
 	}
-	if existing.ID != "" {
+	if existing.offer != nil {
 		if err = p.checkOrdinaryFirmwareStage(root); err != nil {
 			root.Close()
 			return nil, err
 		}
-		if existing.ID != req.ID {
+		if existing.offer.ID != req.ID {
 			// The newly selected signed offer is current; the old ordinary
 			// download is superseded. Never retire pending recovery data.
 			var retired bool
@@ -190,14 +194,19 @@ func (p *platform) beginFirmware(ctx context.Context, req firmwareRequest, insta
 				root.Close()
 				return nil, err
 			}
-			existing = firmwareProgress{}
+			existing = verifiedFirmware{}
+		} else {
+			// Matching signed binaries may already have been staged before
+			// release notes changed. Keep the exact staged signed document
+			// for the attempt receipt and handoff.
+			candidate = existing
 		}
 	}
 	if err = p.clearFirmwareAttempt(root); err != nil {
 		root.Close()
 		return nil, operationError{"storage", "Could not clear the previous firmware upgrade status."}
 	}
-	if existing.ID == req.ID && !install {
+	if existing.offer != nil && !install {
 		root.Close()
 		return p.firmware.set(req.ID, "staged"), nil
 	}
@@ -215,7 +224,7 @@ func (p *platform) beginFirmware(ctx context.Context, req firmwareRequest, insta
 		defer root.Close()
 		work, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
-		if existing.ID == "" {
+		if existing.offer == nil {
 			if err := candidate.stage(work, root); err != nil {
 				p.firmware.setProgress(progressFor("failed", "download-failed"))
 				return

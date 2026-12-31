@@ -135,6 +135,26 @@ func fetchMetadata(ctx context.Context, url string, limit int64) ([]byte, error)
 	return b, nil
 }
 
+// The reviewed offer binds all signed metadata fields except the human-readable
+// release notes. The exact signed bytes remain the identity of an installation
+// attempt and its staged receipt.
+func firmwareOfferID(raw []byte) (string, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return "", invalidFirmware
+	}
+	delete(fields, "notes")
+	canonical, err := json.Marshal(fields)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(append([]byte("k2-firmware-offer-v1\x00"), canonical...))), nil
+}
+
+func firmwareMetadataID(raw []byte) string {
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
+}
+
 type verifiedFirmware struct {
 	offer    *firmwareOffer
 	release  firmwareRelease
@@ -272,7 +292,10 @@ func (p *platform) firmwareCandidateFor(ctx context.Context, channels firmwareCh
 		if encoded, e := json.Marshal(release.Notes); e == nil && len(encoded) < 48000 {
 			offer.Notes = release.Notes
 		}
-		offer.ID = fmt.Sprintf("%x", sha256.Sum256(candidate.raw))
+		offer.ID, err = firmwareOfferID(candidate.raw)
+		if err != nil {
+			return verifiedFirmware{}, err
+		}
 		candidate.offer = offer
 		result, best = candidate, parts
 	}

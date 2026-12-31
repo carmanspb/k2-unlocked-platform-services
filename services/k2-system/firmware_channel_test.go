@@ -153,7 +153,11 @@ func testSignedFirmwareChannelSelection(t *testing.T, endpoints updateEndpoints)
 		files[url], files[url+".sig"] = string(raw), string(sig)
 		assets := "https://github.com/carmanspb/k2-unlocked/releases/download/v" + version + "/"
 		files[assets+"k2-unlocked-v"+version+".zip"], files[assets+"updater.cpio.gz"] = "zip", "ram"
-		return hash(string(raw))
+		id, err := firmwareOfferID(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
 	}
 	alphaID := put("alpha", "5.7.0-alpha.2")
 	betaID := put("beta", "5.7.0-beta.1")

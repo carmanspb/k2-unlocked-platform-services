@@ -2,10 +2,8 @@ package main
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -35,7 +33,7 @@ func newFirmwareAttempt(v verifiedFirmware) firmwareAttempt {
 }
 
 func (a firmwareAttempt) id() string {
-	return fmt.Sprintf("%x", sha256.Sum256(a.Metadata))
+	return firmwareMetadataID(a.Metadata)
 }
 
 func (a firmwareAttempt) progress(r firmwareRelease, stage, reason string) firmwareProgress {

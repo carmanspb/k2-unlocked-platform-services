@@ -268,8 +268,15 @@ package setting never starts a firmware installation.
 | `firmware.install` | Reviewed `release_id` and `confirmed: true` | Download or reuse matching verified files, then boot the RAM installer |
 | `firmware.status` | None | Release ID and stage (empty, downloading, staged, preparing, restarting, confirming, complete or failed); both channels when storage and feed are available; installation attempts can also include attempt ID, target/installed version and fixed outcome reason |
 
-Before the explicit installation handoff, K2 System records the signed
-release identity and attempt ID on verified UDISK platform state. A
+The offer ID binds the signed release metadata except its descriptive notes.
+Editing only release notes does not invalidate an already reviewed upgrade;
+changed versions, artifact digests or other signed fields still require a
+new confirmation. Each metadata document must pass signature verification.
+A previously staged copy with the same offer ID retains its original signed
+metadata and signature.
+
+Before the explicit installation handoff, K2 System records the exact signed
+metadata identity and attempt ID on verified UDISK platform state. A
 download-only stage has no installation receipt. If the printer restarts
 without reaching the RAM installer's pending trial, the status reports
 an interrupted attempt rather than the ordinary staged download.

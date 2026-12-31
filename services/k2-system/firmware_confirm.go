@@ -151,12 +151,12 @@ func (p *platform) confirmPendingFirmware(ctx context.Context, root, dir *os.Roo
 	// The status receipt is not the authority to promote a boot. Older
 	// sources may lack it, or a previous attempt may have left it behind.
 	canRecord := err == nil || errors.Is(err, os.ErrNotExist)
-	if err != nil || a.id() != v.offer.ID {
+	if err != nil || a.id() != firmwareMetadataID(v.raw) {
 		a = newFirmwareAttempt(v)
 	}
 	r := v.release
 	if !validAttemptRelease(r) {
-		p.firmware.setProgress(firmwareProgress{ID: v.offer.ID, Stage: "failed", Reason: "status-unavailable"})
+		p.firmware.setProgress(firmwareProgress{ID: firmwareMetadataID(v.raw), Stage: "failed", Reason: "status-unavailable"})
 		return
 	}
 	fail := func(reason string) {
