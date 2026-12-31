@@ -148,7 +148,8 @@ func TestSignedFirmwareStage(t *testing.T) {
 		t.Fatal("caller selected source")
 	}
 	candidate, err := p.firmwareCandidate(ctx)
-	if err != nil || candidate.offer == nil || candidate.offer.ID != hash(string(raw)) {
+	offerID, idErr := firmwareOfferID(raw)
+	if err != nil || idErr != nil || candidate.offer == nil || candidate.offer.ID != offerID {
 		t.Fatal(candidate.offer, err)
 	}
 	request, _ := json.Marshal(firmwareRequest{ID: candidate.offer.ID})
@@ -202,6 +203,76 @@ func TestSignedFirmwareStage(t *testing.T) {
 	if e != nil || restored.Stage != "staged" || restored.ID != candidate.offer.ID {
 		t.Fatal(restored, e)
 	}
+	// Publish revised, independently signed notes after the user reviewed
+	// an offer and the original artifact was staged. It must not invalidate
+	// confirmation or turn the staged receipt into the new raw identity.
+	sign := func(document []byte) {
+		t.Helper()
+		sum := sha256.Sum256(document)
+		signature, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[meta], files[meta+".sig"] = string(document), string(signature)
+	}
+	notesRevision := release
+	notesRevision.Notes = "## Summary\n\nExpanded release notes"
+	revisedRaw, err := json.Marshal(notesRevision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sign(revisedRaw)
+	confirmed, err := p.selectedFirmware(ctx, firmwareRequest{ID: offerID})
+	if err != nil || confirmed.offer.ID != offerID || confirmed.offer.Notes != notesRevision.Notes {
+		t.Fatal("notes-only revision wrongly rejected", confirmed.offer, err)
+	}
+	staged, err := p.readStagedFirmware(root)
+	if err != nil || staged.offer.ID != offerID || string(staged.raw) != string(raw) {
+		t.Fatal("original staging identity not preserved", staged.offer, err)
+	}
+	if a := newFirmwareAttempt(staged); a.id() != hash(string(raw)) || a.id() == hash(string(revisedRaw)) {
+		t.Fatal("receipt not bound to the original signed staged document")
+	}
+	// All other fields, including unknown future signed metadata, remain
+	// bound to the reviewed selection. A valid signature is not enough
+	// when the selected artifact or release changed.
+	var fields map[string]json.RawMessage
+	if err = json.Unmarshal(revisedRaw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []struct{ field, json string }{
+		{"version", `"0.4.1-beta.1"`},
+		{"platform", `"1.2.0"`},
+		{"kernel", `"6.18-k2-other"`},
+		{"alpine", `"3.25.3"`},
+		{"firmware_sha256", fmt.Sprintf("%q", hash("changed zip"))},
+		{"installer_sha256", fmt.Sprintf("%q", hash("changed installer"))},
+		{"assemblies", fmt.Sprintf(`{%q:"0.3.0-beta.8"}`, assembly)},
+		{"future_field", `{"policy":true}`},
+	} {
+		t.Run(change.field, func(t *testing.T) {
+			mutated := make(map[string]json.RawMessage, len(fields)+1)
+			for name, value := range fields {
+				mutated[name] = value
+			}
+			mutated[change.field] = json.RawMessage(change.json)
+			changedRaw, err := json.Marshal(mutated)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sign(changedRaw)
+			if _, err = p.selectedFirmware(ctx, firmwareRequest{ID: offerID}); err == nil {
+				t.Fatal("accepted changed signed selection")
+			}
+		})
+	}
+	// A metadata-only update is still required to have its own valid signature.
+	sign(raw)
+	files[meta] = string(revisedRaw)
+	if _, err := p.selectedFirmware(ctx, firmwareRequest{ID: offerID}); err == nil {
+		t.Fatal("accepted unsigned notes revision")
+	}
+	sign(revisedRaw)
 	write("etc/k2-unlocked/firmware-version", release.Version)
 	if v, e := p.firmwareCandidate(ctx); e != nil || v.offer != nil {
 		t.Fatal("same version", e)
