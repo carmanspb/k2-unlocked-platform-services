@@ -212,20 +212,35 @@ func (p *platform) confirmPendingFirmware(ctx context.Context, root, dir *os.Roo
 	p.firmware.setProgress(a.progress(r, "complete", reason))
 }
 
+// The handoff has always recorded on explicitly and represented off by an
+// absent marker. Preserve that ABI for both older sources and older targets.
+func handoffAutomaticPackages(data []byte, err error) ([]byte, error) {
+	if errors.Is(err, os.ErrNotExist) {
+		return []byte("off\n"), nil
+	}
+	if err != nil || string(data) != "on\n" {
+		return nil, invalidFirmware
+	}
+	return data, nil
+}
+
+func (p *platform) restoreAutomaticPackages(dir *os.Root) error {
+	data, err := handoffAutomaticPackages(bootfile.Read(dir, "automatic-packages", 3, true))
+	if err != nil {
+		return err
+	}
+	etc, err := os.OpenRoot(filepath.Join(p.etc, "k2-unlocked"))
+	if err != nil {
+		return err
+	}
+	defer etc.Close()
+	// The target image defaults on for a fresh installation. A firmware
+	// upgrade must replace that default with the source's actual setting.
+	return bootfile.Publish(etc, "automatic-packages", data, 0600, true)
+}
+
 func (p *platform) finishTrial(wait context.Context, trial trialReceipt, dir *os.Root) bool {
-	if data, err := bootfile.Read(dir, "automatic-packages", 3, true); err == nil {
-		if string(data) != "on\n" {
-			return false
-		}
-		etc, e := os.OpenRoot(filepath.Join(p.etc, "k2-unlocked"))
-		if e != nil {
-			return false
-		}
-		defer etc.Close()
-		if bootfile.Publish(etc, "automatic-packages", data, 0600, true) != nil {
-			return false
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if p.restoreAutomaticPackages(dir) != nil {
 		return false
 	}
 	const tool = "/usr/libexec/k2-unlocked/boot-selection"
