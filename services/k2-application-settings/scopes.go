@@ -248,6 +248,8 @@ func changesForScope(target *os.Root, plan []plannedSetting, previous map[string
 				change.entry.content = bytes.Replace(old, []byte(oldPrintThreshold), []byte(newPrintThreshold), 1)
 			} else if entry.name == "k2-unlocked-services/print-watch.cfg" {
 				change.entry.content = transferPrintWatchSettings(old, entry.content)
+			} else if entry.name == "k2-unlocked-services/creality-bridge.cfg" {
+				change.entry.content = transferBridgePreferences(old, entry.content)
 			}
 			if bytes.Equal(old, change.entry.content) {
 				continue
