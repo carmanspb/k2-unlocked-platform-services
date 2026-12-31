@@ -210,7 +210,7 @@ func preservePrinterSettings(name string, old, bundled []byte) ([]byte, error) {
 // archived file. Empty output means the normal first-boot defaults suffice.
 func mergeFirmwareSettings(input io.Reader, output io.Writer, name, path string) error {
 	switch name {
-	case "printer.cfg", "printer-overrides.cfg", "cartographer.cfg":
+	case "printer.cfg", "printer-overrides.cfg", "cartographer.cfg", "print-watch.cfg":
 	default:
 		return errors.New("unsupported firmware settings filename")
 	}
@@ -231,7 +231,12 @@ func mergeFirmwareSettings(input io.Reader, output io.Writer, name, path string)
 		!utf8.Valid(template) || bytes.IndexByte(template, 0) >= 0 {
 		return fmt.Errorf("invalid firmware %s template", name)
 	}
-	merged, err := preservePrinterSettings(name, old, template)
+	var merged []byte
+	if name == "print-watch.cfg" {
+		merged = transferPrintWatchSettings(old, template)
+	} else {
+		merged, err = preservePrinterSettings(name, old, template)
+	}
 	if err != nil || bytes.Equal(merged, template) {
 		return err
 	}

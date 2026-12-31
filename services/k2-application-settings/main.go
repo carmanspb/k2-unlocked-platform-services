@@ -204,7 +204,7 @@ func run() error {
 	mount := flag.String("mount", udisk.Mount, "UDISK mount")
 	device := flag.String("device", udisk.Device, "expected UDISK block device")
 	merge := flag.String("merge-printer", "", "merge stdin calibration into a firmware printer template")
-	mergeSettings := flag.String("merge-settings", "", "merge supported settings from stdin for printer.cfg, printer-overrides.cfg or cartographer.cfg")
+	mergeSettings := flag.String("merge-settings", "", "merge supported settings from stdin for printer.cfg, printer-overrides.cfg, cartographer.cfg or print-watch.cfg")
 	mergeTemplate := flag.String("merge-template", "", "target model template for -merge-settings")
 	flag.Parse()
 	mergeLegacy, mergeManaged := false, false

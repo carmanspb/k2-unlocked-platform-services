@@ -32,8 +32,10 @@ func TestFirmwareSettingsCLI(t *testing.T) {
 	printer := filepath.Join(dir, "printer.cfg")
 	overrides := filepath.Join(dir, "printer-overrides.cfg")
 	cartographer := filepath.Join(dir, "cartographer.cfg")
+	printWatch := filepath.Join(dir, "print-watch.cfg")
+	printWatchDefaults := "[print_watch]\nenabled=true\nfailed_print_enabled=false\nno_extrusion_enabled=false\nthreshold=0.75\nfailed_print_threshold_capture_dir=/new/failed\nbed_debris_alert_capture_dir=/new/debris\n"
 	for path, template := range map[string]string{
-		printer: newPrinterDefaults, overrides: overrideTemplate, cartographer: cartographerDefaults,
+		printer: newPrinterDefaults, overrides: overrideTemplate, cartographer: cartographerDefaults, printWatch: printWatchDefaults,
 	} {
 		if err := os.WriteFile(path, []byte(template), 0600); err != nil {
 			t.Fatal(err)
@@ -57,6 +59,9 @@ func TestFirmwareSettingsCLI(t *testing.T) {
 		{"printer", oldPrinter, wantPrinter, managed("printer.cfg", printer), false},
 		{"hardware", oldOverrides, wantOverrides, managed("printer-overrides.cfg", overrides), false},
 		{"geometry", oldCartographer, wantCartographer, managed("cartographer.cfg", cartographer), false},
+		{"print watch", "[print_watch]\nenabled=false\nfailed_print_enabled=True\nno_extrusion_enabled=1\nthreshold=0.99\nfailed_print_threshold_capture_dir=\nbed_debris_alert_capture_dir=/old/debris\n", strings.NewReplacer("enabled=true", "enabled=false", "failed_print_enabled=false", "failed_print_enabled=true", "no_extrusion_enabled=false", "no_extrusion_enabled=true", "failed_print_threshold_capture_dir=/new/failed", "failed_print_threshold_capture_dir=").Replace(printWatchDefaults), managed("print-watch.cfg", printWatch), false},
+		{"print watch defaults", "[print_watch]\nenabled=false\nenabled=true\nfailed_print_enabled=bad\nthreshold=0.99\nbed_debris_alert_capture_dir=/old/debris\n", "", managed("print-watch.cfg", printWatch), false},
+		{"print watch legacy JSON", `{"enabled":false,"bed_debris_alert_capture_dir":"","failed_print_threshold_capture_dir":"/old/path"}`, strings.NewReplacer("enabled=true", "enabled=false", "bed_debris_alert_capture_dir=/new/debris", "bed_debris_alert_capture_dir=").Replace(printWatchDefaults), managed("print-watch.cfg", printWatch), false},
 		{"printer defaults", "[unknown]\nvalue: 1\n", "", managed("printer.cfg", printer), false},
 		{"overrides defaults", overrideTemplate, "", managed("printer-overrides.cfg", overrides), false},
 		{"geometry defaults", cartographerDefaults, "", managed("cartographer.cfg", cartographer), false},
