@@ -34,7 +34,6 @@ type platform struct {
 	firmwareAttemptReader                                             func(*os.Root) ([]byte, error)
 	firmwareIdentityReader                                            func() (runningFirmware, error)
 	lastBrightness                                                    int
-	sound                                                             soundControl
 	mount, device                                                     string
 	runtime, etc                                                      string
 	ethernet, wifi, wpaSocket                                         string
@@ -129,9 +128,6 @@ func (p *platform) register(methods map[string]method) {
 	methods["sleep.get"] = noParams(p.sleepGet)
 	methods["sleep.set"] = p.changeMethod(params(p.sleepSet))
 	methods["backlight.set"] = p.changeMethod(params(p.backlightSet))
-	methods["sound.get"] = noParams(p.soundGet)
-	methods["sound.set"] = params(p.soundSet)
-	methods["sound.play"] = params(p.soundPlay)
 }
 
 type operationError struct{ code, message string }
