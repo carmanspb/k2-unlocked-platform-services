@@ -210,7 +210,7 @@ func preservePrinterSettings(name string, old, bundled []byte) ([]byte, error) {
 // archived file. Empty output means the normal first-boot defaults suffice.
 func mergeFirmwareSettings(input io.Reader, output io.Writer, name, path string) error {
 	switch name {
-	case "printer.cfg", "printer-overrides.cfg", "cartographer.cfg", "print-watch.cfg":
+	case "printer.cfg", "printer-overrides.cfg", "cartographer.cfg", "print-watch.cfg", "creality-bridge.cfg":
 	default:
 		return errors.New("unsupported firmware settings filename")
 	}
@@ -234,6 +234,8 @@ func mergeFirmwareSettings(input io.Reader, output io.Writer, name, path string)
 	var merged []byte
 	if name == "print-watch.cfg" {
 		merged = transferPrintWatchSettings(old, template)
+	} else if name == "creality-bridge.cfg" {
+		merged = transferBridgePreferences(old, template)
 	} else {
 		merged, err = preservePrinterSettings(name, old, template)
 	}
