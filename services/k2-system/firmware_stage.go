@@ -28,6 +28,10 @@ type firmwareProgress struct {
 	Stage     string `json:"stage"`
 	Installed string `json:"installed_channel,omitempty"`
 	Preferred string `json:"preferred_channel,omitempty"`
+	Attempt   string `json:"attempt_id,omitempty"`
+	Target    string `json:"target_version,omitempty"`
+	Current   string `json:"installed_version,omitempty"`
+	Reason    string `json:"reason,omitempty"`
 }
 type firmwareJob struct {
 	mu       sync.Mutex
@@ -35,9 +39,12 @@ type firmwareJob struct {
 }
 
 func (j *firmwareJob) set(id, stage string) firmwareProgress {
+	return j.setProgress(firmwareProgress{ID: id, Stage: stage})
+}
+func (j *firmwareJob) setProgress(progress firmwareProgress) firmwareProgress {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	j.progress = firmwareProgress{ID: id, Stage: stage}
+	j.progress = progress
 	return j.progress
 }
 func (p *platform) firmwareStatus(context.Context) (any, error) {
@@ -50,9 +57,18 @@ func (p *platform) firmwareStatus(context.Context) (any, error) {
 	}
 	defer root.Close()
 	if progress.Stage == "" {
-		progress, err = p.stagedFirmware(root)
-		if err != nil {
-			return progress, err
+		if restored, found := p.recoveredFirmwareProgress(root); found {
+			progress = restored
+		} else {
+			progress, err = p.stagedFirmware(root)
+			if err != nil {
+				return progress, err
+			}
+		}
+	}
+	if progress.Attempt != "" && (progress.Stage == "failed" || progress.Stage == "complete") {
+		if running, err := p.installedFirmware(); err == nil && firmwareVersion.MatchString(running.Version) {
+			progress.Current = running.Version
 		}
 	}
 	if feed, err := p.feed(); err == nil {
@@ -67,30 +83,41 @@ func (p *platform) firmwareStatus(context.Context) (any, error) {
 // Reconstruct the download status after K2 System restarts. Installation
 // must independently recheck both payloads before the handoff.
 func (p *platform) stagedFirmware(root *os.Root) (firmwareProgress, error) {
+	v, err := p.readStagedFirmware(root)
+	if err != nil || v.offer == nil {
+		return firmwareProgress{}, err
+	}
+	return firmwareProgress{ID: v.offer.ID, Stage: "staged"}, nil
+}
+
+func (p *platform) readStagedFirmware(root *os.Root) (verifiedFirmware, error) {
+	var v verifiedFirmware
 	dir, err := bootfile.OpenDir(root, firmwareFolder)
 	if errors.Is(err, os.ErrNotExist) {
-		return firmwareProgress{}, nil
+		return v, nil
 	}
 	if err != nil {
-		return firmwareProgress{}, err
+		return v, err
 	}
 	defer dir.Close()
-	raw, err := bootfile.Read(dir, "latest.json", 256<<10, false)
+	v.raw, err = bootfile.Read(dir, "latest.json", 256<<10, false)
 	if err != nil {
-		return firmwareProgress{}, err
+		return v, err
 	}
-	sig, err := bootfile.Read(dir, "latest.json.sig", 1024, false)
+	v.sig, err = bootfile.Read(dir, "latest.json.sig", 1024, false)
 	if err != nil {
-		return firmwareProgress{}, err
+		return v, err
 	}
 	key, err := os.ReadFile(filepath.Join(p.etc, "apk/keys/k2-unlocked.rsa.pub"))
 	if err != nil {
-		return firmwareProgress{}, err
+		return v, err
 	}
-	if _, err = verifyFirmware(raw, sig, key); err != nil {
-		return firmwareProgress{}, err
+	v.release, err = verifyFirmware(v.raw, v.sig, key)
+	if err != nil {
+		return v, err
 	}
-	return firmwareProgress{ID: fmt.Sprintf("%x", sha256.Sum256(raw)), Stage: "staged"}, nil
+	v.offer = &firmwareOffer{ID: fmt.Sprintf("%x", sha256.Sum256(v.raw)), Version: v.release.Version}
+	return v, nil
 }
 
 // Bind the selected ID to the latest eligible signed release, at admission
@@ -164,13 +191,25 @@ func (p *platform) beginFirmware(ctx context.Context, req firmwareRequest, insta
 				return nil, err
 			}
 			existing = firmwareProgress{}
-		} else if !install {
-			root.Close()
-			return p.firmware.set(req.ID, "staged"), nil
 		}
 	}
+	if err = p.clearFirmwareAttempt(root); err != nil {
+		root.Close()
+		return nil, operationError{"storage", "Could not clear the previous firmware update status."}
+	}
+	if existing.ID == req.ID && !install {
+		root.Close()
+		return p.firmware.set(req.ID, "staged"), nil
+	}
 	accepted = true
-	progress := p.firmware.set(req.ID, "downloading")
+	attempt := newFirmwareAttempt(candidate)
+	progressFor := func(stage, reason string) firmwareProgress {
+		if install {
+			return attempt.progress(candidate.release, stage, reason)
+		}
+		return firmwareProgress{ID: req.ID, Stage: stage, Reason: reason}
+	}
+	progress := p.firmware.setProgress(progressFor("downloading", ""))
 	go func() {
 		defer lock.Close()
 		defer root.Close()
@@ -178,20 +217,24 @@ func (p *platform) beginFirmware(ctx context.Context, req firmwareRequest, insta
 		defer cancel()
 		if existing.ID == "" {
 			if err := candidate.stage(work, root); err != nil {
-				p.firmware.set(req.ID, "failed")
+				p.firmware.setProgress(progressFor("failed", "download-failed"))
 				return
 			}
 		}
 		if install {
-			p.firmware.set(req.ID, "preparing")
+			p.firmware.setProgress(progressFor("preparing", ""))
 			// Any eligible channel may advance during the download. Do not
 			// substitute another image or bypass a changed selection.
 			if _, err := p.selectedFirmware(work, req); err != nil {
-				p.firmware.set(req.ID, "failed")
+				p.firmware.setProgress(progressFor("failed", "offer-changed"))
+				return
+			}
+			if err := saveFirmwareAttempt(root, attempt); err != nil {
+				p.firmware.setProgress(progressFor("failed", "status-unavailable"))
 				return
 			}
 			if err := p.handoff(work, root, candidate); err != nil {
-				p.firmware.set(req.ID, "failed")
+				p.failFirmwareAttempt(root, attempt, candidate.release, "handoff-failed")
 			}
 			return
 		}

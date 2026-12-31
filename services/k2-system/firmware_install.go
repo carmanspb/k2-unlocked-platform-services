@@ -157,7 +157,9 @@ func (p *platform) handoff(ctx context.Context, root *os.Root, v verifiedFirmwar
 	if e != nil || string(loaded) != "1\n" {
 		return invalidFirmware
 	}
-	p.firmware.set(v.offer.ID, "restarting")
+	p.firmware.mu.Lock()
+	p.firmware.progress.Stage = "restarting"
+	p.firmware.mu.Unlock()
 	return p.stopForFirmware(script)
 }
 

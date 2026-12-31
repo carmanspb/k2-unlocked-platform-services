@@ -11,7 +11,6 @@ import (
 
 	"github.com/carmanspb/k2-unlocked-platform-services/internal/bootfile"
 	"github.com/carmanspb/k2-unlocked-platform-services/internal/command"
-	"github.com/carmanspb/k2-unlocked-platform-services/internal/udisk"
 )
 
 type trialReceipt struct {
@@ -84,74 +83,135 @@ func (p *platform) trialHealthy(ctx context.Context, root *os.Root) bool {
 }
 
 func (p *platform) confirmFirmware(ctx context.Context) {
-	root, err := udisk.Open(p.mount, p.device)
+	root, err := p.openFirmwarePreference()
 	for i := 0; err != nil && i < 20; i++ {
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(time.Second):
 		}
-		root, err = udisk.Open(p.mount, p.device)
+		root, err = p.openFirmwarePreference()
 	}
 	if err != nil {
 		return
 	}
 	defer root.Close()
-	if _, err = root.Lstat(retiredFolder); err == nil {
-		lock, err := p.packageLock()
-		if err != nil {
-			return
-		}
-		err = cleanRetired(root)
-		lock.Close()
-		if err != nil {
-			return
-		}
-	}
-	dir, err := bootfile.OpenDir(root, firmwareFolder)
-	if err != nil {
-		return
-	}
-	defer dir.Close()
-	if _, err = dir.Lstat("pending.json"); err != nil {
-		return
-	}
 	lock, err := p.packageLock()
 	if err != nil {
 		return
 	}
 	defer lock.Close()
-	staged, err := p.stagedFirmware(root)
-	if err != nil || staged.ID == "" {
+	if _, err = root.Lstat(retiredFolder); err == nil {
+		if err = cleanRetired(root); err != nil {
+			return
+		}
+	}
+	dir, err := bootfile.OpenDir(root, firmwareFolder)
+	if errors.Is(err, os.ErrNotExist) {
+		p.recordInterruptedFirmware(root)
 		return
 	}
-	p.firmware.set(staged.ID, "confirming")
-	defer func() {
-		if p.firmware.active() {
-			p.firmware.set(staged.ID, "failed")
-		}
-	}()
-	trial, err := trialFrom(dir, p.etc)
 	if err != nil {
+		return
+	}
+	defer dir.Close()
+	if _, err = dir.Lstat("pending.json"); errors.Is(err, os.ErrNotExist) {
+		p.recordInterruptedFirmware(root)
+		return
+	}
+	if err != nil {
+		return
+	}
+	p.confirmPendingFirmware(ctx, root, dir, firmwareConfirmOps{
+		trial:   func(dir *os.Root) (trialReceipt, error) { return trialFrom(dir, p.etc) },
+		healthy: p.trialHealthy, finish: p.finishTrial,
+	})
+}
+
+func (p *platform) recordInterruptedFirmware(root *os.Root) {
+	a, r, err := p.readFirmwareAttempt(root)
+	if err == nil && a.Phase == "handoff" {
+		p.failFirmwareAttempt(root, a, r, p.interruptedFirmwareReason(r))
+	}
+}
+
+type firmwareConfirmOps struct {
+	trial   func(*os.Root) (trialReceipt, error)
+	healthy func(context.Context, *os.Root) bool
+	finish  func(context.Context, trialReceipt, *os.Root) bool
+}
+
+func (p *platform) confirmPendingFirmware(ctx context.Context, root, dir *os.Root, ops firmwareConfirmOps) {
+	v, err := p.readStagedFirmware(root)
+	if err != nil || v.offer == nil {
+		p.firmware.setProgress(firmwareProgress{Stage: "failed", Reason: "status-unavailable"})
+		return
+	}
+	a, _, err := p.readFirmwareAttempt(root)
+	// The status receipt is not the authority to promote a boot. Older
+	// sources may lack it, or a previous attempt may have left it behind.
+	canRecord := err == nil || errors.Is(err, os.ErrNotExist)
+	if err != nil || a.id() != v.offer.ID {
+		a = newFirmwareAttempt(v)
+	}
+	r := v.release
+	if !validAttemptRelease(r) {
+		p.firmware.setProgress(firmwareProgress{ID: v.offer.ID, Stage: "failed", Reason: "status-unavailable"})
+		return
+	}
+	fail := func(reason string) {
+		if canRecord {
+			p.failFirmwareAttempt(root, a, r, reason)
+		} else {
+			p.firmware.setProgress(a.progress(r, "failed", reason))
+		}
+	}
+	p.firmware.setProgress(a.progress(r, "confirming", ""))
+	trial, err := ops.trial(dir)
+	running, identityErr := p.installedFirmware()
+	if a.Phase == "confirmed" {
+		if identityErr != nil || !running.matches(r) || running.Assembly != a.Assembly {
+			p.firmware.setProgress(a.progress(r, "failed", "trial-identity"))
+			return
+		}
+		if err != nil || running.Assembly != trial.Assembly {
+			p.firmware.setProgress(a.progress(r, "failed", "cleanup"))
+			return
+		}
+	} else if err != nil || identityErr != nil || !running.matches(r) || running.Assembly != trial.Assembly {
+		fail("trial-identity")
 		return
 	}
 	wait, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	for !p.trialHealthy(wait, root) {
+	for !ops.healthy(wait, root) {
 		select {
 		case <-wait.Done():
+			fail("trial-health")
 			return
 		case <-time.After(3 * time.Second):
 		}
 	}
-	if !p.finishTrial(wait, trial, dir) {
+	if a.Phase != "confirmed" && !ops.finish(wait, trial, dir) {
+		fail("confirmation")
 		return
 	}
-	if err = retireFirmware(root, dir, staged.ID); err != nil {
+	// The target has been positively confirmed, including boot selection.
+	// Persist before retiring signed stage data; a later status read validates
+	// the exact running target again and refuses success until cleanup finishes.
+	a.Phase, a.Reason, a.Assembly = "confirmed", "", trial.Assembly
+	saved := canRecord && saveFirmwareAttempt(root, a) == nil
+	if err = retireFirmware(root, dir, a.id()); err != nil {
+		p.firmware.setProgress(a.progress(r, "failed", "cleanup"))
 		return
 	}
-	p.firmware.set(staged.ID, "complete")
+	reason := ""
+	if !saved {
+		reason = "status-unavailable"
+	}
+	p.firmware.setProgress(a.progress(r, "complete", reason))
 }
+
 func (p *platform) finishTrial(wait context.Context, trial trialReceipt, dir *os.Root) bool {
 	if data, err := bootfile.Read(dir, "automatic-packages", 3, true); err == nil {
 		if string(data) != "on\n" {

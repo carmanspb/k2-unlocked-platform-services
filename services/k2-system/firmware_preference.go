@@ -115,6 +115,9 @@ func (p *platform) firmwareChannelSet(_ context.Context, input struct {
 	changed := input.Channel != state.Preferred
 	var retired bool
 	if changed {
+		if err = p.clearFirmwareAttempt(root); err != nil {
+			return nil, operationError{"storage", "Could not clear the previous firmware update status."}
+		}
 		retired, err = p.retireOrdinaryFirmwareStage(root)
 		if err != nil {
 			return nil, err
