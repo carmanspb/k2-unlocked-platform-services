@@ -259,7 +259,21 @@ package setting never starts a firmware installation.
 | `firmware.check` | None | `release` with ID, version, Platform and kernel, or null; both channels |
 | `firmware.stage` | `release_id` from the check | Acknowledges the download after verifying the offer, idle printer and UDISK |
 | `firmware.install` | Reviewed `release_id` and `confirmed: true` | Download or reuse matching verified files, then boot the RAM installer |
-| `firmware.status` | None | Release ID and stage (empty, downloading, staged, preparing, restarting, confirming, complete or failed); both channels when storage and feed are available |
+| `firmware.status` | None | Release ID and stage (empty, downloading, staged, preparing, restarting, confirming, complete or failed); both channels when storage and feed are available; installation attempts can also include attempt ID, target/installed version and fixed outcome reason |
+
+Before the explicit installation handoff, K2 System records the signed
+release identity and attempt ID on verified UDISK platform state. A
+download-only stage has no installation receipt. If the printer restarts
+without reaching the RAM installer's pending trial, the status reports
+an interrupted attempt rather than the ordinary staged download.
+
+Confirmation checks the signed target version, Platform, kernel and
+Alpine (when specified), as well as the existing trial assembly and boot
+receipt. The durable outcome survives staged-file cleanup. An older
+source or target without receipt support cannot provide the same
+post-restart confirmation evidence; it retains the existing boot and
+cleanup behavior. Failure feedback does not clear pending recovery files
+or change boot selection.
 
 The default stable metadata URL is
 `https://k2unlocked.org/firmware/latest.json`. Testing metadata is served

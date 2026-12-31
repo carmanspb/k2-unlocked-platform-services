@@ -31,6 +31,8 @@ type platform struct {
 	endpoints                                                         updateEndpoints
 	firmware                                                          firmwareJob
 	firmwarePreferenceRoot                                            func() (*os.Root, error)
+	firmwareAttemptReader                                             func(*os.Root) ([]byte, error)
+	firmwareIdentityReader                                            func() (runningFirmware, error)
 	lastBrightness                                                    int
 	mount, device                                                     string
 	runtime, etc                                                      string
