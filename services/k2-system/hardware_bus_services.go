@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -58,13 +59,17 @@ func (p *platform) hardwareBusIdle(ctx context.Context) error {
 				PrintTime          *float64 `json:"print_time"`
 				EstimatedPrintTime *float64 `json:"estimated_print_time"`
 			}
-			CFS struct {
-				Pending  *bool                   `json:"change_pending"`
-				Activity struct{ Action string } `json:"filament_activity"`
-			} `json:"k2_cfs"`
+			Box struct {
+				Operation json.RawMessage            `json:"operation"`
+				Prompt    map[string]json.RawMessage `json:"filament_prompt"`
+			}
+			BoxAPI struct {
+				Active       json.RawMessage `json:"active_request_id"`
+				BackendReady *bool           `json:"backend_ready"`
+			} `json:"box_api"`
 		}
 	}
-	path := "/printer/objects/query?webhooks&print_stats&idle_timeout&motor_control=is_homing&virtual_sdcard=is_active&pause_resume=is_paused&toolhead=print_time,estimated_print_time&k2_cfs"
+	path := "/printer/objects/query?webhooks&print_stats&idle_timeout&motor_control=is_homing&virtual_sdcard=is_active&pause_resume=is_paused&toolhead=print_time,estimated_print_time&box=operation,filament_prompt&box_api=active_request_id,backend_ready"
 	if err := p.moon(ctx, "GET", path, &r); err != nil {
 		return operationError{"printer_busy", "Can't verify that the printer is idle. Try again."}
 	}
@@ -84,7 +89,15 @@ func (p *platform) hardwareBusIdle(ctx context.Context) error {
 		*s.Toolhead.PrintTime > *s.Toolhead.EstimatedPrintTime || (s.Idle.State != "Idle" && s.Idle.State != "Ready") {
 		return operationError{"printer_busy", "Wait for motion to finish."}
 	}
-	if s.CFS.Pending == nil || *s.CFS.Pending || s.CFS.Activity.Action == "load" || s.CFS.Activity.Action == "unload" {
+	// Klipper publishes a null operation/request when idle, and an empty
+	// prompt object when there is no attendance. A failed operation is
+	// terminal; running/waiting/unknown operation states are not. Backend
+	// readiness may be false during a genuine fault that needs restart.
+	var operation struct{ State string }
+	if len(s.Box.Operation) == 0 || json.Unmarshal(s.Box.Operation, &operation) != nil ||
+		(string(s.Box.Operation) != "null" && operation.State != "failed") ||
+		s.Box.Prompt == nil || len(s.Box.Prompt) != 0 ||
+		len(s.BoxAPI.Active) == 0 || string(s.BoxAPI.Active) != "null" || s.BoxAPI.BackendReady == nil {
 		return operationError{"printer_busy", "Wait for the filament change to finish."}
 	}
 	return nil

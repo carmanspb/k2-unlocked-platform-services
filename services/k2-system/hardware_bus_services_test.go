@@ -61,22 +61,30 @@ func TestPairedServiceStopsOnFailure(t *testing.T) {
 }
 
 func TestHardwareBusIdleGuard(t *testing.T) {
+	// Current Klipper Box publishes operation/null, prompt/{}, and
+	// BoxAPI active_request_id/null, backend_ready/bool.
 	for _, tc := range []struct {
-		state, print, idle, activity string
-		homing, pending              bool
-		want                         bool
+		state, print, idle, operation, prompt, active string
+		homing, backend, want                         bool
 	}{
-		{"ready", "standby", "Idle", "", false, false, true},
-		{"ready", "printing", "Printing", "", false, false, false},
-		{"ready", "paused", "Ready", "", false, false, false},
-		{"ready", "standby", "Ready", "", true, false, false},
-		{"ready", "complete", "Ready", "load", false, false, false},
-		{"ready", "cancelled", "Ready", "", false, true, false},
-		{"shutdown", "error", "Idle", "", false, false, true},
-		{"ready", "standby", "", "", false, false, false},
+		{"ready", "standby", "Idle", "null", "{}", "null", false, true, true},
+		{"ready", "printing", "Printing", "null", "{}", "null", false, true, false},
+		{"ready", "paused", "Ready", "null", "{}", "null", false, true, false},
+		{"ready", "standby", "Ready", "null", "{}", "null", true, true, false},
+		{"ready", "complete", "Ready", `{"state":"running","kind":"load"}`, "{}", "null", false, true, false},
+		{"ready", "complete", "Ready", `{"state":"waiting"}`, "{}", "null", false, true, false},
+		{"ready", "complete", "Ready", "null", `{"kind":"insert","ready":false}`, "null", false, true, false},
+		{"ready", "complete", "Ready", "null", "{}", `"session:1"`, false, true, false},
+		{"shutdown", "error", "Idle", `{"state":"failed"}`, "{}", "null", false, false, true},
+		{"shutdown", "error", "Idle", "null", "{}", "null", false, false, true},
+		{"ready", "standby", "", "null", "{}", "null", false, true, false},
 	} {
 		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			fmt.Fprintf(w, `{"result":{"status":{"webhooks":{"state":%q},"print_stats":{"state":%q},"idle_timeout":{"state":%q},"motor_control":{"is_homing":%t},"virtual_sdcard":{"is_active":false},"pause_resume":{"is_paused":false},"toolhead":{"print_time":1,"estimated_print_time":2},"k2_cfs":{"change_pending":%t,"filament_activity":{"action":%q}}}}}`, tc.state, tc.print, tc.idle, tc.homing, tc.pending, tc.activity)
+			q := r.URL.Query()
+			if q.Has("k2_cfs") || q.Get("box") != "operation,filament_prompt" || q.Get("box_api") != "active_request_id,backend_ready" {
+				t.Errorf("wrong actual status query: %s", r.URL)
+			}
+			fmt.Fprintf(w, `{"result":{"status":{"webhooks":{"state":%q},"print_stats":{"state":%q},"idle_timeout":{"state":%q},"motor_control":{"is_homing":%t},"virtual_sdcard":{"is_active":false},"pause_resume":{"is_paused":false},"toolhead":{"print_time":1,"estimated_print_time":2},"box":{"operation":%s,"filament_prompt":%s},"box_api":{"active_request_id":%s,"backend_ready":%t}}}}`, tc.state, tc.print, tc.idle, tc.homing, tc.operation, tc.prompt, tc.active, tc.backend)
 		}))
 		p := platform{moonraker: s.URL}
 		err := p.hardwareBusIdle(t.Context())
@@ -117,9 +125,12 @@ func TestMoonrakerHardwareBusRestartUsesScopedPair(t *testing.T) {
 
 func TestHardwareBusIdleGuardRequiresCurrentSafetyFacts(t *testing.T) {
 	for _, status := range []string{
-		`{"webhooks":{"state":"ready"},"print_stats":{"state":"complete"},"idle_timeout":{"state":"Idle"},"motor_control":{"is_homing":false},"virtual_sdcard":{"is_active":true},"pause_resume":{"is_paused":false},"toolhead":{"print_time":1,"estimated_print_time":2},"k2_cfs":{"change_pending":false}}`,
-		`{"webhooks":{"state":"shutdown"},"print_stats":{"state":"error"},"idle_timeout":{"state":"Idle"},"motor_control":{"is_homing":false},"virtual_sdcard":{"is_active":false},"pause_resume":{"is_paused":true},"toolhead":{"print_time":1,"estimated_print_time":2},"k2_cfs":{"change_pending":false}}`,
-		`{"webhooks":{"state":"ready"},"print_stats":{"state":"standby"},"idle_timeout":{"state":"Ready"},"motor_control":{"is_homing":false},"virtual_sdcard":{"is_active":false},"pause_resume":{"is_paused":false},"toolhead":{"print_time":3,"estimated_print_time":2},"k2_cfs":{"change_pending":false}}`,
+		// Actual read-only physically printing status shape, with only the
+		// monotonic timestamps shortened for the local test.
+		`{"webhooks":{"state":"ready","state_message":"Printer is ready"},"print_stats":{"state":"printing"},"idle_timeout":{"state":"Printing"},"motor_control":{"is_homing":false},"virtual_sdcard":{"is_active":true},"pause_resume":{"is_paused":false},"toolhead":{"print_time":3.01,"estimated_print_time":2.0},"box":{"operation":null,"filament_prompt":{}},"box_api":{"active_request_id":null,"backend_ready":true}}`,
+		`{"webhooks":{"state":"ready"},"print_stats":{"state":"complete"},"idle_timeout":{"state":"Idle"},"motor_control":{"is_homing":false},"virtual_sdcard":{"is_active":true},"pause_resume":{"is_paused":false},"toolhead":{"print_time":1,"estimated_print_time":2},"box":{"operation":null,"filament_prompt":{}},"box_api":{"active_request_id":null,"backend_ready":true}}`,
+		`{"webhooks":{"state":"shutdown"},"print_stats":{"state":"error"},"idle_timeout":{"state":"Idle"},"motor_control":{"is_homing":false},"virtual_sdcard":{"is_active":false},"pause_resume":{"is_paused":true},"toolhead":{"print_time":1,"estimated_print_time":2},"box":{"operation":null,"filament_prompt":{}},"box_api":{"active_request_id":null,"backend_ready":true}}`,
+		`{"webhooks":{"state":"ready"},"print_stats":{"state":"standby"},"idle_timeout":{"state":"Ready"},"motor_control":{"is_homing":false},"virtual_sdcard":{"is_active":false},"pause_resume":{"is_paused":false},"toolhead":{"print_time":3,"estimated_print_time":2},"box":{"operation":null,"filament_prompt":{}},"box_api":{"active_request_id":null,"backend_ready":true}}`,
 		`{"webhooks":{"state":"shutdown"},"print_stats":{"state":"error"},"idle_timeout":{"state":"Idle"}}`,
 	} {
 		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
