@@ -70,7 +70,10 @@ The assembled [Data Layout](k2-data-layout.md) provisions
 `/mnt/UDISK/.k2-unlocked/printer_data/logs/hardware-bus/` with owner and group
 `klipper` and mode `0750`. The persistent summary is
 `k2-hardware-bus.log`, alongside its midnight-dated rotations within that
-directory. Logs are not written into the Klipper log itself. The support ZIP
+directory. Summary files and rotations use mode `0640` with owner and group
+`klipper`. Moonraker's existing supplementary Klipper group can read these
+files for log downloads, but cannot modify them. Logs are not written into
+the Klipper log itself. The support ZIP
 collector includes the Hardware Bus log group and retained rotations.
 See the distribution's
 [log collection guide](https://github.com/carmanspb/k2-unlocked/blob/develop/docs/development/collect-printer-logs.md).
