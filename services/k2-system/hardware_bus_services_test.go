@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -143,4 +145,36 @@ func TestHardwareBusIdleGuardRequiresCurrentSafetyFacts(t *testing.T) {
 			t.Fatalf("unsafe or incomplete state accepted: %s", status)
 		}
 	}
+}
+
+func TestHardwareBusPackageOnlyExistingAllowlist(t *testing.T) {
+	p := platform{etc: t.TempDir()}
+	initDir := filepath.Join(p.etc, "init.d")
+	if err := os.Mkdir(initDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	old := []string{"k2-camera", "k2-klipper"}
+	check := func(names, want []string) {
+		t.Helper()
+		got, err := p.moonrakerServiceNames(append([]string(nil), names...))
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("got %v %v want %v", got, err, want)
+		}
+	}
+	check(old, old)
+	service := filepath.Join(initDir, hardwareBusService)
+	if err := os.WriteFile(service, []byte("#!/sbin/openrc-run\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	check(old, []string{"k2-camera", "k2-klipper", hardwareBusService})
+	check([]string{"k2-camera"}, []string{"k2-camera"})
+	explicit := []string{"k2-klipper", hardwareBusService}
+	check(explicit, explicit)
+	if err := os.Remove(service); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/bin/sh", service); err != nil {
+		t.Fatal(err)
+	}
+	check(old, old)
 }

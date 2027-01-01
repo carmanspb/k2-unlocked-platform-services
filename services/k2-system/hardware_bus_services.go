@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"syscall"
 )
 
 const hardwareBusService = "k2-hardware-bus"
@@ -17,14 +19,34 @@ const klipperService = "k2-klipper"
 // A normal Klipper disconnect can terminate the daemon, so a standalone
 // Klipper restart must not depend on a stale OpenRC started marker.
 func (p *platform) hardwareBusInstalled() (bool, error) {
-	s, err := os.Stat(filepath.Join(p.etc, "init.d", hardwareBusService))
+	s, err := os.Lstat(filepath.Join(p.etc, "init.d", hardwareBusService))
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return s.Mode().IsRegular(), nil
+	owner, ok := s.Sys().(*syscall.Stat_t)
+	return s.Mode().IsRegular() && s.Mode().Perm()&0111 != 0 && ok &&
+		owner.Uid == uint32(os.Geteuid()), nil
+}
+
+// Assembly owns /etc/conf.d/k2-system, which may predate Hardware Bus
+// on an independently updated installation. Extend only the existing
+// Klipper service scope when the exact installed native service is present;
+// never scan for or expose arbitrary OpenRC services.
+func (p *platform) moonrakerServiceNames(configured []string) ([]string, error) {
+	if !slices.Contains(configured, klipperService) || slices.Contains(configured, hardwareBusService) {
+		return configured, nil
+	}
+	installed, err := p.hardwareBusInstalled()
+	if err != nil {
+		return nil, err
+	}
+	if installed {
+		return append(configured, hardwareBusService), nil
+	}
+	return configured, nil
 }
 
 func serviceRunning(id string) (bool, error) {

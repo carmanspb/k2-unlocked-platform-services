@@ -211,7 +211,10 @@ func run() error {
 		return platform.packageWorker()
 	}
 	generalServices := strings.Split(*approved, ",")
-	moonrakerServices := strings.Split(*moonrakerApproved, ",")
+	moonrakerServices, err := platform.moonrakerServiceNames(strings.Split(*moonrakerApproved, ","))
+	if err != nil {
+		return err
+	}
 	platform.approvedServices = append(generalServices, moonrakerServices...)
 	listener, err := listen(*socket, *group)
 	if err != nil {
