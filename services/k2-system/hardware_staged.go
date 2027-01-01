@@ -327,11 +327,11 @@ func (p *platform) restartStagedHardware(ctx context.Context, transaction string
 		applied = append(applied, file)
 	}
 	p.hardwareDraft = nil
-	if _, err := checkedCommand(ctx, "rc-service", "k2-klipper", "restart"); err != nil {
+	if err := p.restartKlipperServices(ctx); err != nil {
 		if restore() != nil {
 			return nil, operationError{"rollback_failed", "could not restore the previous printer configuration"}
 		}
-		_, _ = checkedCommand(context.Background(), "rc-service", "k2-klipper", "restart")
+		_ = p.restartKlipperServices(context.Background())
 		return nil, operationError{"rolled_back", "the hardware change failed and was reverted"}
 	}
 	return p.serviceGet(ctx, struct{ ID string }{"k2-klipper"})
