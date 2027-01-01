@@ -1,27 +1,76 @@
 # K2 Hardware Bus service
 
-Platform Services owns the native Hardware Bus startup configuration.
-The independently built `k2-unlocked-hardware-bus` package owns the executable
-at `/usr/sbin/k2-hardware-bus`; this service package installs the OpenRC
-definition and the recovery policy at
-`/etc/k2-unlocked/hardware-bus/recovery-v1.conf`.
+The Hardware Bus service runs the
+[native Hardware Bus component](https://github.com/carmanspb/k2-unlocked-hardware-bus)
+for K2 Unlocked's assembled printer firmware. Platform Services owns deployment
+and service coordination, not the peripheral protocol or Klipper's print
+motion and protection logic.
 
-The service starts after Application Settings and before Klipper. It reads
-the model from the existing System API (K2 Plus or K2 Pro), creates the private
-runtime directory and launches the native transport under the `klipper`
-account at the same normal scheduling priority as Klipper. An unsupported
-model fails startup instead of assuming a different printer's motor layout.
+## Package ownership
 
-The daemon exclusively owns `/dev/ttyS5`. Klipper connects to
-`/run/k2-hardware-bus/control.sock` and retains print motion and protection
-logic. The daemon starts normal operation only when its owned socket is
-available; startup does not issue a separate compatibility probe.
+The package feed versions and installs the following components independently:
 
-Persistent logs use
-`/mnt/UDISK/.k2-unlocked/printer_data/logs/hardware-bus/k2-hardware-bus.log`
-and retained dated rotations. The assembled Data Layout provisions this
-directory. The support ZIP collector includes these logs.
+| Package | Owner | Installed files |
+| --- | --- | --- |
+| `k2-unlocked-hardware-bus` (ARMv7) | Hardware Bus | `/usr/sbin/k2-hardware-bus` and its license |
+| `k2-hardware-bus` (noarch) | Platform Services | `/etc/init.d/k2-hardware-bus` and `/etc/k2-unlocked/hardware-bus/recovery-v1.conf` |
+| `k2-unlocked-klipper` (ARMv7) | Klipper | Klipper's nonblocking Hardware Bus client and existing printer integration |
 
-Install package updates together through the reviewed K2 Unlocked package
-feed. The first integrated transport transition requires a reboot to avoid
-running a mismatched old client and new UART owner.
+The Klipper package depends on the service package, which depends on the
+native executable. The Platform Services release manifest records the service
+package's version independently of the Hardware Bus component's release.
+Neither package installs the other's files.
+
+## Startup and configuration
+
+OpenRC starts Hardware Bus after Application Settings and before Klipper.
+The service uses the existing System API's verified `factory.model` response
+to select the K2 Plus or K2 Pro peripheral configuration. An unsupported or
+unavailable model fails startup instead of selecting another printer's motor
+layout.
+
+The daemon runs as `klipper:klipper`, with nice value `-5`, the same normal
+scheduling priority as Klipper. The service does not set a real-time
+scheduling class or restrict CPU affinity. The daemon exclusively owns
+`/dev/ttyS5`; Klipper connects to its private Unix socket at
+`/run/k2-hardware-bus/control.sock`. Service startup checks that the socket
+belongs to the daemon before Klipper starts. It does not send a separate
+compatibility probe.
+
+The service loads its [deployed recovery policy](../services/k2-hardware-bus/recovery-v1.conf) from
+`/etc/k2-unlocked/hardware-bus/recovery-v1.conf`. Hardware Bus validates
+the policy and controls which qualified operations may recover. See the
+[native component's recovery and scheduling reference](https://github.com/carmanspb/k2-unlocked-hardware-bus/blob/develop/docs/architecture/scheduling-and-recovery.md)
+for the protocol decisions; Platform Services supplies the deployed policy.
+
+## Service actions and package updates
+
+The [System service API](k2-system.md#local-api) coordinates the two OpenRC
+services when Hardware Bus is installed. A Klipper restart from the
+supported web service controls checks that no print, homing, queued motion or
+filament operation is active. It rejects missing or unsafe state evidence.
+A known terminal error can be a recovery entry point when these checks pass.
+
+The service then stops Klipper before Hardware Bus, starts Hardware Bus
+before Klipper, and reports a failed step rather than forcing startup or
+clearing unresolved bus state. The standard Klipper firmware restart retains
+its existing client protocol; it does not independently open the peripheral
+UART. Firmware upgrade also stops Klipper before Hardware Bus.
+
+Integrated package updates for the transport, service, Klipper, and Config
+require a reboot to avoid mixing an old running client with a newly installed
+owner. Managed Config provisioning still follows the existing migration
+policy. The package feed defers its raw hot-restart trigger for integrated
+Config selections until a coordinated package restart is verified. Historical
+non-integrated Config packages retain their previous behavior.
+
+## Logs
+
+The assembled [Data Layout](k2-data-layout.md) provisions
+`/mnt/UDISK/.k2-unlocked/printer_data/logs/hardware-bus/` with owner and group
+`klipper` and mode `0750`. The persistent summary is
+`k2-hardware-bus.log`, alongside its midnight-dated rotations within that
+directory. Logs are not written into the Klipper log itself. The support ZIP
+collector includes the Hardware Bus log group and retained rotations.
+See the distribution's
+[log collection guide](https://github.com/carmanspb/k2-unlocked/blob/develop/docs/development/collect-printer-logs.md).
