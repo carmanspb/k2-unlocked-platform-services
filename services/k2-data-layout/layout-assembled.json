@@ -78,6 +78,12 @@
       "group": "klipper"
     },
     {
+      "path": ".k2-unlocked/printer_data/logs/hardware-bus",
+      "mode": "0750",
+      "user": "klipper",
+      "group": "klipper"
+    },
+    {
       "path": ".k2-unlocked/printer_data/logs/moonraker",
       "mode": "0750",
       "user": "moonraker",

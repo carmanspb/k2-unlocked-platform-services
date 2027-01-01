@@ -26,6 +26,9 @@ SERVICES = {
         "services/k2-network/interfaces": "etc/k2-unlocked/network/interfaces",
         "openrc/k2-ssh-prepare/init": "etc/init.d/k2-ssh-prepare",
     },
+    "k2-hardware-bus": {
+        "services/k2-hardware-bus/recovery-v1.conf": "etc/k2-unlocked/hardware-bus/recovery-v1.conf",
+    },
     "k2-timelapse": {
         "services/k2-timelapse/config.cfg": "etc/k2-unlocked/defaults/timelapse/timelapse.cfg",
     },
@@ -42,7 +45,7 @@ SERVICES = {
         "services/k2-unlocked-ngnix-config/snippets/k2-web.conf": "etc/nginx/snippets/k2-web.conf",
     },
 }
-CONFIG_ONLY = {"k2-unlocked-ngnix-config"}
+CONFIG_ONLY = {"k2-unlocked-ngnix-config", "k2-hardware-bus"}
 TARGET = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH="arm", GOARM="7")
 
 
@@ -103,7 +106,7 @@ def previous_manifest(repo, base_tag, temp):
 
 
 def service_files(service):
-    if service in CONFIG_ONLY:
+    if service == "k2-unlocked-ngnix-config":
         return SERVICES[service].copy()
     files = {f"openrc/{service}/init": f"etc/init.d/{service}", **SERVICES[service]}
     conf = f"openrc/{service}/conf"
