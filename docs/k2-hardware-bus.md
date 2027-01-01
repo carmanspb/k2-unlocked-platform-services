@@ -16,8 +16,8 @@ The package feed versions and installs the following components independently:
 | `k2-hardware-bus` (noarch) | Platform Services | `/etc/init.d/k2-hardware-bus` and `/etc/k2-unlocked/hardware-bus/recovery-v1.conf` |
 | `k2-unlocked-klipper` (ARMv7) | Klipper | Klipper's nonblocking Hardware Bus client and existing printer integration |
 
-The Klipper package depends on the service package, which depends on the
-native executable. The Platform Services release manifest records the service
+The Klipper package depends on Config and the native Hardware Bus package.
+The native Hardware Bus package depends on the service package. The Platform Services release manifest records the service
 package's version independently of the Hardware Bus component's release.
 Neither package installs the other's files.
 
