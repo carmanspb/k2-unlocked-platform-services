@@ -167,6 +167,15 @@ func TestHardwareBusPackageOnlyExistingAllowlist(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(old, []string{"k2-camera", "k2-klipper", hardwareBusService})
+	for _, mode := range []os.FileMode{0775, 0757} {
+		if err := os.Chmod(service, mode); err != nil {
+			t.Fatal(err)
+		}
+		check(old, old)
+	}
+	if err := os.Chmod(service, 0755); err != nil {
+		t.Fatal(err)
+	}
 	check([]string{"k2-camera"}, []string{"k2-camera"})
 	explicit := []string{"k2-klipper", hardwareBusService}
 	check(explicit, explicit)

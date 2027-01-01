@@ -27,7 +27,7 @@ func (p *platform) hardwareBusInstalled() (bool, error) {
 		return false, err
 	}
 	owner, ok := s.Sys().(*syscall.Stat_t)
-	return s.Mode().IsRegular() && s.Mode().Perm()&0111 != 0 && ok &&
+	return s.Mode().IsRegular() && s.Mode().Perm()&0111 != 0 && s.Mode().Perm()&0022 == 0 && ok &&
 		owner.Uid == uint32(os.Geteuid()), nil
 }
 
