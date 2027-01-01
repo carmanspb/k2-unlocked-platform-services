@@ -5,11 +5,14 @@ description="K2 Unlocked Hardware Bus"
 bus_user=klipper:klipper
 bus_runtime=/run/k2-hardware-bus
 bus_policy=/etc/k2-unlocked/hardware-bus/recovery-v1.conf
+bus_readiness_policy=/etc/k2-unlocked/hardware-bus/readiness-v1.conf
 bus_log_dir=/mnt/UDISK/.k2-unlocked/printer_data/logs/hardware-bus
 
 command=/usr/sbin/k2-hardware-bus
+command_args="--serve /dev/ttyS5 $bus_runtime/control.sock --policy $bus_policy --readiness-policy $bus_readiness_policy --ready-fd 3 --log-file $bus_log_dir/k2-hardware-bus.log"
 command_user="$bus_user"
 command_background=true
+notify=fd:3
 start_stop_daemon_args="--nicelevel -5"
 pidfile="$bus_runtime/daemon.pid"
 umask="0077"
@@ -18,70 +21,9 @@ error_logger="/usr/bin/logger -t k2-hardware-bus"
 
 depend() {
     need k2-application-settings
-    before k2-klipper
     use logger
 }
 
-factory_bus_model() {
-    # The established system API reads verified factory identity; never infer
-    # the number of motor peripherals from the hostname or a user override.
-    /usr/bin/python3 - "$1" <<'PY'
-import json
-import socket
-import sys
-
-try:
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-        connection.settimeout(3)
-        connection.connect(sys.argv[1])
-        connection.sendall(b'{"version":1,"method":"factory.model"}\n')
-        with connection.makefile("rb") as stream:
-            data = stream.readline(65537)
-    if not data.endswith(b"\n") or len(data) > 65536:
-        raise ValueError("invalid factory model response")
-    result = json.loads(data)
-    model = result["result"]["model"]
-    if "error" in result:
-        raise ValueError("factory identity unavailable")
-    print({"K2Plus": "plus", "K2Pro": "pro"}[model])
-except (OSError, KeyError, TypeError, ValueError):
-    sys.exit(1)
-PY
-}
-
 start_pre() {
-    local model
-    model="$(factory_bus_model /run/k2-unlocked/system.sock)" || {
-        eerror "Hardware Bus requires a supported factory printer model."
-        return 1
-    }
-    command_args="--serve /dev/ttyS5 $bus_runtime/control.sock --model $model --policy $bus_policy --log-file $bus_log_dir/k2-hardware-bus.log"
-    mountpoint -q /mnt/UDISK || return 1
-    [ -c /dev/ttyS5 ] && [ -x "$command" ] && [ -r "$bus_policy" ] || return 1
-    [ ! -L "$bus_runtime" ] && [ ! -L "$bus_log_dir" ] || return 1
-    checkpath --directory --mode 0700 --owner "$bus_user" "$bus_runtime" || return 1
-    checkpath --directory --mode 0750 --owner "$bus_user" "$bus_log_dir" || return 1
-}
-
-start_post() {
-    # OpenRC launches the daemon in the background. Wait for its own listener,
-    # not a guessed UART delay or a probe that would acquire client authority.
-    local i pid inode fd
-    i=0
-    while [ "$i" -lt 100 ]; do
-        pid="$(cat "$pidfile" 2>/dev/null)" || return 1
-        case "$pid" in ''|*[!0-9]*) return 1 ;; esac
-        kill -0 "$pid" 2>/dev/null || return 1
-        inode="$(awk -v path="$bus_runtime/control.sock" \
-            '$4 == "00010000" && $8 == path { print $7 }' /proc/net/unix)"
-        if [ -n "$inode" ]; then
-            for fd in /proc/"$pid"/fd/*; do
-                [ "$(readlink "$fd" 2>/dev/null)" = "socket:[$inode]" ] && return 0
-            done
-        fi
-        i=$((i + 1))
-        sleep 0.05
-    done
-    eerror "Hardware Bus listener did not become ready."
-    return 1
+    checkpath --directory --mode 0700 --owner "$bus_user" "$bus_runtime"
 }

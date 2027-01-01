@@ -28,6 +28,7 @@ SERVICES = {
     },
     "k2-hardware-bus": {
         "services/k2-hardware-bus/recovery-v1.conf": "etc/k2-unlocked/hardware-bus/recovery-v1.conf",
+        "services/k2-hardware-bus/readiness-v1.conf": "etc/k2-unlocked/hardware-bus/readiness-v1.conf",
     },
     "k2-timelapse": {
         "services/k2-timelapse/config.cfg": "etc/k2-unlocked/defaults/timelapse/timelapse.cfg",
