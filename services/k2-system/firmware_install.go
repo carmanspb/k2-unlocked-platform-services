@@ -170,7 +170,7 @@ func (p *platform) stopForFirmware(script string) error {
 			rc(stopped[i], "start")
 		}
 	}()
-	for _, name := range []string{"k2-moonraker", "k2-timelapse", "k2-print-watch", "k2-camera", "k2-creality-bridge", "nginx", "k2-klipper", "k2-touchscreen", "k2-touchscreen-backend"} {
+	for _, name := range []string{"k2-moonraker", "k2-timelapse", "k2-print-watch", "k2-camera", "k2-creality-bridge", "nginx", "k2-klipper", hardwareBusService, "k2-touchscreen", "k2-touchscreen-backend"} {
 		if _, err := os.Stat("/run/openrc/started/" + name); errors.Is(err, os.ErrNotExist) && name != "k2-moonraker" && name != "k2-klipper" {
 			continue
 		}

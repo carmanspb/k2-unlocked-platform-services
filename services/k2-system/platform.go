@@ -362,8 +362,20 @@ func (p *platform) serviceSet(ctx context.Context, input struct{ ID, Action, Tra
 		}
 		return p.restartStagedHardware(ctx, input.Transaction)
 	}
-	if p.activeHardwareDraft() != nil && input.ID == "k2-klipper" {
+	if p.activeHardwareDraft() != nil && (input.ID == klipperService || input.ID == hardwareBusService) {
 		return nil, operationError{"busy", "finish or discard the pending hardware change first"}
+	}
+	if input.ID == klipperService || input.ID == hardwareBusService {
+		installed, err := p.hardwareBusInstalled()
+		if err != nil {
+			return nil, err
+		}
+		if installed && (input.Action == "start" || input.Action == "stop" || input.Action == "restart") {
+			if err := p.pairedService(ctx, input.ID, input.Action); err != nil {
+				return nil, err
+			}
+			return p.serviceGet(ctx, struct{ ID string }{input.ID})
+		}
 	}
 	var err error
 	switch input.Action {

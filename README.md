@@ -21,11 +21,17 @@
 
 ### K2 Unlocked Platform Services
 
-Platform Services contains the Go services that start and run alongside
+Platform Services contains the Go services and OpenRC service definitions that start and run alongside
 [K2 Unlocked firmware](https://github.com/carmanspb/k2-unlocked). They prepare
 storage, networking, and application settings, and support features such as
 [Print Watch](https://k2unlocked.org/features/print-watch/index.html) and
 [software updates](https://k2unlocked.org/updates.html).
+
+The [Hardware Bus service](docs/k2-hardware-bus.md) defines startup, the
+deployed recovery policy, and coordinated service actions for the separate
+[native Hardware Bus component](https://github.com/carmanspb/k2-unlocked-hardware-bus).
+Its service package is versioned separately from the native executable and
+Klipper client.
 
 For the owner overview, see [System services](https://k2unlocked.org/features/platform-services/index.html)
 or its [Markdown source](https://github.com/carmanspb/k2-unlocked/blob/main/site/content/features/01-platform-services/overview.md).

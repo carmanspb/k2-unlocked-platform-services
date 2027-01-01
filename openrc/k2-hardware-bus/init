@@ -1,0 +1,29 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+description="K2 Unlocked Hardware Bus"
+bus_user=klipper:klipper
+bus_runtime=/run/k2-hardware-bus
+bus_policy=/etc/k2-unlocked/hardware-bus/recovery-v1.conf
+bus_readiness_policy=/etc/k2-unlocked/hardware-bus/readiness-v1.conf
+bus_log_dir=/mnt/UDISK/.k2-unlocked/printer_data/logs/hardware-bus
+
+command=/usr/sbin/k2-hardware-bus
+command_args="--serve /dev/ttyS5 $bus_runtime/control.sock --policy $bus_policy --readiness-policy $bus_readiness_policy --ready-fd 3 --log-file $bus_log_dir/k2-hardware-bus.log"
+command_user="$bus_user"
+command_background=true
+notify=fd:3
+start_stop_daemon_args="--nicelevel -5"
+pidfile="$bus_runtime/daemon.pid"
+umask="0077"
+retry="TERM/10/KILL/2"
+error_logger="/usr/bin/logger -t k2-hardware-bus"
+
+depend() {
+    need k2-application-settings
+    use logger
+}
+
+start_pre() {
+    checkpath --directory --mode 0700 --owner "$bus_user" "$bus_runtime"
+}
