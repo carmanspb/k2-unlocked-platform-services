@@ -1,11 +1,13 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -88,8 +90,26 @@ func verifyInstallerFixture(t *testing.T, data []byte, want string) {
 		t.Fatal(e)
 	}
 	script, e := os.ReadFile(filepath.Join(ram, "handoff.py"))
-	if e != nil || !bytes.Contains(script, []byte(want)) {
+	if e != nil {
 		t.Fatal("script", e)
+	}
+	if bytes.HasPrefix(script, []byte("PK\x03\x04")) {
+		archive, err := zip.NewReader(bytes.NewReader(script), int64(len(script)))
+		if err != nil {
+			t.Fatal("installer zipapp", err)
+		}
+		entry, err := archive.Open("__main__.py")
+		if err != nil {
+			t.Fatal("installer zipapp entry", err)
+		}
+		defer entry.Close()
+		script, err = io.ReadAll(io.LimitReader(entry, 65537))
+		if err != nil || len(script) > 65536 {
+			t.Fatal("installer entry exceeds test limit", err)
+		}
+	}
+	if !bytes.Contains(script, []byte(want)) {
+		t.Fatal("expected installer entry missing")
 	}
 }
 

@@ -232,17 +232,23 @@ func (p *platform) beginFirmware(ctx context.Context, req firmwareRequest, insta
 		}
 		if install {
 			p.firmware.setProgress(progressFor("preparing", ""))
+			diag := firmwareDiagnostic{root: root}
+			diag.start()
+			diag.mark("verify selected firmware")
 			// Any eligible channel may advance during the download. Do not
 			// substitute another image or bypass a changed selection.
 			if _, err := p.selectedFirmware(work, req); err != nil {
+				diag.fail(err, nil)
 				p.firmware.setProgress(progressFor("failed", "offer-changed"))
 				return
 			}
+			diag.mark("persist firmware attempt")
 			if err := saveFirmwareAttempt(root, attempt); err != nil {
+				diag.fail(err, nil)
 				p.firmware.setProgress(progressFor("failed", "status-unavailable"))
 				return
 			}
-			if err := p.handoff(work, root, candidate); err != nil {
+			if err := p.handoff(work, root, candidate, &diag); err != nil {
 				p.failFirmwareAttempt(root, attempt, candidate.release, "handoff-failed")
 			}
 			return
