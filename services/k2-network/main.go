@@ -78,6 +78,11 @@ func run() error {
 	if err := applyHostname(*socket, syscall.Sethostname); err != nil {
 		return fmt.Errorf("prepare hostname: %w", err)
 	}
+	// Keep networking available with the driver's existing address if the
+	// optional stock-identity lookup or assignment fails.
+	if err := prepareEthernetMAC("/sys", setEthernetMAC); err != nil {
+		log.Printf("prepare Ethernet MAC: %v", err)
+	}
 	if err := os.MkdirAll(*runtime, 0755); err != nil {
 		return err
 	}

@@ -197,7 +197,8 @@ See [k2-boot-cleanup](k2-boot-cleanup.md) for the boot request handling rules.
 ## k2-network Service
 
 `k2-network` runs once per boot before Alpine networking. It requests the
-hostname from `k2-system`, applies it to the kernel before DHCP, and
+hostname from `k2-system`, applies it to the kernel before DHCP, preserves the
+stock Ethernet MAC when the driver would otherwise use a random address, and
 publishes the selected interface settings under `/run`. It verifies UDISK
 when the selected profile or installed Wi-Fi setup needs persistent storage.
 Alpine networking then brings up the configured interfaces.

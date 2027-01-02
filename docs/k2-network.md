@@ -2,8 +2,8 @@
 
 [Owner guide to connecting over SSH](https://k2unlocked.org/ssh.html).
 
-Sets the kernel hostname and stages network settings before Alpine
-configures its interfaces.
+Sets the kernel hostname, preserves the stock Ethernet identity, and stages
+network settings before Alpine configures its interfaces.
 
 ## Lifecycle
 
@@ -19,6 +19,20 @@ preparation and networking are enabled at boot. Older firmware that still sets
 `rc_need=k2-network` retains that runtime restart dependency until its startup
 configuration is updated. Link, DHCP, and internet availability are independent
 of this job's result.
+
+## Ethernet identity
+
+If the built-in Allwinner Ethernet interface has a randomly assigned MAC,
+the job reads the first 16 bytes of the existing D1 SID NVMEM provider and
+derives the legacy stock Ethernet address. It applies that address before
+Alpine starts networking and DHCP. The same hardware ID produces the same
+MAC on every boot; no persistent MAC setting or kernel patch is needed.
+
+A permanent or manually assigned address is preserved. An active interface
+is never changed, and a device without the built-in Ethernet interface is
+skipped. If SID access or MAC assignment fails, the job logs the failure and
+continues normal network preparation with the driver's address. Wi-Fi and
+the Wi-Fi-only RAM maintenance path are unchanged.
 
 ## Repeated preparation
 
